@@ -1,0 +1,2794 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Building2,
+  Compass,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Plus,
+  Ruler,
+  Trash2,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { apiRequest, uploadFile } from '../lib/api';
+import {
+  getAccessibleSubjectIds,
+  getDepartmentSubjectIds,
+  getHeadedDepartments,
+  getHeadedSubjects,
+  getHierarchyLabel,
+  getHierarchyRank,
+  getSupervisedStaffIds,
+  isHeadOfDepartment,
+  isHeadOfSubject,
+} from '../lib/hierarchy';
+import {
+  assignPlaces,
+  exportClassDashboardExcel,
+  exportClassDashboardPDF,
+} from '../lib/ranking';
+import type {
+  AnswerGroup,
+  Department,
+  MathQuestion,
+  QuestionAssignment,
+  School,
+  SchoolClass,
+  Subject,
+  Topic,
+  UserProfile,
+  UserRole,
+} from '../types';
+
+interface SchoolAdminOwnerViewProps {
+  tab: 'schools' | 'questions' | 'teachers' | 'classroom';
+  currentUser: UserProfile;
+  schools: School[];
+  classes: SchoolClass[];
+  departments: Department[];
+  users: UserProfile[];
+  subjects: Subject[];
+  topics: Topic[];
+  questions: MathQuestion[];
+  questionAssignments?: QuestionAssignment[];
+  readOnly?: boolean;
+  onInspectStaff?: (staff: UserProfile) => void;
+  onRefresh: () => Promise<void>;
+  onOpenZoom: (url: string) => void;
+  onOpenMeasure: (url: string, tool: 'protractor' | 'ruler', widthCm?: number | null) => void;
+  onOpenInboxWith: (userId: string) => void;
+  onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
+}
+
+export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
+  tab,
+  currentUser,
+  schools,
+  classes,
+  departments,
+  users,
+  subjects,
+  topics,
+  questions,
+  questionAssignments = [],
+  readOnly = false,
+  onInspectStaff,
+  onRefresh,
+  onOpenZoom,
+  onOpenMeasure,
+  onOpenInboxWith,
+  onNotify,
+}) => {
+  // School form
+  const [schoolName, setSchoolName] = useState('');
+  const [schoolDistrict, setSchoolDistrict] = useState('');
+
+  // Class form
+  const [className, setClassName] = useState('');
+  const [classStage, setClassStage] = useState('Primary Stage 5');
+
+  // Register user form (Student / Parent / Teacher / Admin)
+  const [newRole, setNewRole] = useState<UserRole>('teacher');
+  const [newStaffTitle, setNewStaffTitle] = useState('Subject Teacher');
+  const [newDepartmentId, setNewDepartmentId] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newUsername, setNewUsername] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newSchoolId, setNewSchoolId] = useState(currentUser.school_id || '');
+  const [newClassId, setNewClassId] = useState('');
+  const [newStudentTeacherId, setNewStudentTeacherId] = useState('');
+  const [newTeacherSubjectIds, setNewTeacherSubjectIds] = useState<string[]>([]);
+  const [subjectAssignmentMode, setSubjectAssignmentMode] = useState<'single' | 'multiple'>('single');
+  const [newParentChildUsername, setNewParentChildUsername] = useState('');
+  const [creatingUser, setCreatingUser] = useState(false);
+
+  // Department builder form
+  const [deptName, setDeptName] = useState('');
+  const [deptDesc, setDeptDesc] = useState('');
+  const [deptHeadId, setDeptHeadId] = useState('');
+  const [deptStaffIds, setDeptStaffIds] = useState<string[]>([]);
+  const [creatingDept, setCreatingDept] = useState(false);
+
+  // Class search
+  const [search, setSearch] = useState('');
+
+  // Subject form (Owner & Admin)
+  const [subName, setSubName] = useState('');
+  const [subIcon, setSubIcon] = useState('📚');
+  const [subDesc, setSubDesc] = useState('');
+
+  // Topic divider form (Owner, Admin & Subject Teacher)
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
+  const [topicName, setTopicName] = useState('');
+  const [topicIcon, setTopicIcon] = useState('📌');
+  const [topicStage, setTopicStage] = useState('Primary & Lower Secondary');
+  const [topicDesc, setTopicDesc] = useState('');
+
+  // Question builder form
+  const [qTopicId, setQTopicId] = useState(topics[0]?.id || '');
+  const [qStage, setQStage] = useState('Primary Stage 5');
+  const [qTitle, setQTitle] = useState('');
+  const [qPoints, setQPoints] = useState(10);
+  const [qWidthCm, setQWidthCm] = useState('');
+  const [qFile, setQFile] = useState<File | null>(null);
+  const [qPreviewUrl, setQPreviewUrl] = useState<string | null>(null);
+  const [qAnswerMode, setQAnswerMode] = useState<'short' | 'explanation'>('short');
+  const [explanationModelText, setExplanationModelText] = useState('');
+  const [newGroupRaw, setNewGroupRaw] = useState('');
+  const [answerGroups, setAnswerGroups] = useState<AnswerGroup[]>([]);
+  const [qFilterSubject, setQFilterSubject] = useState('all');
+  const [qFilterTopic, setQFilterTopic] = useState('all');
+  const [qFilterOrigin, setQFilterOrigin] = useState<'all' | 'owner' | 'mine'>('all');
+  const [publishingQ, setPublishingQ] = useState(false);
+
+  // Teacher question assignment state
+  const [expandedAssignQId, setExpandedAssignQId] = useState<string | null>(null);
+  const [draftAssignScope, setDraftAssignScope] = useState<'none' | 'all' | 'selected'>('none');
+  const [draftAssignStudentIds, setDraftAssignStudentIds] = useState<string[]>([]);
+  const [savingAssign, setSavingAssign] = useState(false);
+
+  useEffect(() => {
+    if (tab === 'teachers') {
+      setNewRole('teacher');
+    } else if (tab === 'classroom') {
+      setNewRole('student');
+    }
+  }, [tab]);
+
+  useEffect(() => {
+    if (!qFile) {
+      setQPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(qFile);
+    setQPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [qFile]);
+
+  const students = users.filter((u) => u.role === 'student');
+  const teachers = users.filter((u) => u.role === 'teacher');
+  const admins = users.filter((u) => u.role === 'admin');
+  const parents = users.filter((u) => u.role === 'parent');
+
+  const isOwner = currentUser.role === 'owner';
+  const isOwnerOrAdmin = isOwner || currentUser.role === 'admin';
+  const isHoD = isHeadOfDepartment(currentUser, departments);
+  const isHoS = isHeadOfSubject(currentUser, subjects);
+  const actorRank = getHierarchyRank(currentUser, departments, subjects);
+  const headedDepts = getHeadedDepartments(currentUser, departments);
+  const headedSubjects = getHeadedSubjects(currentUser, subjects);
+  const supervisedStaffIds = getSupervisedStaffIds(currentUser, users, departments, subjects);
+
+  const editableSubjects =
+    currentUser.role === 'teacher'
+      ? subjects.filter((s) => getAccessibleSubjectIds(currentUser, departments, subjects, users).has(s.id))
+      : subjects;
+  const activeSubjectId =
+    editableSubjects.find((s) => s.id === selectedSubjectId)?.id || editableSubjects[0]?.id || '';
+
+  const handleCreateSchool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/schools', {
+        method: 'POST',
+        body: JSON.stringify({ name: schoolName, district: schoolDistrict }),
+      });
+      setSchoolName('');
+      setSchoolDistrict('');
+      onNotify('School created!', 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const handleCreateClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/classes', {
+        method: 'POST',
+        body: JSON.stringify({ name: className, stage: classStage }),
+      });
+      setClassName('');
+      onNotify('Class created!', 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const effectiveClassroomRole: UserRole =
+    newRole === 'teacher' && !isOwnerOrAdmin ? 'student' : newRole === 'admin' ? 'student' : newRole;
+
+  const handleRegisterUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingUser(true);
+    try {
+      const targetRole = effectiveClassroomRole;
+      const isStaffRole = targetRole === 'teacher';
+      await apiRequest('/api/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          role: targetRole,
+          full_name: newName,
+          username: targetRole === 'student' ? newUsername : undefined,
+          email: targetRole !== 'student' ? newEmail : undefined,
+          password: newPassword,
+          school_id: newSchoolId || currentUser.school_id || null,
+          class_id: targetRole === 'student' ? newClassId || null : null,
+          teacher_id: targetRole === 'student' && newStudentTeacherId ? newStudentTeacherId : undefined,
+          staff_title: isStaffRole ? newStaffTitle : undefined,
+          department_id: isStaffRole ? newDepartmentId || null : null,
+          subject_ids: isStaffRole ? newTeacherSubjectIds : undefined,
+          student_username: targetRole === 'parent' ? newParentChildUsername : undefined,
+        }),
+      });
+      onNotify(`${isStaffRole ? newStaffTitle : targetRole.toUpperCase()} account created!`, 'success');
+      setNewName('');
+      setNewUsername('');
+      setNewEmail('');
+      setNewPassword('');
+      setNewStudentTeacherId('');
+      setNewDepartmentId('');
+      setNewTeacherSubjectIds([]);
+      setNewParentChildUsername('');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const handleCreateDepartment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingDept(true);
+    try {
+      await apiRequest('/api/departments', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: deptName,
+          description: deptDesc,
+          head_user_id: deptHeadId || null,
+          staff_ids: deptStaffIds,
+        }),
+      });
+      setDeptName('');
+      setDeptDesc('');
+      setDeptHeadId('');
+      setDeptStaffIds([]);
+      onNotify('Department created and leadership assigned!', 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    } finally {
+      setCreatingDept(false);
+    }
+  };
+
+  const handleUpdateDepartment = async (
+    deptId: string,
+    payload: { head_user_id?: string | null; staff_ids?: string[]; subject_ids?: string[] },
+  ) => {
+    try {
+      await apiRequest(`/api/departments/${deptId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      onNotify('Department leadership & staff updated.', 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const handleUpdateSubjectLeadership = async (
+    subjectId: string,
+    payload: { head_user_id?: string | null; staff_ids?: string[] },
+  ) => {
+    try {
+      await apiRequest(`/api/subjects/${subjectId}/leadership`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      onNotify('Subject leadership & staff updated.', 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const handleSetTeacherSubjects = async (staff: UserProfile, subjectIds: string[]) => {
+    try {
+      await apiRequest(`/api/users/${staff.id}/subjects`, {
+        method: 'PATCH',
+        body: JSON.stringify({ subject_ids: subjectIds }),
+      });
+      onNotify(`Updated subjects for ${staff.full_name}.`, 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const handleToggleTeacherSubject = async (teacher: UserProfile, subjectId: string) => {
+    const currentIds = teacher.subject_ids || [];
+    const nextIds = currentIds.includes(subjectId)
+      ? currentIds.filter((id) => id !== subjectId)
+      : [...currentIds, subjectId];
+    await handleSetTeacherSubjects(teacher, nextIds);
+  };
+
+  const handleCreateSubject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiRequest<{ subject: Subject }>('/api/subjects', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: subName,
+          icon: subIcon,
+          description: subDesc,
+        }),
+      });
+      setSubName('');
+      setSubDesc('');
+      if (res.subject?.id) setSelectedSubjectId(res.subject.id);
+      onNotify('Subject added!', 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const handleCreateTopic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSubjectId) {
+      onNotify('Select a subject first.', 'error');
+      return;
+    }
+    try {
+      await apiRequest('/api/topics', {
+        method: 'POST',
+        body: JSON.stringify({
+          subject_id: activeSubjectId,
+          name: topicName,
+          icon: topicIcon,
+          stage_group: topicStage,
+          description: topicDesc,
+        }),
+      });
+      setTopicName('');
+      setTopicDesc('');
+      onNotify('Topic added to subject!', 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const handlePublishQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const allowedSet = new Set(editableSubjects.map((s) => s.id));
+    const allowedTopics = topics.filter((t) => allowedSet.has(t.subject_id));
+    const resolvedTopicId =
+      allowedTopics.find((t) => t.id === qTopicId)?.id || allowedTopics[0]?.id || '';
+    if (!resolvedTopicId) {
+      onNotify('Please add a topic inside an assigned subject before publishing a question.', 'error');
+      return;
+    }
+    if (!qFile) {
+      onNotify('Please upload a question diagram image.', 'error');
+      return;
+    }
+    const resolvedGroups =
+      qAnswerMode === 'explanation' && answerGroups.length === 0 && explanationModelText.trim()
+        ? [{ values: [explanationModelText.trim()] }]
+        : answerGroups;
+
+    if (resolvedGroups.length === 0) {
+      onNotify(
+        qAnswerMode === 'explanation'
+          ? 'Enter the model explanation or expected meaning first.'
+          : 'Add at least one accepted answer group.',
+        'error',
+      );
+      return;
+    }
+    setPublishingQ(true);
+    try {
+      const uploaded = await uploadFile(qFile);
+      await apiRequest('/api/questions', {
+        method: 'POST',
+        body: JSON.stringify({
+          topic_id: resolvedTopicId,
+          title: qTitle,
+          stage: qStage,
+          image_url: uploaded.url,
+          points: qPoints,
+          image_width_cm: qWidthCm ? Number(qWidthCm) : null,
+          answer_mode: qAnswerMode,
+          answer_groups: resolvedGroups,
+        }),
+      });
+      setQTitle('');
+      setQWidthCm('');
+      setQFile(null);
+      setExplanationModelText('');
+      setNewGroupRaw('');
+      setAnswerGroups([]);
+      onNotify('Question published to the bank!', 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    } finally {
+      setPublishingQ(false);
+    }
+  };
+
+  const openAssignEditor = (q: MathQuestion) => {
+    if (expandedAssignQId === q.id) {
+      setExpandedAssignQId(null);
+      return;
+    }
+    const existing = questionAssignments.find(
+      (a) => a.question_id === q.id && a.teacher_id === currentUser.id,
+    );
+    setDraftAssignScope(existing ? existing.scope : 'none');
+    setDraftAssignStudentIds(existing?.student_ids || []);
+    setExpandedAssignQId(q.id);
+  };
+
+  const handleSaveQuestionAssignment = async (questionId: string) => {
+    if (draftAssignScope === 'selected' && draftAssignStudentIds.length === 0) {
+      onNotify('Select at least one student or switch assignment scope to All Students.', 'error');
+      return;
+    }
+    setSavingAssign(true);
+    try {
+      await apiRequest(`/api/questions/${questionId}/assign`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          scope: draftAssignScope,
+          student_ids: draftAssignScope === 'selected' ? draftAssignStudentIds : [],
+        }),
+      });
+      onNotify(
+        draftAssignScope === 'none'
+          ? 'Question set to Teachers Only.'
+          : draftAssignScope === 'all'
+            ? 'Question assigned to all your students.'
+            : `Question assigned to ${draftAssignStudentIds.length} selected student(s).`,
+        'success',
+      );
+      setExpandedAssignQId(null);
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not save question assignment.', 'error');
+    } finally {
+      setSavingAssign(false);
+    }
+  };
+
+  if (tab === 'schools') {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">School Management</h2>
+          <p className="mt-0.5 text-sm text-slate-600">
+            Add partner schools and monitor teacher and student counts across the platform.
+          </p>
+        </div>
+
+        {!readOnly && (
+          <form onSubmit={handleCreateSchool} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-12">
+            <input
+              type="text"
+              required
+              placeholder="School Name"
+              value={schoolName}
+              onChange={(e) => setSchoolName(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-5"
+            />
+            <input
+              type="text"
+              placeholder="District / Campus (optional)"
+              value={schoolDistrict}
+              onChange={(e) => setSchoolDistrict(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-4"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 sm:col-span-3"
+            >
+              <Building2 className="h-4 w-4" />
+              Add School
+            </button>
+          </form>
+        )}
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="px-3 py-2.5">School Name</th>
+                  <th className="px-3 py-2.5">District</th>
+                  <th className="px-3 py-2.5">Admins &amp; Teachers</th>
+                  <th className="px-3 py-2.5">Students</th>
+                  {!readOnly && <th className="px-3 py-2.5 text-right">Actions</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {schools.map((s) => (
+                  <tr key={s.id}>
+                    <td className="px-3 py-3 font-bold text-slate-900">{s.name}</td>
+                    <td className="px-3 py-3 text-xs text-slate-500">{s.district || '—'}</td>
+                    <td className="px-3 py-3 font-mono-num">
+                      {users.filter((u) => u.school_id === s.id && (u.role === 'teacher' || u.role === 'admin')).length}
+                    </td>
+                    <td className="px-3 py-3 font-mono-num">
+                      {users.filter((u) => u.school_id === s.id && u.role === 'student').length}
+                    </td>
+                    {!readOnly && (
+                      <td className="px-3 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiRequest(`/api/schools/${s.id}`, { method: 'DELETE' });
+                            onNotify('School removed.', 'info');
+                            await onRefresh();
+                          }}
+                          className="text-xs font-semibold text-rose-600 hover:underline"
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'teachers') {
+    const staffMembers = [...admins, ...teachers];
+    const staffList = isOwnerOrAdmin
+      ? [...staffMembers, ...parents]
+      : staffMembers.filter(
+          (u) => u.id === currentUser.id || supervisedStaffIds.has(u.id),
+        );
+    const isStaffNewRole = newRole === 'teacher' || newRole === 'admin';
+
+    const creatableSubjects = isOwnerOrAdmin
+      ? subjects
+      : isHoD
+        ? editableSubjects.length > 0
+          ? editableSubjects
+          : subjects
+        : headedSubjects;
+
+    const visibleDepartments = isOwnerOrAdmin ? departments : headedDepts;
+    const visibleSubjectCards = isOwnerOrAdmin
+      ? subjects
+      : isHoD
+        ? editableSubjects
+        : headedSubjects;
+
+    const canManageStaffMember = (target: UserProfile) => {
+      if (target.id === currentUser.id) return false;
+      if (isOwner) return target.role !== 'owner';
+      if (isOwnerOrAdmin) return target.role !== 'owner' && (getHierarchyRank(target, departments, subjects) < actorRank || target.role === 'teacher');
+      return supervisedStaffIds.has(target.id);
+    };
+
+    const allowedTitlesForForm = isOwner
+      ? ['Principal', 'School Admin', 'Head of Department', 'Department Staff', 'Head of Subject', 'Subject Staff', 'Subject Teacher']
+      : isOwnerOrAdmin
+        ? [
+            ...(actorRank >= 4 ? ['School Admin'] : []),
+            'Head of Department',
+            'Department Staff',
+            'Head of Subject',
+            'Subject Staff',
+            'Subject Teacher',
+          ]
+        : isHoD
+          ? ['Head of Subject', 'Department Staff', 'Subject Staff', 'Subject Teacher']
+          : ['Subject Staff', 'Subject Teacher'];
+
+    const resolvedStaffTitle = allowedTitlesForForm.includes(newStaffTitle)
+      ? newStaffTitle
+      : newRole === 'admin'
+        ? allowedTitlesForForm[0]
+        : 'Subject Staff';
+
+    const scopedRegisterUser = async (e: React.FormEvent) => {
+      e.preventDefault();
+      setCreatingUser(true);
+      try {
+        const isStaffRole = newRole === 'teacher' || newRole === 'admin';
+        const effectiveSubjectIds =
+          isHoS && !isHoD && !isOwnerOrAdmin && newTeacherSubjectIds.length === 0
+            ? headedSubjects.map((s) => s.id)
+            : newTeacherSubjectIds;
+        const effectiveDeptId =
+          isHoD && !isOwnerOrAdmin
+            ? newDepartmentId || headedDepts[0]?.id || null
+            : newDepartmentId || null;
+
+        await apiRequest('/api/users', {
+          method: 'POST',
+          body: JSON.stringify({
+            role: newRole,
+            full_name: newName,
+            username: newRole === 'student' ? newUsername : undefined,
+            email: newRole !== 'student' ? newEmail : undefined,
+            password: newPassword,
+            school_id: newSchoolId || currentUser.school_id || null,
+            class_id: newRole === 'student' ? newClassId || null : null,
+            teacher_id: newRole === 'student' && newStudentTeacherId ? newStudentTeacherId : undefined,
+            staff_title: isStaffRole ? resolvedStaffTitle : undefined,
+            department_id: isStaffRole ? effectiveDeptId : null,
+            subject_ids: isStaffRole ? effectiveSubjectIds : undefined,
+            student_username: newRole === 'parent' ? newParentChildUsername : undefined,
+          }),
+        });
+        onNotify(`${isStaffRole ? resolvedStaffTitle : newRole.toUpperCase()} account created!`, 'success');
+        setNewName('');
+        setNewUsername('');
+        setNewEmail('');
+        setNewPassword('');
+        setNewStudentTeacherId('');
+        setNewDepartmentId('');
+        setNewTeacherSubjectIds([]);
+        setNewParentChildUsername('');
+        await onRefresh();
+      } catch (err: any) {
+        onNotify(err.message, 'error');
+      } finally {
+        setCreatingUser(false);
+      }
+    };
+
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">
+            {isOwnerOrAdmin
+              ? 'Leadership, Departments & Staff'
+              : isHoD
+                ? 'Department Staff & Subject Heads'
+                : 'My Subject Staff'}
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-600">
+            {isOwnerOrAdmin
+              ? 'Manage the full school hierarchy: Principal, Heads of Departments, Heads of Subjects, and their teaching staff.'
+              : isHoD
+                ? 'Full access to your department’s Heads of Subjects, staff accounts, subject assignments, and teaching workspace.'
+                : 'Full access to your subject’s staff accounts, assignments, schedule slots, materials, and question bank.'}
+          </p>
+        </div>
+
+        {/* School Leadership Hierarchy Chain */}
+        <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-teal-800">
+                School Leadership Hierarchy
+              </p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-800">
+                <span className={`rounded-lg px-2.5 py-1 border ${actorRank >= 4 ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200'}`}>
+                  1. Principal
+                </span>
+                <span className="text-slate-400">→</span>
+                <span className={`rounded-lg px-2.5 py-1 border ${actorRank === 2 ? 'bg-teal-700 text-white border-teal-700' : 'bg-white border-slate-200'}`}>
+                  2. Heads of Departments
+                </span>
+                <span className="text-slate-400">→</span>
+                <span className={`rounded-lg px-2.5 py-1 border ${actorRank === 1 ? 'bg-blue-700 text-white border-blue-700' : 'bg-white border-slate-200'}`}>
+                  3. Heads of Subjects
+                </span>
+                <span className="text-slate-400">→</span>
+                <span className="rounded-lg bg-white border border-slate-200 px-2.5 py-1 text-slate-600">
+                  4. Department &amp; Subject Staff
+                </span>
+              </div>
+            </div>
+            <div className="text-right text-xs">
+              <p className="font-bold text-teal-900">
+                Your Level: {getHierarchyLabel(currentUser, departments, subjects)}
+              </p>
+              <p className="text-teal-700 tabular-nums">
+                Supervising {supervisedStaffIds.size} staff member{supervisedStaffIds.size === 1 ? '' : 's'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-xs text-slate-500">{isOwnerOrAdmin ? 'Departments' : 'My Departments'}</p>
+            <p className="mt-1 font-mono-num text-2xl font-bold text-teal-700">{visibleDepartments.length}</p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-xs text-slate-500">Principals &amp; Heads</p>
+            <p className="mt-1 font-mono-num text-2xl font-bold text-slate-900">
+              {
+                staffMembers.filter(
+                  (u) => getHierarchyRank(u, departments, subjects) >= 1,
+                ).length
+              }
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-xs text-slate-500">
+              {isOwnerOrAdmin ? 'Total Teachers' : 'Supervised Staff'}
+            </p>
+            <p className="mt-1 font-mono-num text-2xl font-bold text-blue-700">
+              {isOwnerOrAdmin ? teachers.length : supervisedStaffIds.size}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-xs text-slate-500">
+              {isOwner ? 'Fee-Waived' : 'Managed Subjects'}
+            </p>
+            <p className="mt-1 font-mono-num text-2xl font-bold text-emerald-600">
+              {isOwner ? teachers.filter((t) => t.subscription_waived).length : visibleSubjectCards.length}
+            </p>
+          </div>
+        </div>
+
+        {/* Provision Staff / Leadership Account */}
+        {!readOnly && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <h3 className="mb-3 text-base font-bold text-slate-900">
+            {isOwnerOrAdmin
+              ? 'Add Principal, Head of Department, Head of Subject, Staff, or Parent'
+              : isHoD
+                ? 'Add Head of Subject or Department Staff'
+                : 'Add Subject Staff'}
+          </h3>
+          <form onSubmit={scopedRegisterUser} className="grid gap-3 sm:grid-cols-3">
+            <select
+              value={newRole}
+              onChange={(e) => {
+                const nextRole = e.target.value as UserRole;
+                setNewRole(nextRole);
+                if (nextRole === 'admin') setNewStaffTitle(isOwner ? 'Principal' : 'School Admin');
+                if (nextRole === 'teacher') setNewStaffTitle('Subject Staff');
+              }}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="teacher">Teacher / Academic Staff</option>
+              {(isOwner || (isOwnerOrAdmin && actorRank >= 4)) && (
+                <option value="admin">Principal / School Admin</option>
+              )}
+              <option value="student">Student</option>
+              <option value="parent">Parent</option>
+            </select>
+
+            {isStaffNewRole && (
+              <select
+                value={resolvedStaffTitle}
+                onChange={(e) => setNewStaffTitle(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                {allowedTitlesForForm.map((title) => (
+                  <option key={title} value={title}>
+                    {title}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <input
+              type="text"
+              required
+              placeholder="Full Name"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            {newRole === 'student' ? (
+              <>
+                <input
+                  type="text"
+                  required
+                  placeholder="Student Username"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <select
+                  value={newClassId}
+                  onChange={(e) => setNewClassId(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">Assign Class (optional)</option>
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : (
+              <input
+                type="email"
+                required
+                placeholder="Email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            )}
+            <input
+              type="password"
+              required
+              minLength={6}
+              placeholder="Password (min 6)"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            {isOwner && (
+              <select
+                value={newSchoolId}
+                onChange={(e) => setNewSchoolId(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="">Select School</option>
+                {schools.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {isStaffNewRole && (isOwnerOrAdmin || isHoD) && (
+              <select
+                value={isHoD && !isOwnerOrAdmin ? newDepartmentId || headedDepts[0]?.id || '' : newDepartmentId}
+                onChange={(e) => setNewDepartmentId(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                {isOwnerOrAdmin && <option value="">Assign Department (optional)</option>}
+                {(isOwnerOrAdmin ? departments : headedDepts).map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="submit"
+              disabled={creatingUser}
+              className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+            >
+              {creatingUser ? 'Creating…' : 'Create Account'}
+            </button>
+
+            {isStaffNewRole && creatableSubjects.length > 0 && (
+              <div className="sm:col-span-3 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-700">
+                    Assign Subject(s) ({newTeacherSubjectIds.length} selected)
+                  </p>
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubjectAssignmentMode('single');
+                        setNewTeacherSubjectIds((prev) => (prev.length > 0 ? [prev[0]] : []));
+                      }}
+                      className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
+                        subjectAssignmentMode === 'single'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      One Subject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubjectAssignmentMode('multiple')}
+                      className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
+                        subjectAssignmentMode === 'multiple'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Multiple Subjects
+                    </button>
+                  </div>
+                </div>
+
+                {subjectAssignmentMode === 'single' ? (
+                  <select
+                    value={newTeacherSubjectIds[0] || ''}
+                    onChange={(e) =>
+                      setNewTeacherSubjectIds(e.target.value ? [e.target.value] : [])
+                    }
+                    className="w-full sm:max-w-sm rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                  >
+                    <option value="">
+                      {isHoS && !isHoD && !isOwnerOrAdmin
+                        ? `Defaults to ${headedSubjects.map((s) => s.name).join(', ')}`
+                        : 'Select 1 subject (optional)…'}
+                    </option>
+                    {creatableSubjects.map((sub) => (
+                      <option key={sub.id} value={sub.id}>
+                        {sub.icon} {sub.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-3">
+                      {creatableSubjects.map((sub) => {
+                        const checked = newTeacherSubjectIds.includes(sub.id);
+                        return (
+                          <label key={sub.id} className="inline-flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setNewTeacherSubjectIds((prev) =>
+                                  checked ? prev.filter((id) => id !== sub.id) : [...prev, sub.id],
+                                )
+                              }
+                            />
+                            <span>
+                              {sub.icon} {sub.name}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setNewTeacherSubjectIds(creatableSubjects.map((s) => s.id))}
+                        className="text-teal-700 hover:underline cursor-pointer"
+                      >
+                        Select All ({creatableSubjects.length})
+                      </button>
+                      {newTeacherSubjectIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setNewTeacherSubjectIds([])}
+                          className="text-slate-500 hover:underline cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </form>
+        </div>
+        )}
+
+        {/* Departments & Subject Leadership */}
+        <div className="grid gap-6 lg:grid-cols-12">
+          {(isOwnerOrAdmin || isHoD) && (
+            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Departments &amp; Heads of Department</h3>
+                <p className="text-xs text-slate-500">
+                  {isOwnerOrAdmin
+                    ? 'Create academic departments, assign a Head of Department, link subjects, and manage department staff.'
+                    : 'Manage staff and subjects within your department.'}
+                </p>
+              </div>
+
+              {isOwnerOrAdmin && !readOnly && (
+                <form onSubmit={handleCreateDepartment} className="space-y-3 border-b border-slate-200 pb-4">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Department Name (e.g. STEM, Languages)"
+                    value={deptName}
+                    onChange={(e) => setDeptName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Description (optional)"
+                    value={deptDesc}
+                    onChange={(e) => setDeptDesc(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <select
+                    value={deptHeadId}
+                    onChange={(e) => setDeptHeadId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="">Select Head of Department (optional)</option>
+                    {staffMembers
+                      .filter((u) => getHierarchyRank(u, departments, subjects) < 3)
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.full_name} ({getHierarchyLabel(u, departments, subjects)})
+                        </option>
+                      ))}
+                  </select>
+
+                  {staffMembers.length > 0 && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <p className="mb-1.5 text-xs font-semibold text-slate-700">Department Staff</p>
+                      <div className="flex flex-wrap gap-2.5 max-h-28 overflow-y-auto">
+                        {staffMembers
+                          .filter((u) => getHierarchyRank(u, departments, subjects) < 3)
+                          .map((u) => {
+                            const checked = deptStaffIds.includes(u.id);
+                            return (
+                              <label key={u.id} className="inline-flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setDeptStaffIds((prev) =>
+                                      checked ? prev.filter((id) => id !== u.id) : [...prev, u.id],
+                                    )
+                                  }
+                                />
+                                <span>{u.full_name}</span>
+                              </label>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={creatingDept}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {creatingDept ? 'Creating…' : 'Create Department'}
+                  </button>
+                </form>
+              )}
+
+              <div className="space-y-3 max-h-96 overflow-y-auto">
+                {visibleDepartments.length === 0 ? (
+                  <p className="text-xs text-slate-500">No departments assigned yet.</p>
+                ) : (
+                  visibleDepartments.map((dept) => {
+                    const headName = users.find((u) => u.id === dept.head_user_id)?.full_name;
+                    const deptSubjects = getDepartmentSubjectIds(dept, users, subjects);
+                    const assignableStaff = staffMembers.filter(
+                      (u) =>
+                        u.id === dept.head_user_id ||
+                        getHierarchyRank(u, departments, subjects) < (isOwnerOrAdmin ? 3 : actorRank),
+                    );
+                    return (
+                      <div key={dept.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-bold text-slate-900">{dept.name}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {headName ? `Head: ${headName}` : 'No Head assigned'} · {dept.staff_ids.length} staff · {deptSubjects.size} subject(s)
+                            </p>
+                          </div>
+                          {isOwnerOrAdmin && !readOnly && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await apiRequest(`/api/departments/${dept.id}`, { method: 'DELETE' });
+                                onNotify(`Removed department "${dept.name}".`, 'info');
+                                await onRefresh();
+                              }}
+                              className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+
+                        {isOwnerOrAdmin && !readOnly && (
+                          <select
+                            value={dept.head_user_id || ''}
+                            onChange={(e) =>
+                              handleUpdateDepartment(dept.id, { head_user_id: e.target.value || null })
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          >
+                            <option value="">Assign Head of Department…</option>
+                            {staffMembers
+                              .filter((u) => getHierarchyRank(u, departments, subjects) < 3)
+                              .map((u) => (
+                                <option key={u.id} value={u.id}>
+                                  {u.full_name}
+                                </option>
+                              ))}
+                          </select>
+                        )}
+
+                        <div>
+                          <p className="mb-1 text-[11px] font-semibold text-slate-600">Department Subjects</p>
+                          <div className="flex flex-wrap gap-2">
+                            {subjects.map((sub) => {
+                              const linked = (dept.subject_ids || []).includes(sub.id);
+                              return (
+                                <label key={sub.id} className="inline-flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={linked}
+                                    disabled={readOnly}
+                                    onChange={() => {
+                                      const current = dept.subject_ids || [];
+                                      const next = linked
+                                        ? current.filter((id) => id !== sub.id)
+                                        : [...current, sub.id];
+                                      handleUpdateDepartment(dept.id, { subject_ids: next });
+                                    }}
+                                  />
+                                  <span>{sub.icon} {sub.name}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div>
+                          <p className="mb-1 text-[11px] font-semibold text-slate-600">Department Staff</p>
+                          <div className="flex flex-wrap gap-2 pt-0.5">
+                            {assignableStaff.map((u) => {
+                              const checked = dept.staff_ids.includes(u.id);
+                              const lockedHead = u.id === dept.head_user_id && !isOwnerOrAdmin;
+                              return (
+                                <label key={u.id} className="inline-flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    disabled={readOnly || lockedHead}
+                                    onChange={() => {
+                                      const next = checked
+                                        ? dept.staff_ids.filter((id) => id !== u.id)
+                                        : [...dept.staff_ids, u.id];
+                                      handleUpdateDepartment(dept.id, { staff_ids: next });
+                                    }}
+                                  />
+                                  <span>{u.full_name}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Subject Leadership: Heads of Subjects & Subject Staff */}
+          <div className={`space-y-4 rounded-xl border border-slate-200 bg-white p-5 ${isOwnerOrAdmin || isHoD ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Heads of Subjects &amp; Subject Staff</h3>
+              <p className="text-xs text-slate-500">
+                {isOwnerOrAdmin || isHoD
+                  ? 'Designate a Head of Subject and assign Subject Staff. Any staff member can hold one or multiple subjects across cards.'
+                  : 'Add or remove Subject Staff teaching your headed subject(s).'}
+              </p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {visibleSubjectCards.map((sub) => {
+                const subStaff = staffMembers.filter((u) => (u.subject_ids || []).includes(sub.id));
+                const headUser = users.find((u) => u.id === sub.head_user_id);
+                const canChangeHead = isOwnerOrAdmin || isHoD;
+                const candidateHeadUsers = isOwnerOrAdmin
+                  ? staffMembers.filter((u) => getHierarchyRank(u, departments, subjects) < 3)
+                  : staffMembers.filter(
+                      (u) =>
+                        u.id === currentUser.id ||
+                        (supervisedStaffIds.has(u.id) && getHierarchyRank(u, departments, subjects) < 2),
+                    );
+                const candidateStaffUsers = isOwnerOrAdmin
+                  ? staffMembers
+                  : staffMembers.filter(
+                      (u) => u.id === currentUser.id || getHierarchyRank(u, departments, subjects) < actorRank,
+                    );
+
+                return (
+                  <div key={sub.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">
+                        {sub.icon} {sub.name}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {headUser ? `Head of Subject: ${headUser.full_name}` : 'No Head of Subject assigned'} · {subStaff.length} staff
+                      </p>
+                    </div>
+
+                    {canChangeHead && !readOnly && (
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                          Head of Subject
+                        </label>
+                        <select
+                          value={sub.head_user_id || ''}
+                          onChange={(e) =>
+                            handleUpdateSubjectLeadership(sub.id, {
+                              head_user_id: e.target.value || null,
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          <option value="">Unassigned</option>
+                          {candidateHeadUsers.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.full_name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div>
+                      <p className="mb-1 text-[11px] font-semibold text-slate-600">Subject Staff</p>
+                      <div className="flex flex-wrap gap-2">
+                        {candidateStaffUsers.map((u) => {
+                          const checked = (u.subject_ids || []).includes(sub.id);
+                          const lockedSelfHead = u.id === sub.head_user_id && !isOwnerOrAdmin && !isHoD;
+                          return (
+                            <label key={u.id} className="inline-flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={readOnly || lockedSelfHead}
+                                onChange={() => {
+                                  const currentStaffIds = subStaff.map((s) => s.id);
+                                  const nextStaffIds = checked
+                                    ? currentStaffIds.filter((id) => id !== u.id)
+                                    : [...currentStaffIds, u.id];
+                                  handleUpdateSubjectLeadership(sub.id, { staff_ids: nextStaffIds });
+                                }}
+                              />
+                              <span>{u.full_name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Staff Directory Table */}
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <h3 className="mb-3 text-base font-bold text-slate-900">
+            {isOwnerOrAdmin ? 'Staff & Parent Directory' : 'Supervised Team Directory'}
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="px-3 py-2.5">Name</th>
+                  <th className="px-3 py-2.5">Hierarchy &amp; Title</th>
+                  <th className="px-3 py-2.5">Department</th>
+                  <th className="px-3 py-2.5">Assigned Subjects</th>
+                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-3 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {staffList.map((u) => {
+                  const isStaffAccount = u.role === 'teacher' || u.role === 'admin';
+                  const canManageRow = !readOnly && canManageStaffMember(u);
+                  const canInspectRow = !readOnly && Boolean(onInspectStaff) && supervisedStaffIds.has(u.id);
+                  const rowSubjectsScope = isOwnerOrAdmin
+                    ? subjects
+                    : isHoD
+                      ? editableSubjects.length > 0
+                        ? editableSubjects
+                        : subjects
+                      : headedSubjects;
+                  const rowTitleOptions = isOwner
+                    ? ['Principal', 'School Admin', 'Head of Department', 'Department Staff', 'Head of Subject', 'Subject Staff', 'Subject Teacher']
+                    : isOwnerOrAdmin
+                      ? ['School Admin', 'Head of Department', 'Department Staff', 'Head of Subject', 'Subject Staff', 'Subject Teacher']
+                      : isHoD
+                        ? ['Head of Subject', 'Department Staff', 'Subject Staff', 'Subject Teacher']
+                        : ['Subject Staff', 'Subject Teacher'];
+
+                  return (
+                    <tr key={u.id}>
+                      <td className="px-3 py-3 font-medium text-slate-900">
+                        <div className="flex items-center gap-1.5">
+                          <span>{u.full_name}</span>
+                          {u.id === currentUser.id && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                              You
+                            </span>
+                          )}
+                        </div>
+                        <span className="block text-xs text-slate-400">{u.email}</span>
+                      </td>
+                      <td className="px-3 py-3 text-xs">
+                        {isStaffAccount && canManageRow ? (
+                          <select
+                            value={u.staff_title || getHierarchyLabel(u, departments, subjects)}
+                            onChange={async (e) => {
+                              const nextTitle = e.target.value;
+                              const nextRole =
+                                nextTitle === 'Principal' || nextTitle === 'School Admin'
+                                  ? 'admin'
+                                  : u.role === 'admin' && isOwner
+                                    ? 'teacher'
+                                    : undefined;
+                              await apiRequest(`/api/users/${u.id}/staff-role`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({
+                                  staff_title: nextTitle,
+                                  ...(nextRole ? { role: nextRole } : {}),
+                                }),
+                              });
+                              onNotify(`Updated role title for ${u.full_name}.`, 'success');
+                              await onRefresh();
+                            }}
+                            className="rounded border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700"
+                          >
+                            {!rowTitleOptions.includes(u.staff_title || '') && (
+                              <option value={u.staff_title || getHierarchyLabel(u, departments, subjects)}>
+                                {u.staff_title || getHierarchyLabel(u, departments, subjects)}
+                              </option>
+                            )}
+                            {rowTitleOptions.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                            {getHierarchyLabel(u, departments, subjects)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-xs">
+                        {isStaffAccount && isOwnerOrAdmin && canManageRow ? (
+                          <select
+                            value={u.department_id || ''}
+                            onChange={async (e) => {
+                              await apiRequest(`/api/users/${u.id}/staff-role`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ department_id: e.target.value || null }),
+                              });
+                              onNotify(`Updated department for ${u.full_name}.`, 'success');
+                              await onRefresh();
+                            }}
+                            className="rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700"
+                          >
+                            <option value="">No Department</option>
+                            {departments.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : isStaffAccount ? (
+                          <span className="text-slate-700">
+                            {departments.find((d) => d.id === u.department_id)?.name || '—'}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-xs">
+                        {isStaffAccount ? (
+                          canManageRow ? (
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap gap-2">
+                                {rowSubjectsScope.map((sub) => {
+                                  const checked = (u.subject_ids || []).includes(sub.id);
+                                  return (
+                                    <label key={sub.id} className="inline-flex items-center gap-1 text-slate-700 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() => handleToggleTeacherSubject(u, sub.id)}
+                                      />
+                                      <span>{sub.name}</span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                              <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                                <span className="tabular-nums font-medium">
+                                  {(u.subject_ids || []).length === 1
+                                    ? '1 subject'
+                                    : `${(u.subject_ids || []).length} subjects`}
+                                </span>
+                                {rowSubjectsScope.length > 1 && (
+                                  <>
+                                    <span>·</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSetTeacherSubjects(u, rowSubjectsScope.map((s) => s.id))}
+                                      className="font-semibold text-teal-700 hover:underline cursor-pointer"
+                                    >
+                                      All
+                                    </button>
+                                  </>
+                                )}
+                                {(u.subject_ids || []).length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetTeacherSubjects(u, [])}
+                                    className="font-semibold text-slate-500 hover:underline cursor-pointer"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-slate-600">
+                              {(u.subject_ids || [])
+                                .map((sid) => subjects.find((s) => s.id === sid)?.name)
+                                .filter(Boolean)
+                                .join(', ') || 'All / Unassigned'}
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-xs">
+                        {u.role === 'teacher'
+                          ? u.subscription_waived
+                            ? 'Fee Waived'
+                            : u.trial_ends_at
+                              ? `Trial ends ${new Date(u.trial_ends_at).toLocaleDateString()}`
+                              : 'Active'
+                          : 'Active'}
+                      </td>
+                      <td className="px-3 py-3 text-right">
+                        <div className="flex flex-wrap justify-end gap-2">
+                          {canInspectRow && onInspectStaff && (
+                            <button
+                              type="button"
+                              onClick={() => onInspectStaff(u)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              View Account
+                            </button>
+                          )}
+                          {u.id !== currentUser.id && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenInboxWith(u.id)}
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                            >
+                              Message
+                            </button>
+                          )}
+                          {!readOnly && isOwner && u.role === 'teacher' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await apiRequest(`/api/users/${u.id}/waive`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({ waived: !u.subscription_waived }),
+                                });
+                                onNotify('Updated teacher subscription status.', 'success');
+                                await onRefresh();
+                              }}
+                              className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 cursor-pointer"
+                            >
+                              {u.subscription_waived ? 'Revoke Waiver' : 'Waive Fee'}
+                            </button>
+                          )}
+                          {!readOnly && (canManageRow || (isOwnerOrAdmin && u.role === 'parent')) && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await apiRequest(`/api/users/${u.id}`, { method: 'DELETE' });
+                                onNotify('Account removed.', 'info');
+                                await onRefresh();
+                              }}
+                              className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'questions') {
+    const allowedSubjectIds = new Set(editableSubjects.map((s) => s.id));
+    const editableTopics = topics.filter((t) => allowedSubjectIds.has(t.subject_id));
+    const activeSubjectObj = editableSubjects.find((s) => s.id === activeSubjectId) || null;
+    const subjectTopics = topics.filter((t) => t.subject_id === activeSubjectId);
+
+    const filteredQs = questions.filter((q) => {
+      if (qFilterTopic !== 'all' && q.topic_id !== qFilterTopic) return false;
+      if (qFilterSubject !== 'all') {
+        const t = topics.find((x) => x.id === q.topic_id);
+        if (!t || t.subject_id !== qFilterSubject) return false;
+      }
+      const creatorRole = q.created_by_role || users.find((u) => u.id === q.created_by)?.role;
+      if (qFilterOrigin === 'owner' && creatorRole !== 'owner') return false;
+      if (qFilterOrigin === 'mine' && q.created_by !== currentUser.id) return false;
+      return true;
+    });
+
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">Subjects, Topics &amp; Question Bank</h2>
+          <p className="mt-0.5 text-sm text-slate-600">
+            {isOwnerOrAdmin
+              ? 'Add or remove school subjects, divide each subject into topics, assign subject teachers, and publish visual practice questions.'
+              : 'Divide your assigned subjects into organized topics and publish visual practice questions.'}
+          </p>
+        </div>
+
+        {currentUser.role === 'teacher' && editableSubjects.length === 0 && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            <strong>No subject assigned yet.</strong> Teachers only have access to their assigned subject. Ask your School Admin or Platform Owner to assign your subject in <em>Leadership &amp; Staff</em> or <em>Classes &amp; Roster</em>.
+          </div>
+        )}
+
+        {/* Row 1: Subjects Manager + Divide Subject into Topics */}
+        <div className="grid gap-6 lg:grid-cols-12">
+          {/* Subjects Panel */}
+          <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                {isOwnerOrAdmin
+                  ? `School Subjects (${subjects.length})`
+                  : `My Assigned Subjects (${editableSubjects.length})`}
+              </h3>
+              <p className="text-xs text-slate-500">
+                {isOwnerOrAdmin
+                  ? 'Add subjects beyond Mathematics (Science, English, History, Computing, etc.) or click a subject to divide it into topics.'
+                  : 'Select one of your assigned subjects to view or divide its topics.'}
+              </p>
+            </div>
+
+            {isOwnerOrAdmin && !readOnly && (
+              <form onSubmit={handleCreateSubject} className="space-y-2.5 border-b border-slate-200 pb-4">
+                <div className="grid grid-cols-4 gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Subject name (e.g. Biology, History)"
+                    value={subName}
+                    onChange={(e) => setSubName(e.target.value)}
+                    className="col-span-3 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Icon"
+                    value={subIcon}
+                    onChange={(e) => setSubIcon(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-2 py-2 text-center text-sm"
+                  />
+                </div>
+                <input
+                  type="text"
+                  placeholder="Short description (optional)"
+                  value={subDesc}
+                  onChange={(e) => setSubDesc(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Subject
+                </button>
+              </form>
+            )}
+
+            <div className="max-h-72 space-y-2 overflow-y-auto">
+              {(isOwnerOrAdmin ? subjects : editableSubjects).length === 0 ? (
+                <p className="text-xs text-slate-500">No subjects assigned to your account yet.</p>
+              ) : (
+                (isOwnerOrAdmin ? subjects : editableSubjects).map((sub) => {
+                  const count = topics.filter((t) => t.subject_id === sub.id).length;
+                  const canEditSub = allowedSubjectIds.has(sub.id);
+                  const selected = activeSubjectId === sub.id;
+                  return (
+                    <div
+                      key={sub.id}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-xs ${
+                        selected ? 'border-teal-500 bg-teal-50/70' : 'border-slate-200 bg-slate-50'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        disabled={!canEditSub}
+                        onClick={() => setSelectedSubjectId(sub.id)}
+                        className="flex-1 text-left cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <span className="font-bold text-slate-900">
+                          {sub.icon} {sub.name}
+                        </span>
+                        <span className="ml-2 text-slate-500 tabular-nums">· {count} topics</span>
+                        {sub.description && <p className="mt-0.5 text-[11px] text-slate-500 truncate">{sub.description}</p>}
+                      </button>
+                      {isOwnerOrAdmin && !readOnly && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await apiRequest(`/api/subjects/${sub.id}`, { method: 'DELETE' });
+                              onNotify(`Removed subject "${sub.name}".`, 'info');
+                              await onRefresh();
+                            } catch (err: any) {
+                              onNotify(err.message, 'error');
+                            }
+                          }}
+                          className="shrink-0 font-semibold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Divide Subject into Topics Panel */}
+          <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Divide Subject into Topics
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {activeSubjectObj
+                    ? `Organizing topics inside ${activeSubjectObj.icon} ${activeSubjectObj.name}`
+                    : 'Select a subject to add or remove topics.'}
+                </p>
+              </div>
+              <select
+                value={activeSubjectId}
+                onChange={(e) => setSelectedSubjectId(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold"
+              >
+                {editableSubjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.icon} {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {!readOnly && (
+              <form onSubmit={handleCreateTopic} className="space-y-2.5 border-b border-slate-200 pb-4">
+                <div className="grid grid-cols-4 gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder={activeSubjectObj ? `New topic in ${activeSubjectObj.name}…` : 'Topic name'}
+                    value={topicName}
+                    onChange={(e) => setTopicName(e.target.value)}
+                    className="col-span-3 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={topicIcon}
+                    onChange={(e) => setTopicIcon(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-2 py-2 text-center text-sm"
+                  />
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    placeholder="Stage group (e.g. Primary Stages 4–6)"
+                    value={topicStage}
+                    onChange={(e) => setTopicStage(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Topic description"
+                    value={topicDesc}
+                    onChange={(e) => setTopicDesc(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={!activeSubjectId}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Topic to {activeSubjectObj?.name || 'Subject'}
+                </button>
+              </form>
+            )}
+
+            <div className="max-h-72 space-y-2 overflow-y-auto">
+              {subjectTopics.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No topics inside {activeSubjectObj?.name || 'this subject'} yet.
+                </p>
+              ) : (
+                subjectTopics.map((t) => (
+                  <div key={t.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">
+                        {t.icon} {t.name}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {t.stage_group}
+                        {t.description ? ` · ${t.description}` : ''}
+                      </p>
+                    </div>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await apiRequest(`/api/topics/${t.id}`, { method: 'DELETE' });
+                            onNotify(`Removed topic "${t.name}".`, 'info');
+                            await onRefresh();
+                          } catch (err: any) {
+                            onNotify(err.message, 'error');
+                          }
+                        }}
+                        className="shrink-0 font-semibold text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Row 2: Publish Visual Question + Bank */}
+        <div className="grid gap-6 lg:grid-cols-12">
+          {!readOnly && (
+          <form
+            onSubmit={handlePublishQuestion}
+            className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5"
+          >
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Publish Visual Practice Question</h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {isOwner
+                  ? 'Questions you add appear for teachers only, who can assign them to all students or selected students.'
+                  : isOwnerOrAdmin
+                    ? 'Upload questions to any subject topic. As Admin you can also remove questions.'
+                    : 'Upload questions inside your assigned subjects and use the Protractor or Ruler to measure angles.'}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <select
+                value={editableTopics.some((t) => t.id === qTopicId) ? qTopicId : editableTopics[0]?.id || ''}
+                onChange={(e) => setQTopicId(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                {editableTopics.map((t) => {
+                  const subName = subjects.find((s) => s.id === t.subject_id)?.name;
+                  return (
+                    <option key={t.id} value={t.id}>
+                      {subName ? `${subName} — ${t.name}` : t.name}
+                    </option>
+                  );
+                })}
+              </select>
+              <select
+                value={qStage}
+                onChange={(e) => setQStage(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                {[1, 2, 3, 4, 5, 6].map((n) => (
+                  <option key={n} value={`Primary Stage ${n}`}>
+                    Primary Stage {n}
+                  </option>
+                ))}
+                {[7, 8, 9].map((n) => (
+                  <option key={n} value={`Lower Secondary Stage ${n}`}>
+                    Lower Secondary Stage {n}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <input
+                type="text"
+                required
+                placeholder="Question Title"
+                value={qTitle}
+                onChange={(e) => setQTitle(e.target.value)}
+                className="col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={qPoints}
+                onChange={(e) => setQPoints(Number(e.target.value))}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <input
+                type="file"
+                accept="image/*"
+                required
+                onChange={(e) => setQFile(e.target.files?.[0] || null)}
+                className="text-xs text-slate-600"
+              />
+              <input
+                type="number"
+                step="0.1"
+                min="0.5"
+                placeholder="Picture width cm (for Ruler)"
+                value={qWidthCm}
+                onChange={(e) => setQWidthCm(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">
+                  Geometry Measuring Tools
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenMeasure(qPreviewUrl || '', 'protractor', qWidthCm ? Number(qWidthCm) : null)
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    Protractor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenMeasure(qPreviewUrl || '', 'ruler', qWidthCm ? Number(qWidthCm) : null)
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                  >
+                    <Ruler className="h-3.5 w-3.5" />
+                    Ruler
+                  </button>
+                </div>
+              </div>
+              {qPreviewUrl ? (
+                <img
+                  src={qPreviewUrl}
+                  alt="Question diagram preview"
+                  className="h-32 w-full rounded-lg bg-white object-contain border border-slate-200"
+                />
+              ) : (
+                <p className="text-[11px] text-slate-500">
+                  Open the interactive Protractor or Ruler anytime, or upload a diagram image above to measure directly on top of it.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-3 border-t border-slate-200 pt-3">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  How Should Student Answers Be Checked?
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQAnswerMode('short');
+                      setAnswerGroups([]);
+                    }}
+                    className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                      qAnswerMode === 'short'
+                        ? 'border-blue-600 bg-blue-50 text-blue-900'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    Short Answer / Number
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQAnswerMode('explanation');
+                      setAnswerGroups([]);
+                    }}
+                    className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                      qAnswerMode === 'explanation'
+                        ? 'border-teal-600 bg-teal-50 text-teal-900'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    Explanation (AI Meaning Check)
+                  </button>
+                </div>
+              </div>
+
+              {qAnswerMode === 'explanation' ? (
+                <div className="space-y-2 rounded-lg border border-teal-200 bg-teal-50/50 p-3">
+                  <label className="block text-xs font-semibold text-teal-950">
+                    Model Answer / Key Meaning (AI accepts any student wording with the same meaning)
+                  </label>
+                  <textarea
+                    rows={3}
+                    placeholder="e.g. Plants use sunlight energy in photosynthesis to turn water and carbon dioxide into glucose (sugar) and oxygen."
+                    value={explanationModelText}
+                    onChange={(e) => setExplanationModelText(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  />
+                  {answerGroups.map((g, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-teal-200 bg-white px-3 py-1.5 text-xs"
+                    >
+                      <span className="text-slate-700">
+                        <strong>Part {idx + 1}:</strong> {g.values.join(' OR ')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAnswerGroups((prev) => prev.filter((_, i) => i !== idx))}
+                        className="font-bold text-rose-600"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-teal-800">
+                      Commas are preserved — students do not need to match your exact words.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const val = explanationModelText.trim();
+                        if (!val) return;
+                        setAnswerGroups((prev) => [...prev, { values: [val] }]);
+                        setExplanationModelText('');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add Extra Part
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Accepted Answer Slots (comma-separated aliases per slot)
+                  </label>
+                  {answerGroups.map((g, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs"
+                    >
+                      <span>
+                        <strong>Slot {idx + 1}:</strong> {g.values.join(', ')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAnswerGroups((prev) => prev.filter((_, i) => i !== idx))}
+                        className="font-bold text-rose-600"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="e.g. 60, 60°, sixty"
+                      value={newGroupRaw}
+                      onChange={(e) => setNewGroupRaw(e.target.value)}
+                      className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const vals = newGroupRaw
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        if (!vals.length) return;
+                        setAnswerGroups((prev) => [...prev, { values: vals }]);
+                        setNewGroupRaw('');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add Slot
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={publishingQ || editableTopics.length === 0}
+              className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+            >
+              {publishingQ ? 'Publishing…' : 'Publish Question'}
+            </button>
+          </form>
+          )}
+
+          <div className={`rounded-xl border border-slate-200 bg-white p-5 ${readOnly ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-base font-bold text-slate-900">Published Questions ({filteredQs.length})</h3>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={qFilterOrigin}
+                  onChange={(e) => setQFilterOrigin(e.target.value as 'all' | 'owner' | 'mine')}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+                >
+                  <option value="all">All Questions</option>
+                  <option value="owner">Added by Owner</option>
+                  <option value="mine">My Uploads</option>
+                </select>
+                <select
+                  value={qFilterSubject}
+                  onChange={(e) => {
+                    setQFilterSubject(e.target.value);
+                    setQFilterTopic('all');
+                  }}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+                >
+                  <option value="all">{isOwnerOrAdmin ? 'All Subjects' : 'My Subject(s)'}</option>
+                  {(isOwnerOrAdmin ? subjects : editableSubjects).map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.icon} {s.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={qFilterTopic}
+                  onChange={(e) => setQFilterTopic(e.target.value)}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+                >
+                  <option value="all">All Topics</option>
+                  {topics
+                    .filter((t) => qFilterSubject === 'all' || t.subject_id === qFilterSubject)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.icon} {t.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              {filteredQs.map((q) => {
+                const topic = topics.find((t) => t.id === q.topic_id);
+                const subject = subjects.find((s) => s.id === topic?.subject_id);
+                const creatorRole = q.created_by_role || users.find((u) => u.id === q.created_by)?.role;
+                const isOwnerQuestion = creatorRole === 'owner';
+                const assignment = questionAssignments.find(
+                  (a) => a.question_id === q.id && a.teacher_id === currentUser.id,
+                );
+                const canDeleteQuestion = !readOnly && (isOwnerOrAdmin || q.created_by === currentUser.id);
+                const isAssigningThis = expandedAssignQId === q.id;
+                return (
+                  <div key={q.id} className="flex flex-col justify-between rounded-xl border border-slate-200 p-4 space-y-3">
+                    <div>
+                      <img
+                        src={q.image_url}
+                        alt={q.title}
+                        referrerPolicy="no-referrer"
+                        onClick={() => onOpenZoom(q.image_url)}
+                        className="h-36 w-full cursor-zoom-in rounded bg-slate-50 object-contain"
+                      />
+                      <p className="mt-2 text-xs text-slate-500">
+                        {subject ? `${subject.name} · ` : ''}
+                        {topic?.name ? `${topic.name} · ` : ''}
+                        {q.stage} · {q.points} pts
+                        {q.answer_mode === 'explanation' ? ' · AI Meaning Check' : ''}
+                        {q.created_by_name ? ` · By ${q.created_by_name}` : ''}
+                      </p>
+                      <h4 className="mt-1 text-sm font-bold text-slate-900">{q.title}</h4>
+
+                      {isOwnerQuestion && (
+                        <div className="mt-2">
+                          {isOwnerOrAdmin ? (
+                            <span className="inline-block rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                              Owner Question · Visible to Teachers Only Until Assigned
+                            </span>
+                          ) : assignment?.scope === 'all' ? (
+                            <span className="inline-block rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                              Added by Owner · Assigned to All Students
+                            </span>
+                          ) : assignment?.scope === 'selected' ? (
+                            <span className="inline-block rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
+                              Added by Owner · Assigned to {assignment.student_ids.length} Student(s)
+                            </span>
+                          ) : (
+                            <span className="inline-block rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                              Added by Owner · Teachers Only (Unassigned)
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenMeasure(q.image_url, 'protractor', q.image_width_cm)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <Compass className="h-3 w-3 text-teal-600" />
+                            Protractor
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenMeasure(q.image_url, 'ruler', q.image_width_cm)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <Ruler className="h-3 w-3 text-amber-600" />
+                            Ruler
+                          </button>
+                          {currentUser.role === 'teacher' && !readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => openAssignEditor(q)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                            >
+                              <Users className="h-3 w-3" />
+                              {assignment ? 'Edit Assignment' : 'Assign Students'}
+                            </button>
+                          )}
+                        </div>
+                        {canDeleteQuestion && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await apiRequest(`/api/questions/${q.id}`, { method: 'DELETE' });
+                                onNotify('Question deleted.', 'info');
+                                await onRefresh();
+                              } catch (err: any) {
+                                onNotify(err.message || 'Could not delete question.', 'error');
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Delete
+                          </button>
+                        )}
+                      </div>
+
+                      {isAssigningThis && !readOnly && currentUser.role === 'teacher' && (
+                        <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 space-y-2.5 text-xs">
+                          <p className="font-bold text-slate-900">Assign Question to Students</p>
+                          <div className="flex flex-wrap gap-2">
+                            {(
+                              [
+                                { id: 'none', label: 'Teachers Only' },
+                                { id: 'all', label: 'All My Students' },
+                                { id: 'selected', label: 'Selected Students' },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setDraftAssignScope(opt.id)}
+                                className={`rounded-lg px-2.5 py-1 font-semibold border cursor-pointer ${
+                                  draftAssignScope === opt.id
+                                    ? 'bg-blue-700 text-white border-blue-700'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {draftAssignScope === 'selected' && (
+                            <div className="max-h-32 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 space-y-1">
+                              {students.length === 0 ? (
+                                <p className="text-slate-500">No students assigned to your account.</p>
+                              ) : (
+                                students.map((st) => {
+                                  const checked = draftAssignStudentIds.includes(st.id);
+                                  const stClassName = classes.find((c) => c.id === st.class_id)?.name;
+                                  return (
+                                    <label key={st.id} className="flex items-center gap-2 text-slate-800 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() =>
+                                          setDraftAssignStudentIds((prev) =>
+                                            checked ? prev.filter((id) => id !== st.id) : [...prev, st.id],
+                                          )
+                                        }
+                                      />
+                                      <span className="truncate">
+                                        {st.full_name} {stClassName ? `(${stClassName})` : ''}
+                                      </span>
+                                    </label>
+                                  );
+                                })
+                              )}
+                            </div>
+                          )}
+
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedAssignQId(null)}
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-600 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingAssign}
+                              onClick={() => handleSaveQuestionAssignment(q.id)}
+                              className="rounded-lg bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              {savingAssign ? 'Saving…' : 'Save Assignment'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // --- CLASSROOM MANAGEMENT (Teacher / Admin) ---
+  const rankedStudents = assignPlaces(
+    students.filter(
+      (s) =>
+        !search.trim() ||
+        s.full_name.toLowerCase().includes(search.trim().toLowerCase()) ||
+        (s.username || '').toLowerCase().includes(search.trim().toLowerCase()),
+    ),
+  );
+  const avgScore = students.length
+    ? Math.round(students.reduce((a, s) => a + (s.score || 0), 0) / students.length)
+    : 0;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">Classroom &amp; User Management</h2>
+          <p className="mt-0.5 text-sm text-slate-600">
+            Organize classes, register students &amp; parents, and export class leaderboards to PDF or Excel.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => exportClassDashboardExcel(students, currentUser.school_name)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+            Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => exportClassDashboardPDF(students, currentUser.full_name, currentUser.school_name)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <FileText className="h-4 w-4 text-rose-600" />
+            PDF
+          </button>
+        </div>
+      </div>
+
+      {/* KPIs */}
+      <div className="grid grid-cols-3 gap-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Students</p>
+          <p className="mt-1 font-mono-num text-2xl font-bold text-slate-900">{students.length}</p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Class Average</p>
+          <p className="mt-1 font-mono-num text-2xl font-bold text-blue-700">{avgScore} pts</p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Top Score</p>
+          <p className="mt-1 font-mono-num text-2xl font-bold text-amber-600">
+            {rankedStudents[0]?.score || 0} pts
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Left: Classes & Register Student/Parent */}
+        {!readOnly && (
+        <div className="space-y-5 lg:col-span-4">
+          <form onSubmit={handleCreateClass} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+            <h3 className="text-base font-bold text-slate-900">Create Class</h3>
+            <input
+              type="text"
+              required
+              placeholder="Class Name (e.g. Stage 5 Maths)"
+              value={className}
+              onChange={(e) => setClassName(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <input
+              type="text"
+              placeholder="Stage"
+              value={classStage}
+              onChange={(e) => setClassStage(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <button
+              type="submit"
+              className="w-full rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              Add Class
+            </button>
+            <div className="space-y-1.5 pt-2">
+              {classes.map((c) => (
+                <div key={c.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5 text-xs">
+                  <span className="font-semibold text-slate-800">{c.name}</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiRequest(`/api/classes/${c.id}`, { method: 'DELETE' });
+                      await onRefresh();
+                    }}
+                    className="text-rose-600 hover:underline"
+                  >
+                    Delete
+                  </button>
+                </div>
+              ))}
+            </div>
+          </form>
+
+          <form onSubmit={handleRegisterUser} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <UserPlus className="h-4 w-4 text-blue-700" />
+              Register Student or Parent
+            </div>
+            <select
+              value={effectiveClassroomRole}
+              onChange={(e) => setNewRole(e.target.value as UserRole)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="student">Student</option>
+              <option value="parent">Parent</option>
+              {(currentUser.role === 'admin' || currentUser.role === 'owner') && (
+                <option value="teacher">Teacher</option>
+              )}
+            </select>
+            <input
+              type="text"
+              required
+              placeholder="Full Name"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            {effectiveClassroomRole === 'student' ? (
+              <>
+                <input
+                  type="text"
+                  required
+                  placeholder="Username (e.g. sara.m5)"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <select
+                  value={newClassId}
+                  onChange={(e) => setNewClassId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">Assign Class (optional)</option>
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                {isOwnerOrAdmin && (
+                  <select
+                    value={newStudentTeacherId}
+                    onChange={(e) => setNewStudentTeacherId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="">Assign Teacher (defaults to creator)</option>
+                    {teachers.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.full_name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </>
+            ) : (
+              <>
+                <input
+                  type="email"
+                  required
+                  placeholder="Email"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                {effectiveClassroomRole === 'parent' && (
+                  <input
+                    type="text"
+                    placeholder="Child's Student Username"
+                    value={newParentChildUsername}
+                    onChange={(e) => setNewParentChildUsername(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                )}
+              </>
+            )}
+            <input
+              type="password"
+              required
+              minLength={6}
+              placeholder="Password (min 6)"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            {effectiveClassroomRole === 'teacher' && subjects.length > 0 && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-700">
+                    Subject(s) ({newTeacherSubjectIds.length} selected)
+                  </p>
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubjectAssignmentMode('single');
+                        setNewTeacherSubjectIds((prev) => (prev.length > 0 ? [prev[0]] : []));
+                      }}
+                      className={`rounded-md px-2 py-0.5 transition cursor-pointer ${
+                        subjectAssignmentMode === 'single'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      One
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubjectAssignmentMode('multiple')}
+                      className={`rounded-md px-2 py-0.5 transition cursor-pointer ${
+                        subjectAssignmentMode === 'multiple'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Multiple
+                    </button>
+                  </div>
+                </div>
+                {subjectAssignmentMode === 'single' ? (
+                  <select
+                    value={newTeacherSubjectIds[0] || ''}
+                    onChange={(e) =>
+                      setNewTeacherSubjectIds(e.target.value ? [e.target.value] : [])
+                    }
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">Select 1 subject (optional)…</option>
+                    {subjects.map((sub) => (
+                      <option key={sub.id} value={sub.id}>
+                        {sub.icon} {sub.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="flex flex-wrap gap-2.5">
+                    {subjects.map((sub) => {
+                      const checked = newTeacherSubjectIds.includes(sub.id);
+                      return (
+                        <label key={sub.id} className="inline-flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setNewTeacherSubjectIds((prev) =>
+                                checked ? prev.filter((id) => id !== sub.id) : [...prev, sub.id],
+                              )
+                            }
+                          />
+                          <span>
+                            {sub.icon} {sub.name}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={creatingUser}
+              className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+            >
+              {creatingUser ? 'Creating…' : `Create ${effectiveClassroomRole}`}
+            </button>
+          </form>
+        </div>
+        )}
+
+        {/* Right: Class Dashboard Table */}
+        <div className={`rounded-xl border border-slate-200 bg-white p-5 ${readOnly ? 'lg:col-span-12' : 'lg:col-span-8'}`}>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base font-bold text-slate-900">Class Roster &amp; Rankings</h3>
+            <input
+              type="search"
+              placeholder="Search student…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+            />
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="px-3 py-2">Rank</th>
+                  <th className="px-3 py-2">Student</th>
+                  <th className="px-3 py-2">Class</th>
+                  <th className="px-3 py-2">Teacher</th>
+                  <th className="px-3 py-2">Solved</th>
+                  <th className="px-3 py-2">Score</th>
+                  <th className="px-3 py-2 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {rankedStudents.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-3 py-8 text-center text-sm text-slate-500">
+                      No students registered yet.
+                    </td>
+                  </tr>
+                ) : (
+                  rankedStudents.map((s) => (
+                    <tr key={s.id} className="hover:bg-slate-50">
+                      <td className="px-3 py-2.5 font-mono-num font-bold">
+                        #{s.rank}
+                        {s.tied && <span className="ml-1 text-xs font-normal text-amber-700">(tied)</span>}
+                      </td>
+                      <td className="px-3 py-2.5 font-medium text-slate-900">
+                        {s.full_name}
+                        <span className="block text-xs text-slate-400">{s.username}</span>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {readOnly ? (
+                          <span className="text-xs text-slate-600">
+                            {classes.find((c) => c.id === s.class_id)?.name || 'No Class'}
+                          </span>
+                        ) : (
+                          <select
+                            value={s.class_id || ''}
+                            onChange={async (e) => {
+                              await apiRequest(`/api/users/${s.id}/class`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ class_id: e.target.value || null }),
+                              });
+                              onNotify('Updated student class.', 'success');
+                              await onRefresh();
+                            }}
+                            className="rounded border border-slate-200 px-2 py-1 text-xs"
+                          >
+                            <option value="">No Class</option>
+                            {classes.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {isOwnerOrAdmin && !readOnly ? (
+                          <select
+                            value={s.teacher_id || ''}
+                            onChange={async (e) => {
+                              await apiRequest(`/api/users/${s.id}/class`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ teacher_id: e.target.value || null }),
+                              });
+                              onNotify('Updated student teacher assignment.', 'success');
+                              await onRefresh();
+                            }}
+                            className="rounded border border-slate-200 px-2 py-1 text-xs"
+                          >
+                            <option value="">Unassigned</option>
+                            {teachers.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.full_name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="text-xs text-slate-600">
+                            {users.find((u) => u.id === s.teacher_id)?.full_name || 'Assigned'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono-num">{s.questions_solved}</td>
+                      <td className="px-3 py-2.5 font-mono-num font-bold text-blue-700">{s.score} pts</td>
+                      <td className="px-3 py-2.5 text-right">
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenInboxWith(s.id)}
+                            className="rounded border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            {readOnly ? 'View Messages' : 'Message'}
+                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await apiRequest(`/api/users/${s.id}`, { method: 'DELETE' });
+                                onNotify('Student removed.', 'info');
+                                await onRefresh();
+                              }}
+                              className="rounded border border-rose-200 px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {isOwnerOrAdmin && !readOnly && teachers.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <h3 className="text-base font-bold text-slate-900">Subject Staff &amp; Teacher Assignments</h3>
+          <p className="mt-0.5 mb-3 text-xs text-slate-500">
+            Assign each teacher or subject staff member to one or multiple subjects so they can divide those subjects into topics and manage questions.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="px-3 py-2">Subject Staff</th>
+                  <th className="px-3 py-2">Assigned Subjects (One or Multiple)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {teachers.map((t) => (
+                  <tr key={t.id}>
+                    <td className="px-3 py-2.5 font-medium text-slate-900">
+                      {t.full_name}
+                      <span className="block text-xs text-slate-400">
+                        {t.staff_title || 'Subject Staff'} · {t.email}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-xs">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap gap-3">
+                          {subjects.map((sub) => {
+                            const checked = (t.subject_ids || []).includes(sub.id);
+                            return (
+                              <label key={sub.id} className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => handleToggleTeacherSubject(t, sub.id)}
+                                />
+                                <span>
+                                  {sub.icon} {sub.name}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                          <span className="tabular-nums font-medium">
+                            {(t.subject_ids || []).length === 1
+                              ? '1 subject'
+                              : `${(t.subject_ids || []).length} subjects`}
+                          </span>
+                          <span>·</span>
+                          <button
+                            type="button"
+                            onClick={() => handleSetTeacherSubjects(t, subjects.map((s) => s.id))}
+                            className="font-semibold text-teal-700 hover:underline cursor-pointer"
+                          >
+                            All
+                          </button>
+                          {(t.subject_ids || []).length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleSetTeacherSubjects(t, [])}
+                              className="font-semibold text-slate-500 hover:underline cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

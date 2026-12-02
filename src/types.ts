@@ -1,0 +1,411 @@
+export type UserRole = 'owner' | 'admin' | 'teacher' | 'student' | 'parent';
+
+export interface UserProfile {
+  id: string;
+  role: UserRole;
+  full_name: string;
+  email?: string;
+  username?: string;
+  school_id?: string | null;
+  school_name?: string;
+  teacher_id?: string | null;
+  class_id?: string | null;
+  department_id?: string | null;
+  staff_title?: string;
+  subject_ids?: string[];
+  child_ids?: string[];
+  score: number;
+  questions_solved: number;
+  trial_ends_at?: string | null;
+  subscription_waived?: boolean;
+  avatar_url?: string | null;
+  created_at: string;
+}
+
+export interface School {
+  id: string;
+  name: string;
+  district?: string;
+  created_at: string;
+}
+
+export interface SchoolClass {
+  id: string;
+  name: string;
+  stage?: string;
+  teacher_id: string;
+  school_id?: string | null;
+  created_at: string;
+}
+
+export interface Department {
+  id: string;
+  name: string;
+  description: string;
+  school_id?: string | null;
+  head_user_id?: string | null;
+  staff_ids: string[];
+  subject_ids?: string[];
+  created_at: string;
+}
+
+export interface Subject {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+  head_user_id?: string | null;
+  created_at: string;
+}
+
+export interface Topic {
+  id: string;
+  subject_id: string;
+  name: string;
+  icon: string;
+  stage_group: string;
+  description: string;
+}
+
+export interface AnswerGroup {
+  values: string[];
+}
+
+export interface MathQuestion {
+  id: string;
+  topic_id: string;
+  title: string;
+  stage: string;
+  image_url: string;
+  points: number;
+  slot_count: number;
+  image_width_cm?: number | null;
+  require_multi?: boolean;
+  answer_mode?: 'short' | 'explanation';
+  answer_groups?: AnswerGroup[];
+  created_by?: string | null;
+  created_by_name?: string | null;
+  created_by_role?: UserRole | null;
+  created_at: string;
+}
+
+export interface QuestionAssignment {
+  id: string;
+  question_id: string;
+  teacher_id: string;
+  scope: 'all' | 'selected';
+  student_ids: string[];
+  assigned_at: string;
+  updated_at: string;
+}
+
+export type DayOfWeek =
+  | 'Monday'
+  | 'Tuesday'
+  | 'Wednesday'
+  | 'Thursday'
+  | 'Friday'
+  | 'Saturday'
+  | 'Sunday';
+
+export interface ScheduleEntry {
+  id: string;
+  school_id?: string | null;
+  class_id: string;
+  class_name?: string;
+  subject_id?: string | null;
+  subject_name?: string;
+  teacher_id?: string | null;
+  teacher_name?: string;
+  day_of_week: DayOfWeek;
+  start_time: string;
+  end_time: string;
+  room?: string;
+  notes?: string;
+  created_at: string;
+}
+
+export interface AttemptResult {
+  is_correct: boolean;
+  points_awarded: number;
+  new_score: number;
+  questions_solved: number;
+  ai_feedback?: string;
+  ai_unavailable?: boolean;
+}
+
+export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
+
+export interface AttendanceRecord {
+  id: string;
+  student_id: string;
+  student_name?: string;
+  class_id: string;
+  class_name?: string;
+  school_id?: string | null;
+  date: string;
+  status: AttendanceStatus;
+  note?: string;
+  marked_by: string;
+  updated_at: string;
+}
+
+export type MaterialType = 'pdf' | 'ppt' | 'interactive';
+
+export interface InteractiveSlide {
+  title: string;
+  body: string;
+  formula?: string;
+  checkQuestion?: string;
+  checkAnswer?: string;
+  hint?: string;
+}
+
+export interface CourseMaterial {
+  id: string;
+  title: string;
+  description: string;
+  type: MaterialType;
+  class_id?: string | null;
+  topic_id?: string | null;
+  teacher_id: string;
+  teacher_name?: string;
+  school_id?: string | null;
+  file_url?: string;
+  file_name?: string;
+  slides?: InteractiveSlide[];
+  created_at: string;
+}
+
+export type VirtualPlatform = 'zoom' | 'teams' | 'google_classroom';
+
+export interface VirtualLesson {
+  id: string;
+  title: string;
+  platform: VirtualPlatform;
+  meeting_url: string;
+  scheduled_at: string;
+  duration_min: number;
+  class_id?: string | null;
+  class_name?: string;
+  topic_id?: string | null;
+  teacher_id: string;
+  teacher_name?: string;
+  school_id?: string | null;
+  notes?: string;
+  created_at: string;
+}
+
+export interface Quiz {
+  id: string;
+  teacher_id: string;
+  title: string;
+  max_mark: number;
+  quiz_date: string;
+  class_id?: string | null;
+  topic_id?: string | null;
+  created_at: string;
+}
+
+export interface QuizMark {
+  quiz_id: string;
+  student_id: string;
+  mark: number | null;
+  note?: string | null;
+  ai_feedback?: string | null;
+}
+
+export interface FeedPost {
+  id: string;
+  author_id: string;
+  author_name: string;
+  author_role: UserRole;
+  content: string | null;
+  image_url: string | null;
+  created_at: string;
+}
+
+export interface DirectMessage {
+  id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_role: UserRole;
+  recipient_id: string;
+  body: string;
+  read: boolean;
+  created_at: string;
+}
+
+export interface Challenge {
+  id: string;
+  challenger_id: string;
+  opponent_id: string;
+  challenger_name?: string;
+  opponent_name?: string;
+  status: 'pending' | 'active' | 'completed' | 'declined' | 'cancelled';
+  challenger_question_id: string;
+  opponent_question_id: string;
+  challenger_result: 'correct' | 'wrong' | 'timeout' | null;
+  opponent_result: 'correct' | 'wrong' | 'timeout' | null;
+  challenger_steal_result: 'correct' | 'wrong' | null;
+  opponent_steal_result: 'correct' | 'wrong' | null;
+  challenger_points: number;
+  opponent_points: number;
+  winner_id: string | null;
+  round_started_at: string;
+  round_duration_sec: number;
+  created_at: string;
+}
+
+export interface CrosswordChallenge {
+  id: string;
+  challenger_id: string;
+  opponent_id: string;
+  challenger_name?: string;
+  opponent_name?: string;
+  status: 'pending' | 'active' | 'completed' | 'declined';
+  question_ids: string[];
+  challenger_progress: Record<string, boolean>;
+  opponent_progress: Record<string, boolean>;
+  winner_id: string | null;
+  round_started_at: string;
+  round_duration_sec: number;
+  created_at: string;
+}
+
+export interface WeeklyCertificate {
+  id: string;
+  week_start: string;
+  week_end: string;
+  student_id: string;
+  student_name: string;
+  school_name: string;
+  rank: number;
+  questions_solved: number;
+  generated_at: string;
+}
+
+export interface StudentNote {
+  id: string;
+  student_id: string;
+  teacher_id: string;
+  teacher_name?: string;
+  date: string;
+  category: string;
+  note: string;
+  created_at: string;
+}
+
+export interface StudentEvaluation {
+  id: string;
+  student_id: string;
+  teacher_id: string;
+  teacher_name?: string;
+  criterion: string;
+  score: number;
+  max_score: number;
+  date: string;
+  note?: string;
+  updated_at: string;
+}
+
+export interface DeployedGame {
+  id: string;
+  title: string;
+  description: string;
+  cover_image_url?: string | null;
+  entry_url: string;
+  file_name: string;
+  deployed_by: string;
+  deployed_by_name?: string;
+  created_at: string;
+}
+
+export interface StudentDiagnosticRow {
+  student_id: string;
+  full_name: string;
+  username?: string;
+  class_name?: string;
+  score: number;
+  questions_solved: number;
+  attempts: number;
+  correct_attempts: number;
+  last_active: string | null;
+  quiz_avg_pct: number | null;
+  quiz_count: number;
+  attendance_rate: number | null;
+  evaluation_avg_pct: number | null;
+  notes_count: number;
+}
+
+export interface StudentFullReport {
+  student: {
+    id: string;
+    full_name: string;
+    username?: string;
+    class_name?: string;
+    school_name?: string;
+    score: number;
+    questions_solved: number;
+  };
+  totals: {
+    attempts: number;
+    correct: number;
+    distinct_solved: number;
+    distinct_attempted: number;
+    last_active: string | null;
+  };
+  attendance: {
+    total: number;
+    present: number;
+    late: number;
+    absent: number;
+    excused: number;
+    rate: number | null;
+  };
+  topics: Array<{
+    id: string;
+    name: string;
+    icon: string;
+    attempts: number;
+    correct: number;
+    distinct_solved: number;
+    distinct_attempted: number;
+  }>;
+  weekly: Array<{
+    week: string;
+    attempts: number;
+    correct: number;
+  }>;
+  quizzes: Array<{
+    id: string;
+    title: string;
+    quiz_date: string;
+    mark: number;
+    max_mark: number;
+    pct: number;
+    class_avg_pct: number | null;
+    note?: string | null;
+  }>;
+  missed: Array<{
+    question_id: string;
+    title: string;
+    topic_name: string;
+    wrong_count: number;
+    right_count: number;
+    last_wrong_answer: string;
+  }>;
+  notes: StudentNote[];
+  evaluations: Array<StudentEvaluation & { pct: number }>;
+  evaluation_summary: {
+    avg_pct: number | null;
+    count: number;
+    by_criterion: Array<{
+      criterion: string;
+      avg_pct: number;
+      latest_score: number;
+      latest_max: number;
+      count: number;
+    }>;
+  };
+}

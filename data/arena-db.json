@@ -1,0 +1,442 @@
+{
+  "schools": [
+    {
+      "id": "sch-oakridge",
+      "name": "Oakridge International Academy",
+      "district": "North Campus",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "sch-sunrise",
+      "name": "Sunrise Cambridge School",
+      "district": "Central District",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    }
+  ],
+  "classes": [
+    {
+      "id": "cls-stage5-alpha",
+      "name": "Stage 5 Alpha",
+      "stage": "Primary Stage 5",
+      "teacher_id": "system",
+      "school_id": "sch-oakridge",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "cls-stage7-beta",
+      "name": "Stage 7 Beta",
+      "stage": "Lower Secondary Stage 7",
+      "teacher_id": "system",
+      "school_id": "sch-oakridge",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    }
+  ],
+  "departments": [
+    {
+      "id": "dept-stem",
+      "name": "STEM Department",
+      "description": "Mathematics, Science, and Computing faculty.",
+      "school_id": "sch-oakridge",
+      "head_user_id": null,
+      "staff_ids": [],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "dept-humanities",
+      "name": "Languages & Humanities",
+      "description": "English, Literature, and Humanities faculty.",
+      "school_id": "sch-oakridge",
+      "head_user_id": null,
+      "staff_ids": [],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    }
+  ],
+  "users": [],
+  "subjects": [
+    {
+      "id": "sub-math",
+      "name": "Mathematics",
+      "icon": "📐",
+      "description": "Number, geometry, measurement, algebra, and problem solving.",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "sub-science",
+      "name": "Science",
+      "icon": "🔬",
+      "description": "Physics, chemistry, biology, and scientific enquiry.",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "sub-english",
+      "name": "English",
+      "icon": "📖",
+      "description": "Reading comprehension, grammar, vocabulary, and writing.",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "sub-computing",
+      "name": "Computing",
+      "icon": "💻",
+      "description": "Algorithms, logic, digital literacy, and programming.",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    }
+  ],
+  "topics": [
+    {
+      "id": "top-angles",
+      "subject_id": "sub-math",
+      "name": "Angles & Geometry",
+      "icon": "📐",
+      "stage_group": "Primary & Lower Secondary",
+      "description": "Triangle interior angles, straight lines, and protractor measurement."
+    },
+    {
+      "id": "top-fractions",
+      "subject_id": "sub-math",
+      "name": "Fractions & Decimals",
+      "icon": "🥧",
+      "stage_group": "Primary Stages 3–6",
+      "description": "Visual grid fractions, equivalence, and shaded area ratios."
+    },
+    {
+      "id": "top-measurement",
+      "subject_id": "sub-math",
+      "name": "Measurement & Scale",
+      "icon": "📏",
+      "stage_group": "Primary & Lower Secondary",
+      "description": "Perimeter, area, and calibrated ruler measurements."
+    },
+    {
+      "id": "top-ratio",
+      "subject_id": "sub-math",
+      "name": "Ratio & Proportion",
+      "icon": "⚖️",
+      "stage_group": "Stage 6 & Lower Secondary",
+      "description": "Comparing quantities, simplifying ratios, and proportional scaling."
+    },
+    {
+      "id": "top-algebra",
+      "subject_id": "sub-math",
+      "name": "Algebra & Sequences",
+      "icon": "🔢",
+      "stage_group": "Lower Secondary Stages 7–9",
+      "description": "Balance scale equations, linear sequences, and unknown variables."
+    },
+    {
+      "id": "top-forces",
+      "subject_id": "sub-science",
+      "name": "Forces & Motion",
+      "icon": "🧲",
+      "stage_group": "Primary & Lower Secondary",
+      "description": "Balanced and unbalanced forces, friction, gravity, and speed."
+    },
+    {
+      "id": "top-grammar",
+      "subject_id": "sub-english",
+      "name": "Grammar & Comprehension",
+      "icon": "✍️",
+      "stage_group": "Primary & Lower Secondary",
+      "description": "Sentence structure, parts of speech, and close reading."
+    }
+  ],
+  "questions": [
+    {
+      "id": "q-tri-angle",
+      "topic_id": "top-angles",
+      "title": "Find missing angle x in triangle ABC",
+      "stage": "Primary Stage 6",
+      "image_url": "/src/assets/images/math_angles_triangle_1796152402628.jpg",
+      "points": 15,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_groups": [
+        {
+          "values": [
+            "60",
+            "60°",
+            "60 deg",
+            "60 degrees"
+          ]
+        }
+      ],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "q-frac-grid",
+      "topic_id": "top-fractions",
+      "title": "What fraction of the 12-square grid is shaded blue?",
+      "stage": "Primary Stage 5",
+      "image_url": "/src/assets/images/math_fractions_grid_1796152403051.jpg",
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_groups": [
+        {
+          "values": [
+            "5/12",
+            "5 / 12"
+          ]
+        }
+      ],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "q-proto-angle",
+      "topic_id": "top-angles",
+      "title": "Use the Protractor tool to measure acute angle AOB (degrees)",
+      "stage": "Primary Stage 5",
+      "image_url": "/src/assets/images/math_protractor_angle_1796152403982.jpg",
+      "points": 15,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_groups": [
+        {
+          "values": [
+            "43",
+            "44",
+            "45",
+            "46",
+            "47",
+            "45°"
+          ]
+        }
+      ],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "q-rect-pa",
+      "topic_id": "top-measurement",
+      "title": "Enter (1) Perimeter in cm and (2) Area in cm² of the rectangle",
+      "stage": "Primary Stage 5",
+      "image_url": "/diagrams/rectangle_area.svg",
+      "points": 20,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_groups": [
+        {
+          "values": [
+            "38",
+            "38 cm",
+            "38cm"
+          ]
+        },
+        {
+          "values": [
+            "84",
+            "84 cm2",
+            "84cm2",
+            "84 cm²"
+          ]
+        }
+      ],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "q-ratio-1",
+      "topic_id": "top-ratio",
+      "title": "Write the ratio of Red counters to Blue counters (Red : Blue)",
+      "stage": "Primary Stage 6",
+      "image_url": "/diagrams/ratio_counters.svg",
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_groups": [
+        {
+          "values": [
+            "3:5",
+            "3 : 5"
+          ]
+        }
+      ],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "q-alg-bal",
+      "topic_id": "top-algebra",
+      "title": "Balance scale: solve for x",
+      "stage": "Lower Secondary Stage 7",
+      "image_url": "/diagrams/algebra_balance.svg",
+      "points": 15,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_groups": [
+        {
+          "values": [
+            "12",
+            "x=12",
+            "x = 12"
+          ]
+        }
+      ],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "q-ruler-seg",
+      "topic_id": "top-measurement",
+      "title": "Use the Ruler tool to measure segment AB in cm (round to nearest 0.5 cm)",
+      "stage": "Primary Stage 4",
+      "image_url": "/diagrams/measure_segment.svg",
+      "points": 15,
+      "require_multi": false,
+      "image_width_cm": 12,
+      "answer_groups": [
+        {
+          "values": [
+            "7.5",
+            "7.5 cm",
+            "7.5cm",
+            "7",
+            "8"
+          ]
+        }
+      ],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "q-straight-y",
+      "topic_id": "top-angles",
+      "title": "Angles on a straight line: find angle y",
+      "stage": "Lower Secondary Stage 7",
+      "image_url": "/diagrams/straight_line_angle.svg",
+      "points": 15,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_groups": [
+        {
+          "values": [
+            "48",
+            "48°",
+            "48 deg"
+          ]
+        }
+      ],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "q-seq-next",
+      "topic_id": "top-algebra",
+      "title": "Find the next number in the linear sequence 4, 9, 14, ...",
+      "stage": "Primary Stage 5",
+      "image_url": "/diagrams/number_sequence.svg",
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_groups": [
+        {
+          "values": [
+            "19"
+          ]
+        }
+      ],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    }
+  ],
+  "schedule": [
+    {
+      "id": "sch-mon-math",
+      "school_id": "sch-oakridge",
+      "class_id": "cls-stage5-alpha",
+      "subject_id": "sub-math",
+      "teacher_id": null,
+      "day_of_week": "Monday",
+      "start_time": "08:30",
+      "end_time": "09:15",
+      "room": "Room 104",
+      "notes": "Visual geometry and fractions practice",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "sch-tue-sci",
+      "school_id": "sch-oakridge",
+      "class_id": "cls-stage5-alpha",
+      "subject_id": "sub-science",
+      "teacher_id": null,
+      "day_of_week": "Tuesday",
+      "start_time": "09:30",
+      "end_time": "10:15",
+      "room": "Science Lab A",
+      "notes": "Forces & Motion experiment",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "sch-wed-eng",
+      "school_id": "sch-oakridge",
+      "class_id": "cls-stage5-alpha",
+      "subject_id": "sub-english",
+      "teacher_id": null,
+      "day_of_week": "Wednesday",
+      "start_time": "10:30",
+      "end_time": "11:15",
+      "room": "Room 108",
+      "notes": "Reading comprehension & grammar workshop",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    },
+    {
+      "id": "sch-thu-comp",
+      "school_id": "sch-oakridge",
+      "class_id": "cls-stage7-beta",
+      "subject_id": "sub-computing",
+      "teacher_id": null,
+      "day_of_week": "Thursday",
+      "start_time": "11:30",
+      "end_time": "12:15",
+      "room": "Computing Lab 2",
+      "notes": "Algorithms & problem solving",
+      "created_at": "2026-12-02T17:48:07.029Z"
+    }
+  ],
+  "attempts": [],
+  "attendance": [],
+  "materials": [
+    {
+      "id": "mat-angles-interactive",
+      "title": "Interactive Lesson: Triangle & Straight-Line Angle Rules",
+      "description": "Step-by-step interactive slides with quick concept checks and formulas.",
+      "type": "interactive",
+      "class_id": null,
+      "topic_id": "top-angles",
+      "teacher_id": "system",
+      "school_id": null,
+      "slides": [
+        {
+          "title": "Rule 1: Angles in Any Triangle",
+          "body": "The three interior angles inside every triangle always add up to 180 degrees. To find a missing angle, add the two known angles and subtract from 180.",
+          "formula": "a + b + c = 180°",
+          "checkQuestion": "A triangle has angles 50° and 70°. What is the third angle?",
+          "checkAnswer": "60",
+          "hint": "Add 50 + 70 = 120, then subtract from 180."
+        },
+        {
+          "title": "Rule 2: Angles on a Straight Line",
+          "body": "Adjacent angles sitting on a straight line form a half-turn and always sum to 180 degrees.",
+          "formula": "x + y = 180°",
+          "checkQuestion": "If one angle on a straight line is 132°, what is the other angle?",
+          "checkAnswer": "48",
+          "hint": "Calculate 180 - 132."
+        },
+        {
+          "title": "Rule 3: Using a Protractor Accurately",
+          "body": "Place the center crosshair directly on the vertex, align the baseline with 0° along one ray, and read the scale starting from 0°.",
+          "formula": "Read from the 0° baseline",
+          "checkQuestion": "What angle is exactly half of a straight line?",
+          "checkAnswer": "90",
+          "hint": "Divide 180° by 2."
+        }
+      ],
+      "created_at": "2026-12-02T17:48:07.029Z"
+    }
+  ],
+  "lessons": [],
+  "quizzes": [],
+  "quiz_marks": [],
+  "posts": [],
+  "messages": [],
+  "challenges": [],
+  "crossword_challenges": [],
+  "certificates": [],
+  "student_notes": [],
+  "student_evaluations": [],
+  "deployed_games": [],
+  "question_assignments": []
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Cambridge Math Arena & School Hub",
+  "description": "AI-powered school and classroom management platform with 5-role access control, real-time attendance, automated grade reporting, interactive visual math practice, AI hints and grading, PDF/PPT/interactive course materials, Zoom/Teams/Google Classroom links, and real-time parent-teacher messaging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

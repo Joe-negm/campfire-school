@@ -1,0 +1,561 @@
+import React, { useState } from 'react';
+import { ArrowLeft, CheckCircle2, HelpCircle, Ruler, Sparkles, TriangleRight } from 'lucide-react';
+import { apiRequest } from '../lib/api';
+import type { AttemptResult, MathQuestion, Subject, Topic, UserProfile } from '../types';
+
+interface StudentPracticeViewProps {
+  currentUser: UserProfile;
+  subjects: Subject[];
+  topics: Topic[];
+  questions: MathQuestion[];
+  solvedIds: Set<string>;
+  onAttemptSuccess: (questionId: string, result: AttemptResult) => void;
+  onOpenMeasure: (url: string, tool: 'protractor' | 'ruler', widthCm?: number | null) => void;
+  onOpenZoom: (url: string) => void;
+  onStartSoloCrossword: () => void;
+  onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
+}
+
+export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
+  currentUser,
+  subjects,
+  topics,
+  questions,
+  solvedIds,
+  onAttemptSuccess,
+  onOpenMeasure,
+  onOpenZoom,
+  onStartSoloCrossword,
+  onNotify,
+}) => {
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('all');
+  const [activeTopicId, setActiveTopicId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'all' | 'unsolved' | 'solved'>('all');
+  const [slotValues, setSlotValues] = useState<Record<string, string[]>>({});
+  const [submittingAnswerId, setSubmittingAnswerId] = useState<string | null>(null);
+  const [feedbackMap, setFeedbackMap] = useState<
+    Record<string, { ok: boolean; text: string; tone?: 'success' | 'error' | 'warn' }>
+  >({});
+
+  // AI Hint state per question
+  const [hintLevelMap, setHintLevelMap] = useState<Record<string, number>>({});
+  const [hintContentMap, setHintContentMap] = useState<Record<string, { hint: string; encouragement: string }>>({});
+  const [hintLoadingId, setHintLoadingId] = useState<string | null>(null);
+
+  // AI Workings Grader state per question
+  const [workingsOpenId, setWorkingsOpenId] = useState<string | null>(null);
+  const [workingsText, setWorkingsText] = useState<Record<string, string>>({});
+  const [gradingId, setGradingId] = useState<string | null>(null);
+  const [gradeErrorMap, setGradeErrorMap] = useState<Record<string, string>>({});
+  const [gradeResultMap, setGradeResultMap] = useState<
+    Record<string, { score: number; maxScore: number; isCorrect: boolean; feedback: string; strengths: string; nextStep: string }>
+  >({});
+
+  const activeTopic = topics.find((t) => t.id === activeTopicId) || null;
+
+  const getSlots = (q: MathQuestion): string[] => {
+    const count = Math.max(1, q.slot_count || 1);
+    const existing = slotValues[q.id];
+    if (existing && existing.length === count) return existing;
+    return Array.from({ length: count }, () => '');
+  };
+
+  const handleSlotChange = (q: MathQuestion, idx: number, val: string) => {
+    const arr = [...getSlots(q)];
+    arr[idx] = val;
+    setSlotValues((prev) => ({ ...prev, [q.id]: arr }));
+  };
+
+  const handleSubmitAnswer = async (e: React.FormEvent, q: MathQuestion) => {
+    e.preventDefault();
+    const arr = getSlots(q).map((s) => s.trim());
+    if (arr.some((x) => !x)) {
+      onNotify('Please fill in every answer box.', 'error');
+      return;
+    }
+    setSubmittingAnswerId(q.id);
+    try {
+      const result = await apiRequest<AttemptResult>('/api/attempts', {
+        method: 'POST',
+        body: JSON.stringify({
+          question_id: q.id,
+          answer: JSON.stringify(arr),
+        }),
+      });
+      if (result.ai_unavailable) {
+        setFeedbackMap((prev) => ({
+          ...prev,
+          [q.id]: {
+            ok: false,
+            tone: 'warn',
+            text:
+              result.ai_feedback ||
+              'AI meaning check is temporarily busy. Please wait 15 seconds and click Check Answer again.',
+          },
+        }));
+      } else if (result.is_correct) {
+        const baseText =
+          result.points_awarded > 0
+            ? `Correct! +${result.points_awarded} points earned.`
+            : 'Correct! Already solved.';
+        setFeedbackMap((prev) => ({
+          ...prev,
+          [q.id]: {
+            ok: true,
+            tone: 'success',
+            text: result.ai_feedback ? `${baseText} ${result.ai_feedback}` : baseText,
+          },
+        }));
+        if (result.points_awarded > 0) {
+          onNotify(`+${result.points_awarded} points!`, 'success');
+        }
+        onAttemptSuccess(q.id, result);
+      } else {
+        setFeedbackMap((prev) => ({
+          ...prev,
+          [q.id]: {
+            ok: false,
+            tone: 'error',
+            text:
+              result.ai_feedback ||
+              'Not quite right yet — try another check or ask for an AI Hint.',
+          },
+        }));
+      }
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    } finally {
+      setSubmittingAnswerId(null);
+    }
+  };
+
+  const handleRequestHint = async (q: MathQuestion) => {
+    const nextLevel = Math.min(3, (hintLevelMap[q.id] || 0) + 1);
+    setHintLoadingId(q.id);
+    try {
+      const attemptStr = getSlots(q).filter(Boolean).join(', ');
+      const res = await apiRequest<{ hint: string; encouragement: string }>('/api/ai/hint', {
+        method: 'POST',
+        body: JSON.stringify({
+          question_id: q.id,
+          student_attempt: attemptStr || undefined,
+          hint_level: nextLevel,
+        }),
+      });
+      setHintLevelMap((prev) => ({ ...prev, [q.id]: nextLevel }));
+      setHintContentMap((prev) => ({ ...prev, [q.id]: res }));
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    } finally {
+      setHintLoadingId(null);
+    }
+  };
+
+  const handleGradeWorkings = async (e: React.FormEvent, q: MathQuestion) => {
+    e.preventDefault();
+    const text = (workingsText[q.id] || '').trim();
+    if (!text) {
+      onNotify('Write out your steps or explanation first.', 'error');
+      return;
+    }
+    setGradingId(q.id);
+    setGradeErrorMap((prev) => {
+      const next = { ...prev };
+      delete next[q.id];
+      return next;
+    });
+    try {
+      const res = await apiRequest<{
+        score: number;
+        maxScore: number;
+        isCorrect: boolean;
+        feedback: string;
+        strengths: string;
+        nextStep: string;
+      }>('/api/ai/grade', {
+        method: 'POST',
+        body: JSON.stringify({
+          question_id: q.id,
+          student_work: text,
+          max_score: q.points,
+        }),
+      });
+      setGradeResultMap((prev) => ({ ...prev, [q.id]: res }));
+    } catch (err: any) {
+      const msg = err?.message || 'AI grading is temporarily unavailable. Please try again.';
+      setGradeErrorMap((prev) => ({ ...prev, [q.id]: msg }));
+      onNotify(msg, 'error');
+    } finally {
+      setGradingId(null);
+    }
+  };
+
+  const filteredQuestions = questions.filter((q) => {
+    if (q.topic_id !== activeTopicId) return false;
+    const solved = solvedIds.has(q.id);
+    if (filter === 'solved') return solved;
+    if (filter === 'unsolved') return !solved;
+    return true;
+  });
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">Subject Practice &amp; AI Tutor</h2>
+          <p className="mt-0.5 text-sm text-slate-600">
+            Choose a subject and topic, inspect diagrams with the Protractor &amp; Ruler, and use AI Hints whenever you need a nudge.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-6 text-sm">
+          <div>
+            <span className="text-slate-500">Score: </span>
+            <strong className="font-mono-num text-lg text-blue-700">{currentUser.score} pts</strong>
+          </div>
+          <div>
+            <span className="text-slate-500">Solved: </span>
+            <strong className="font-mono-num text-lg text-emerald-700">{currentUser.questions_solved}</strong>
+          </div>
+        </div>
+      </div>
+
+      {!activeTopicId ? (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Quick Warm-Up: Solo Crossword Practice</h3>
+              <p className="text-xs text-slate-500">Solve up to 9 visual questions in a 2-minute grid (practice mode).</p>
+            </div>
+            <button
+              type="button"
+              onClick={onStartSoloCrossword}
+              className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
+            >
+              Play Solo Crossword
+            </button>
+          </div>
+
+          {/* Subject Switcher */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedSubjectId('all')}
+              className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                selectedSubjectId === 'all'
+                  ? 'border-teal-600 bg-teal-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              All Subjects ({topics.length})
+            </button>
+            {subjects.map((sub) => {
+              const subTopicCount = topics.filter((t) => t.subject_id === sub.id).length;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => setSelectedSubjectId(sub.id)}
+                  className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                    selectedSubjectId === sub.id
+                      ? 'border-teal-600 bg-teal-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {sub.icon} {sub.name} ({subTopicCount})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {topics
+              .filter((t) => selectedSubjectId === 'all' || t.subject_id === selectedSubjectId)
+              .map((t) => {
+                const sub = subjects.find((s) => s.id === t.subject_id);
+                const topicQs = questions.filter((q) => q.topic_id === t.id);
+                const solvedCount = topicQs.filter((q) => solvedIds.has(q.id)).length;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setActiveTopicId(t.id)}
+                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-transform hover:-translate-y-0.5 hover:border-blue-300 cursor-pointer"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-3xl">{t.icon}</span>
+                        {sub && (
+                          <span className="text-[11px] font-semibold text-teal-700">
+                            {sub.icon} {sub.name}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-3 text-lg font-bold text-slate-900">{t.name}</h3>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600">{t.description || t.stage_group}</p>
+                    </div>
+                    <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs font-semibold text-slate-600">
+                      <span>{topicQs.length} Questions</span>
+                      <span className="text-emerald-700">{solvedCount} Solved</span>
+                    </div>
+                  </button>
+                );
+              })}
+          </div>
+        </>
+      ) : (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setActiveTopicId(null)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                All Topics
+              </button>
+              <h3 className="text-lg font-bold text-slate-900">
+                {activeTopic?.icon} {activeTopic?.name}
+              </h3>
+            </div>
+
+            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+              {(['all', 'unsolved', 'solved'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setFilter(f)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold capitalize transition-colors ${
+                    filter === f ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredQuestions.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+              No questions match this filter.
+            </div>
+          ) : (
+            <div className="grid gap-5 md:grid-cols-2">
+              {filteredQuestions.map((q) => {
+                const solved = solvedIds.has(q.id);
+                const slots = getSlots(q);
+                const fb = feedbackMap[q.id];
+                const hintData = hintContentMap[q.id];
+                const hintLevel = hintLevelMap[q.id] || 0;
+                const gradeResult = gradeResultMap[q.id];
+
+                return (
+                  <article
+                    key={q.id}
+                    className={`flex flex-col overflow-hidden rounded-xl border bg-white ${
+                      solved ? 'border-emerald-300' : 'border-slate-200'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenZoom(q.image_url)}
+                      className="flex h-56 w-full items-center justify-center border-b border-slate-200 bg-slate-50 p-3 hover:bg-slate-100"
+                    >
+                      <img
+                        src={q.image_url}
+                        alt={q.title}
+                        referrerPolicy="no-referrer"
+                        className="max-h-full max-w-full rounded object-contain"
+                      />
+                    </button>
+
+                    <div className="flex flex-1 flex-col justify-between p-5">
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                          <span>
+                            {q.stage} · {q.points} pts{q.slot_count > 1 ? ` · ${q.slot_count} answers` : ''}
+                          </span>
+                          {solved && (
+                            <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                              <CheckCircle2 className="h-3.5 w-3.5" /> Solved
+                            </span>
+                          )}
+                        </div>
+
+                        <h4 className="mt-1.5 text-base font-bold text-slate-900">{q.title}</h4>
+
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenMeasure(q.image_url, 'protractor', q.image_width_cm)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <TriangleRight className="h-3.5 w-3.5 text-blue-700" />
+                            Protractor
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenMeasure(q.image_url, 'ruler', q.image_width_cm)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Ruler className="h-3.5 w-3.5 text-amber-600" />
+                            Ruler
+                          </button>
+                          <button
+                            type="button"
+                            disabled={hintLoadingId === q.id}
+                            onClick={() => handleRequestHint(q)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                          >
+                            <HelpCircle className="h-3.5 w-3.5" />
+                            {hintLoadingId === q.id
+                              ? 'Thinking…'
+                              : hintLevel > 0 && hintLevel < 3
+                                ? `Next AI Hint (${hintLevel}/3)`
+                                : 'Get AI Hint'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setWorkingsOpenId(workingsOpenId === q.id ? null : q.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            AI Workings Check
+                          </button>
+                        </div>
+
+                        {hintData && (
+                          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs">
+                            <p className="font-semibold text-amber-900">
+                              AI Tutor Hint (Level {hintLevel}) — {hintData.encouragement}
+                            </p>
+                            <p className="mt-1 leading-relaxed text-slate-800">{hintData.hint}</p>
+                          </div>
+                        )}
+
+                        {workingsOpenId === q.id && (
+                          <form
+                            onSubmit={(e) => handleGradeWorkings(e, q)}
+                            className="mt-3 space-y-2 rounded-lg border border-blue-200 bg-blue-50/50 p-3"
+                          >
+                            <label className="block text-xs font-semibold text-slate-800">
+                              Show your steps or reasoning for AI grading feedback:
+                            </label>
+                            <textarea
+                              rows={2}
+                              placeholder="e.g. Angles in a triangle sum to 180, so 180 - (55 + 65) = 60..."
+                              value={workingsText[q.id] || ''}
+                              onChange={(e) =>
+                                setWorkingsText((prev) => ({ ...prev, [q.id]: e.target.value }))
+                              }
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={gradingId === q.id}
+                              className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                            >
+                              {gradingId === q.id ? 'Grading…' : 'Grade My Workings'}
+                            </button>
+                            {gradeErrorMap[q.id] && (
+                              <p className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-medium text-rose-800">
+                                {gradeErrorMap[q.id]}
+                              </p>
+                            )}
+                            {gradeResult && (
+                              <div className="mt-2 space-y-1 rounded-lg border border-slate-200 bg-white p-2.5 text-xs">
+                                <p className="font-bold text-slate-900">
+                                  AI Rubric Score: {gradeResult.score} / {gradeResult.maxScore}
+                                </p>
+                                <p className="text-slate-700">{gradeResult.feedback}</p>
+                                <p className="text-emerald-700">
+                                  <strong>Strength:</strong> {gradeResult.strengths}
+                                </p>
+                                <p className="text-blue-700">
+                                  <strong>Next step:</strong> {gradeResult.nextStep}
+                                </p>
+                              </div>
+                            )}
+                          </form>
+                        )}
+                      </div>
+
+                      <form onSubmit={(e) => handleSubmitAnswer(e, q)} className="mt-4 space-y-2">
+                        {q.answer_mode === 'explanation' && (
+                          <p className="text-[11px] font-medium text-teal-800">
+                            Explanation Question — write in your own words (AI checks that your meaning matches).
+                          </p>
+                        )}
+                        {slots.map((val, idx) => (
+                          <div key={idx}>
+                            <label className="mb-1 block text-xs font-semibold text-slate-700">
+                              {slots.length > 1
+                                ? q.answer_mode === 'explanation'
+                                  ? `Explanation Part #${idx + 1}`
+                                  : `Answer #${idx + 1}`
+                                : q.answer_mode === 'explanation'
+                                  ? 'Your Explanation'
+                                  : 'Your Answer'}
+                            </label>
+                            {q.answer_mode === 'explanation' ? (
+                              <textarea
+                                rows={3}
+                                disabled={solved || submittingAnswerId === q.id}
+                                value={val}
+                                onChange={(e) => handleSlotChange(q, idx, e.target.value)}
+                                placeholder="Explain in your own words…"
+                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                              />
+                            ) : (
+                              <input
+                                type="text"
+                                disabled={solved || submittingAnswerId === q.id}
+                                value={val}
+                                onChange={(e) => handleSlotChange(q, idx, e.target.value)}
+                                placeholder={slots.length > 1 ? `Answer ${idx + 1}` : 'Type your answer…'}
+                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                              />
+                            )}
+                          </div>
+                        ))}
+
+                        <button
+                          type="submit"
+                          disabled={solved || submittingAnswerId === q.id}
+                          className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 disabled:bg-emerald-600"
+                        >
+                          {solved
+                            ? 'Solved'
+                            : submittingAnswerId === q.id
+                              ? q.answer_mode === 'explanation'
+                                ? 'Checking meaning…'
+                                : 'Checking…'
+                              : 'Check Answer'}
+                        </button>
+
+                        {fb && (
+                          <p
+                            className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+                              fb.ok
+                                ? 'bg-emerald-50 text-emerald-800'
+                                : fb.tone === 'warn'
+                                  ? 'bg-amber-50 text-amber-900'
+                                  : 'bg-rose-50 text-rose-800'
+                            }`}
+                          >
+                            {fb.text}
+                          </p>
+                        )}
+                      </form>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,861 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Grid3X3, Ruler, Search, Swords, TriangleRight, Trophy, X } from 'lucide-react';
+import { apiRequest } from '../lib/api';
+import type { Challenge, CrosswordChallenge, MathQuestion, UserProfile } from '../types';
+
+interface ChallengesViewProps {
+  currentUser: UserProfile;
+  users: UserProfile[];
+  questions: MathQuestion[];
+  realtimeTick: number;
+  onScoreUpdate: (newScore: number) => void;
+  onOpenMeasure: (url: string, tool: 'protractor' | 'ruler', widthCm?: number | null) => void;
+  onOpenZoom: (url: string) => void;
+  onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
+  soloTrigger?: number;
+}
+
+export const ChallengesView: React.FC<ChallengesViewProps> = ({
+  currentUser,
+  users,
+  questions,
+  realtimeTick,
+  onScoreUpdate,
+  onOpenMeasure,
+  onOpenZoom,
+  onNotify,
+  soloTrigger = 0,
+}) => {
+  const [challenges, setChallenges] = useState<Challenge[]>([]);
+  const [crosswords, setCrosswords] = useState<CrosswordChallenge[]>([]);
+  const [search, setSearch] = useState('');
+
+  // 1v1 Room Modal
+  const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
+  const [ownInputs, setOwnInputs] = useState<string[]>([]);
+  const [stealInputs, setStealInputs] = useState<string[]>([]);
+  const [challengeTimerText, setChallengeTimerText] = useState('01:00.0');
+  const [challengeUrgent, setChallengeUrgent] = useState(false);
+
+  // Crossword Modal (Race OR Solo Practice)
+  const [activeCwId, setActiveCwId] = useState<string | null>(null);
+  const [cwMode, setCwMode] = useState<'race' | 'solo'>('race');
+  const [cwTimerText, setCwTimerText] = useState('02:00.0');
+  const [cwUrgent, setCwUrgent] = useState(false);
+  const [cwCellInputs, setCwCellInputs] = useState<Record<string, string>>({});
+
+  // Solo Crossword State
+  const [soloQIds, setSoloQIds] = useState<string[]>([]);
+  const [soloSolved, setSoloSolved] = useState<Record<string, boolean>>({});
+  const [soloStartedAt, setSoloStartedAt] = useState<number>(0);
+  const [soloStatus, setSoloStatus] = useState<'active' | 'completed' | 'timeout'>('active');
+
+  const loadChallenges = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ challenges: Challenge[]; crosswords: CrosswordChallenge[] }>(
+        '/api/challenges',
+      );
+      setChallenges(res.challenges || []);
+      setCrosswords(res.crosswords || []);
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  }, [onNotify]);
+
+  useEffect(() => {
+    loadChallenges();
+  }, [loadChallenges, realtimeTick]);
+
+  const startSoloCrossword = useCallback(() => {
+    if (questions.length === 0) {
+      onNotify('No questions available yet.', 'error');
+      return;
+    }
+    const shuffled = [...questions]
+      .sort(() => Math.random() - 0.5)
+      .slice(0, Math.min(9, questions.length))
+      .map((q) => q.id);
+    setSoloQIds(shuffled);
+    setSoloSolved({});
+    setSoloStartedAt(Date.now());
+    setSoloStatus('active');
+    setCwCellInputs({});
+    setCwMode('solo');
+    setActiveCwId('solo');
+  }, [onNotify, questions]);
+
+  useEffect(() => {
+    if (soloTrigger > 0) {
+      startSoloCrossword();
+    }
+  }, [soloTrigger, startSoloCrossword]);
+
+  const activeChallenge = challenges.find((c) => c.id === activeChallengeId) || null;
+  const activeCrossword = crosswords.find((c) => c.id === activeCwId) || null;
+
+  // 1v1 Timer Effect
+  useEffect(() => {
+    if (!activeChallenge || activeChallenge.status !== 'active') return;
+    const timer = setInterval(() => {
+      const started = new Date(activeChallenge.round_started_at).getTime();
+      const duration = (activeChallenge.round_duration_sec || 60) * 1000;
+      const rem = Math.max(0, duration - (Date.now() - started));
+      const sec = Math.floor(rem / 1000);
+      const mins = Math.floor(sec / 60);
+      const secs = sec % 60;
+      const tenths = Math.floor((rem % 1000) / 100);
+      setChallengeTimerText(`${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`);
+      setChallengeUrgent(rem <= 10000 && rem > 0);
+      if (rem === 0) {
+        apiRequest(`/api/challenges/${activeChallenge.id}/timeout`, { method: 'POST' })
+          .then(() => loadChallenges())
+          .catch(() => {});
+      }
+    }, 100);
+    return () => clearInterval(timer);
+  }, [activeChallenge, loadChallenges]);
+
+  // Crossword Timer Effect
+  useEffect(() => {
+    if (!activeCwId) return;
+    const timer = setInterval(() => {
+      if (cwMode === 'solo') {
+        if (soloStatus !== 'active') return;
+        const rem = Math.max(0, 120000 - (Date.now() - soloStartedAt));
+        const m = Math.floor(rem / 60000);
+        const s = Math.floor((rem % 60000) / 1000);
+        const t = Math.floor((rem % 1000) / 100);
+        setCwTimerText(`${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${t}`);
+        setCwUrgent(rem <= 10000 && rem > 0);
+        if (rem === 0) {
+          setSoloStatus('timeout');
+        }
+      } else if (activeCrossword && activeCrossword.status === 'active') {
+        const started = new Date(activeCrossword.round_started_at).getTime();
+        const duration = (activeCrossword.round_duration_sec || 120) * 1000;
+        const rem = Math.max(0, duration - (Date.now() - started));
+        const m = Math.floor(rem / 60000);
+        const s = Math.floor((rem % 60000) / 1000);
+        const t = Math.floor((rem % 1000) / 100);
+        setCwTimerText(`${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${t}`);
+        setCwUrgent(rem <= 10000 && rem > 0);
+      }
+    }, 100);
+    return () => clearInterval(timer);
+  }, [activeCwId, activeCrossword, cwMode, soloStartedAt, soloStatus]);
+
+  const classmates = users.filter(
+    (u) =>
+      u.role === 'student' &&
+      u.id !== currentUser.id &&
+      (!search.trim() ||
+        u.full_name.toLowerCase().includes(search.trim().toLowerCase()) ||
+        (u.username || '').toLowerCase().includes(search.trim().toLowerCase())),
+  );
+
+  const send1v1 = async (opponentId: string) => {
+    try {
+      await apiRequest('/api/challenges', {
+        method: 'POST',
+        body: JSON.stringify({ opponent_id: opponentId }),
+      });
+      onNotify('1v1 challenge invitation sent!', 'success');
+      await loadChallenges();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const sendCrossword = async (opponentId: string) => {
+    try {
+      await apiRequest('/api/crosswords', {
+        method: 'POST',
+        body: JSON.stringify({ opponent_id: opponentId }),
+      });
+      onNotify('Crossword Race invitation sent!', 'success');
+      await loadChallenges();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const accept1v1 = async (id: string) => {
+    try {
+      await apiRequest(`/api/challenges/${id}/accept`, { method: 'POST' });
+      await loadChallenges();
+      setOwnInputs([]);
+      setStealInputs([]);
+      setActiveChallengeId(id);
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const decline1v1 = async (id: string) => {
+    await apiRequest(`/api/challenges/${id}/decline`, { method: 'POST' });
+    await loadChallenges();
+  };
+
+  const acceptCw = async (id: string) => {
+    try {
+      await apiRequest(`/api/crosswords/${id}/accept`, { method: 'POST' });
+      await loadChallenges();
+      setCwMode('race');
+      setCwCellInputs({});
+      setActiveCwId(id);
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const declineCw = async (id: string) => {
+    await apiRequest(`/api/crosswords/${id}/decline`, { method: 'POST' });
+    await loadChallenges();
+  };
+
+  const submitChallengeAnswer = async (e: React.FormEvent, steal: boolean) => {
+    e.preventDefault();
+    if (!activeChallenge) return;
+    const isChallenger = activeChallenge.challenger_id === currentUser.id;
+    const qId = steal
+      ? isChallenger
+        ? activeChallenge.opponent_question_id
+        : activeChallenge.challenger_question_id
+      : isChallenger
+        ? activeChallenge.challenger_question_id
+        : activeChallenge.opponent_question_id;
+    const q = questions.find((x) => x.id === qId);
+    const count = Math.max(1, q?.slot_count || 1);
+    const sourceArr = steal ? stealInputs : ownInputs;
+    const answers = Array.from({ length: count }, (_, i) => (sourceArr[i] || '').trim());
+    if (answers.some((a) => !a)) {
+      onNotify('Fill in every answer box.', 'error');
+      return;
+    }
+
+    try {
+      const res = await apiRequest<{
+        is_correct: boolean;
+        points_awarded: number;
+        new_score: number;
+      }>(`/api/challenges/${activeChallenge.id}/answer`, {
+        method: 'POST',
+        body: JSON.stringify({ steal, answer: JSON.stringify(answers) }),
+      });
+      if (res.is_correct) {
+        onNotify(
+          steal
+            ? `Stolen! +${res.points_awarded} points!`
+            : `Correct! +${res.points_awarded} points!`,
+          'success',
+        );
+        onScoreUpdate(res.new_score);
+      } else {
+        onNotify(steal ? 'Steal attempt incorrect.' : 'Wrong — opponent may steal!', 'error');
+      }
+      await loadChallenges();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const submitCrosswordCell = async (qid: string) => {
+    const val = (cwCellInputs[qid] || '').trim();
+    if (!val) return;
+    if (cwMode === 'solo') {
+      try {
+        const res = await apiRequest<{ is_correct: boolean }>('/api/crosswords/solo-check', {
+          method: 'POST',
+          body: JSON.stringify({ question_id: qid, answer: val }),
+        });
+        if (res.is_correct) {
+          const next = { ...soloSolved, [qid]: true };
+          setSoloSolved(next);
+          if (Object.keys(next).length >= soloQIds.length) {
+            setSoloStatus('completed');
+            onNotify('Solo Crossword Complete! Great practice.', 'success');
+          }
+        } else {
+          onNotify('Incorrect answer, try again.', 'error');
+        }
+      } catch (err: any) {
+        onNotify(err.message, 'error');
+      }
+      return;
+    }
+
+    if (!activeCrossword) return;
+    try {
+      const res = await apiRequest<{ is_correct: boolean; won_game: boolean; new_score: number }>(
+        `/api/crosswords/${activeCrossword.id}/cell`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ question_id: qid, answer: val }),
+        },
+      );
+      if (res.is_correct) {
+        if (res.won_game) {
+          onNotify('You completed the Crossword Race first! +50 Points!', 'success');
+          onScoreUpdate(res.new_score);
+        }
+        await loadChallenges();
+      } else {
+        onNotify('Incorrect answer.', 'error');
+      }
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
+
+  const incoming1v1 = challenges.filter((c) => c.opponent_id === currentUser.id && c.status === 'pending');
+  const active1v1 = challenges.filter((c) => c.status === 'active');
+  const incomingCw = crosswords.filter((c) => c.opponent_id === currentUser.id && c.status === 'pending');
+  const activeCw = crosswords.filter((c) => c.status === 'active');
+  const past1v1 = challenges.filter((c) => ['completed', 'declined', 'cancelled'].includes(c.status));
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">1v1 Duels &amp; Crossword Race</h2>
+          <p className="mt-0.5 text-sm text-slate-600">
+            Challenge a classmate to a 60-second 1v1 duel with steals, or race a 3×3 Crossword Grid for +50 points.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={startSoloCrossword}
+          className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+        >
+          <Grid3X3 className="h-4 w-4" />
+          Play Solo Crossword (2 min)
+        </button>
+      </div>
+
+      {/* Incoming Invites */}
+      {(incoming1v1.length > 0 || incomingCw.length > 0) && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-2.5">
+          <h3 className="text-sm font-bold text-amber-900">Incoming Challenge Invitations</h3>
+          {incoming1v1.map((c) => (
+            <div
+              key={c.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white p-3"
+            >
+              <span className="text-sm font-semibold text-slate-900">
+                {c.challenger_name} challenges you to a 1v1 Duel!
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => accept1v1(c.id)}
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  onClick={() => decline1v1(c.id)}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Decline
+                </button>
+              </div>
+            </div>
+          ))}
+          {incomingCw.map((c) => (
+            <div
+              key={c.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white p-3"
+            >
+              <span className="text-sm font-semibold text-slate-900">
+                {c.challenger_name} challenged you to a Crossword Race (+50 pts)!
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => acceptCw(c.id)}
+                  className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                >
+                  Accept Race
+                </button>
+                <button
+                  type="button"
+                  onClick={() => declineCw(c.id)}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Decline
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Active Matches */}
+      {(active1v1.length > 0 || activeCw.length > 0) && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 space-y-2.5">
+          <h3 className="text-sm font-bold text-blue-900">Active Matches</h3>
+          {active1v1.map((c) => {
+            const opp = c.challenger_id === currentUser.id ? c.opponent_name : c.challenger_name;
+            return (
+              <div
+                key={c.id}
+                className="flex items-center justify-between rounded-lg border border-blue-200 bg-white p-3"
+              >
+                <span className="text-sm font-semibold text-slate-900">1v1 Duel vs {opp}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOwnInputs([]);
+                    setStealInputs([]);
+                    setActiveChallengeId(c.id);
+                  }}
+                  className="rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                >
+                  Enter Room
+                </button>
+              </div>
+            );
+          })}
+          {activeCw.map((c) => {
+            const opp = c.challenger_id === currentUser.id ? c.opponent_name : c.challenger_name;
+            return (
+              <div
+                key={c.id}
+                className="flex items-center justify-between rounded-lg border border-amber-200 bg-white p-3"
+              >
+                <span className="text-sm font-semibold text-slate-900">Crossword Race vs {opp}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCwMode('race');
+                    setCwCellInputs({});
+                    setActiveCwId(c.id);
+                  }}
+                  className="rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                >
+                  Enter Grid
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Start a Challenge */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">Challenge a Classmate</h3>
+            <p className="text-xs text-slate-500">Pick a peer for a 1v1 Duel or 3×3 Crossword Race</p>
+          </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              type="search"
+              placeholder="Search classmate…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {classmates.length === 0 ? (
+          <p className="py-6 text-center text-sm text-slate-500">
+            No other students available yet. Ask your teacher to register classmates!
+          </p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {classmates.map((c) => (
+              <div
+                key={c.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3.5"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-slate-900">{c.full_name}</p>
+                  <p className="text-xs text-slate-500 tabular-nums">
+                    {c.username} · {c.score} pts
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => send1v1(c.id)}
+                    title="Send 1v1 Duel"
+                    className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                  >
+                    <Swords className="h-3.5 w-3.5" />
+                    1v1
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => sendCrossword(c.id)}
+                    title="Send Crossword Race"
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                  >
+                    <Grid3X3 className="h-3.5 w-3.5" />
+                    Race
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* History */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <h3 className="mb-3 text-base font-bold text-slate-900">Challenge History</h3>
+        {past1v1.length === 0 ? (
+          <p className="text-sm text-slate-500">No completed challenges yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="px-3 py-2">When</th>
+                  <th className="px-3 py-2">Opponent</th>
+                  <th className="px-3 py-2">Your Pts</th>
+                  <th className="px-3 py-2">Their Pts</th>
+                  <th className="px-3 py-2">Result</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {past1v1.map((c) => {
+                  const iAm = c.challenger_id === currentUser.id;
+                  const opp = iAm ? c.opponent_name : c.challenger_name;
+                  const myPts = iAm ? c.challenger_points : c.opponent_points;
+                  const theirPts = iAm ? c.opponent_points : c.challenger_points;
+                  const outcome =
+                    c.status === 'declined'
+                      ? 'Declined'
+                      : myPts > theirPts
+                        ? 'Win'
+                        : theirPts > myPts
+                          ? 'Loss'
+                          : 'Draw';
+                  return (
+                    <tr key={c.id}>
+                      <td className="px-3 py-2 text-xs text-slate-500">
+                        {new Date(c.created_at).toLocaleDateString()}
+                      </td>
+                      <td className="px-3 py-2 font-medium text-slate-900">{opp}</td>
+                      <td className="px-3 py-2 font-mono-num font-semibold">{myPts}</td>
+                      <td className="px-3 py-2 font-mono-num text-slate-600">{theirPts}</td>
+                      <td className="px-3 py-2 text-xs font-semibold">{outcome}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 1v1 Challenge Room Modal */}
+      {activeChallenge && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <p className="text-xs font-semibold text-slate-500">Round Timer</p>
+                <p
+                  className={`font-mono-num text-2xl font-bold ${
+                    challengeUrgent ? 'text-rose-600' : 'text-slate-900'
+                  }`}
+                >
+                  {challengeTimerText}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveChallengeId(null)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {(() => {
+              const isChallenger = activeChallenge.challenger_id === currentUser.id;
+              const myQ = questions.find(
+                (q) =>
+                  q.id ===
+                  (isChallenger ? activeChallenge.challenger_question_id : activeChallenge.opponent_question_id),
+              );
+              const oppQ = questions.find(
+                (q) =>
+                  q.id ===
+                  (isChallenger ? activeChallenge.opponent_question_id : activeChallenge.challenger_question_id),
+              );
+              const myResult = isChallenger ? activeChallenge.challenger_result : activeChallenge.opponent_result;
+              const oppResult = isChallenger ? activeChallenge.opponent_result : activeChallenge.challenger_result;
+              const mySteal = isChallenger
+                ? activeChallenge.challenger_steal_result
+                : activeChallenge.opponent_steal_result;
+              const myPts = isChallenger ? activeChallenge.challenger_points : activeChallenge.opponent_points;
+              const oppPts = isChallenger ? activeChallenge.opponent_points : activeChallenge.challenger_points;
+              const oppName = isChallenger ? activeChallenge.opponent_name : activeChallenge.challenger_name;
+
+              const canSteal =
+                activeChallenge.status === 'active' &&
+                Boolean(myResult) &&
+                Boolean(oppResult && oppResult !== 'correct') &&
+                !mySteal &&
+                Boolean(oppQ);
+
+              return (
+                <div className="mt-4 space-y-5">
+                  <div className="grid grid-cols-3 items-center rounded-xl bg-slate-50 p-3 text-center">
+                    <div>
+                      <p className="text-xs text-slate-500">You</p>
+                      <p className="font-mono-num text-lg font-bold text-blue-700">{myPts} pts</p>
+                    </div>
+                    <p className="text-sm font-bold text-slate-400">VS</p>
+                    <div>
+                      <p className="text-xs text-slate-500">{oppName}</p>
+                      <p className="font-mono-num text-lg font-bold text-amber-600">{oppPts} pts</p>
+                    </div>
+                  </div>
+
+                  {activeChallenge.status === 'completed' ? (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-center">
+                      <Trophy className="mx-auto h-8 w-8 text-amber-500" />
+                      <p className="mt-2 text-lg font-bold text-slate-900">
+                        {activeChallenge.winner_id === currentUser.id
+                          ? `You Won! ${myPts} vs ${oppPts}`
+                          : !activeChallenge.winner_id
+                            ? `Draw — ${myPts} vs ${oppPts}`
+                            : `Match Complete — ${myPts} vs ${oppPts}`}
+                      </p>
+                    </div>
+                  ) : myResult ? (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center text-sm font-semibold text-slate-800">
+                      Your question result: <span className="uppercase">{myResult}</span>
+                    </div>
+                  ) : (
+                    myQ && (
+                      <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                        <div className="flex items-center justify-between text-xs text-slate-500">
+                          <span>{myQ.title}</span>
+                          <span className="font-semibold text-amber-700">+{myQ.points} pts</span>
+                        </div>
+                        <img
+                          src={myQ.image_url}
+                          alt={myQ.title}
+                          referrerPolicy="no-referrer"
+                          onClick={() => onOpenZoom(myQ.image_url)}
+                          className="mx-auto max-h-52 cursor-zoom-in rounded object-contain"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenMeasure(myQ.image_url, 'protractor', myQ.image_width_cm)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold"
+                          >
+                            <TriangleRight className="h-3.5 w-3.5" /> Protractor
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenMeasure(myQ.image_url, 'ruler', myQ.image_width_cm)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold"
+                          >
+                            <Ruler className="h-3.5 w-3.5" /> Ruler
+                          </button>
+                        </div>
+                        <form onSubmit={(e) => submitChallengeAnswer(e, false)} className="space-y-2">
+                          {Array.from({ length: Math.max(1, myQ.slot_count || 1) }, (_, idx) => (
+                            <input
+                              key={idx}
+                              type="text"
+                              required
+                              placeholder={`Answer ${myQ.slot_count > 1 ? `#${idx + 1}` : ''}`}
+                              value={ownInputs[idx] || ''}
+                              onChange={(e) => {
+                                const next = [...ownInputs];
+                                next[idx] = e.target.value;
+                                setOwnInputs(next);
+                              }}
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                            />
+                          ))}
+                          <button
+                            type="submit"
+                            className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                          >
+                            Submit Answer
+                          </button>
+                        </form>
+                      </div>
+                    )
+                  )}
+
+                  {canSteal && oppQ && (
+                    <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
+                      <h4 className="text-sm font-bold text-amber-900">
+                        Steal Opportunity! {oppName} missed — solve to steal +{oppQ.points} pts
+                      </h4>
+                      <img
+                        src={oppQ.image_url}
+                        alt={oppQ.title}
+                        referrerPolicy="no-referrer"
+                        onClick={() => onOpenZoom(oppQ.image_url)}
+                        className="mx-auto max-h-44 cursor-zoom-in rounded object-contain"
+                      />
+                      <form onSubmit={(e) => submitChallengeAnswer(e, true)} className="space-y-2">
+                        {Array.from({ length: Math.max(1, oppQ.slot_count || 1) }, (_, idx) => (
+                          <input
+                            key={idx}
+                            type="text"
+                            required
+                            placeholder={`Steal Answer ${oppQ.slot_count > 1 ? `#${idx + 1}` : ''}`}
+                            value={stealInputs[idx] || ''}
+                            onChange={(e) => {
+                              const next = [...stealInputs];
+                              next[idx] = e.target.value;
+                              setStealInputs(next);
+                            }}
+                            className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
+                          />
+                        ))}
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+                        >
+                          Steal Points
+                        </button>
+                      </form>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Crossword Grid Modal (Race & Solo) */}
+      {activeCwId && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <p className="text-xs font-semibold text-slate-500">
+                  {cwMode === 'solo' ? 'Solo Practice Timer' : 'Crossword Race Timer'}
+                </p>
+                <p className={`font-mono-num text-2xl font-bold ${cwUrgent ? 'text-rose-600' : 'text-slate-900'}`}>
+                  {cwTimerText}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveCwId(null)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {(() => {
+              const qIds = cwMode === 'solo' ? soloQIds : activeCrossword?.question_ids || [];
+              const isChall = activeCrossword?.challenger_id === currentUser.id;
+              const myProg =
+                cwMode === 'solo'
+                  ? soloSolved
+                  : isChall
+                    ? activeCrossword?.challenger_progress || {}
+                    : activeCrossword?.opponent_progress || {};
+              const oppProg =
+                cwMode === 'solo'
+                  ? {}
+                  : isChall
+                    ? activeCrossword?.opponent_progress || {}
+                    : activeCrossword?.challenger_progress || {};
+              const disabledGrid =
+                cwMode === 'solo' ? soloStatus !== 'active' : activeCrossword?.status !== 'active';
+
+              return (
+                <div className="mt-4 space-y-4">
+                  <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-2.5 text-sm font-semibold">
+                    <span>
+                      You: {Object.keys(myProg).length}/{qIds.length} Solved
+                    </span>
+                    {cwMode === 'race' && activeCrossword && (
+                      <span className="text-amber-700">
+                        Opponent: {Object.keys(oppProg).length}/{qIds.length} Solved
+                      </span>
+                    )}
+                  </div>
+
+                  {cwMode === 'solo' && soloStatus !== 'active' && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center text-sm font-bold text-emerald-800">
+                      {soloStatus === 'completed'
+                        ? `Solo Practice Complete! ${Object.keys(soloSolved).length}/${qIds.length} solved.`
+                        : `Time's up! You solved ${Object.keys(soloSolved).length}/${qIds.length}.`}
+                    </div>
+                  )}
+
+                  {cwMode === 'race' && activeCrossword?.status === 'completed' && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-center text-sm font-bold text-amber-900">
+                      {activeCrossword.winner_id === currentUser.id
+                        ? 'You Won the Crossword Race! +50 Points!'
+                        : 'Opponent finished the grid first!'}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-3">
+                    {qIds.map((qid) => {
+                      const q = questions.find((x) => x.id === qid);
+                      if (!q) return null;
+                      const isSolvedByMe = myProg[qid] === true;
+                      const isSolvedByOpp = oppProg[qid] === true;
+                      return (
+                        <div
+                          key={qid}
+                          className={`flex flex-col overflow-hidden rounded-xl border-2 ${
+                            isSolvedByMe
+                              ? 'border-emerald-400 bg-emerald-50'
+                              : isSolvedByOpp
+                                ? 'border-rose-300 bg-rose-50'
+                                : 'border-slate-200 bg-white'
+                          }`}
+                        >
+                          <img
+                            src={q.image_url}
+                            alt={q.title}
+                            referrerPolicy="no-referrer"
+                            onClick={() => onOpenZoom(q.image_url)}
+                            className="h-24 w-full cursor-zoom-in bg-slate-50 object-contain p-1"
+                          />
+                          <div className="flex border-t border-slate-200">
+                            <input
+                              type="text"
+                              disabled={isSolvedByMe || disabledGrid}
+                              value={cwCellInputs[qid] || ''}
+                              onChange={(e) =>
+                                setCwCellInputs((prev) => ({ ...prev, [qid]: e.target.value }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  submitCrosswordCell(qid);
+                                }
+                              }}
+                              placeholder={isSolvedByMe ? 'Solved' : 'Answer + Enter'}
+                              className="w-full px-2 py-1.5 text-center text-xs focus:bg-blue-50 focus:outline-none disabled:bg-transparent"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

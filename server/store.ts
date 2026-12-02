@@ -1,0 +1,1079 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export type UserRole = 'owner' | 'admin' | 'teacher' | 'student' | 'parent';
+export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
+export type MaterialType = 'pdf' | 'ppt' | 'interactive';
+export type VirtualPlatform = 'zoom' | 'teams' | 'google_classroom';
+
+export interface StoredUser {
+  id: string;
+  role: UserRole;
+  full_name: string;
+  email?: string;
+  username?: string;
+  password_salt: string;
+  password_hash: string;
+  school_id?: string | null;
+  school_name?: string;
+  teacher_id?: string | null;
+  class_id?: string | null;
+  department_id?: string | null;
+  staff_title?: string;
+  subject_ids?: string[];
+  child_ids?: string[];
+  score: number;
+  questions_solved: number;
+  trial_ends_at?: string | null;
+  subscription_waived?: boolean;
+  avatar_url?: string | null;
+  created_at: string;
+}
+
+export interface PublicUser {
+  id: string;
+  role: UserRole;
+  full_name: string;
+  email?: string;
+  username?: string;
+  school_id?: string | null;
+  school_name?: string;
+  teacher_id?: string | null;
+  class_id?: string | null;
+  department_id?: string | null;
+  staff_title?: string;
+  subject_ids?: string[];
+  child_ids?: string[];
+  score: number;
+  questions_solved: number;
+  trial_ends_at?: string | null;
+  subscription_waived?: boolean;
+  avatar_url?: string | null;
+  created_at: string;
+}
+
+export type DayOfWeek =
+  | 'Monday'
+  | 'Tuesday'
+  | 'Wednesday'
+  | 'Thursday'
+  | 'Friday'
+  | 'Saturday'
+  | 'Sunday';
+
+export interface StoredDatabase {
+  schools: Array<{ id: string; name: string; district?: string; created_at: string }>;
+  classes: Array<{ id: string; name: string; stage?: string; teacher_id: string; school_id?: string | null; created_at: string }>;
+  departments: Array<{
+    id: string;
+    name: string;
+    description: string;
+    school_id?: string | null;
+    head_user_id?: string | null;
+    staff_ids: string[];
+    subject_ids?: string[];
+    created_at: string;
+  }>;
+  users: StoredUser[];
+  subjects: Array<{
+    id: string;
+    name: string;
+    icon: string;
+    description: string;
+    head_user_id?: string | null;
+    created_at: string;
+  }>;
+  topics: Array<{ id: string; subject_id: string; name: string; icon: string; stage_group: string; description: string }>;
+  questions: Array<{
+    id: string;
+    topic_id: string;
+    title: string;
+    stage: string;
+    image_url: string;
+    points: number;
+    require_multi: boolean;
+    image_width_cm: number | null;
+    answer_mode?: 'short' | 'explanation';
+    answer_groups: Array<{ values: string[] }>;
+    created_by?: string | null;
+    created_by_name?: string | null;
+    created_at: string;
+  }>;
+  schedule: Array<{
+    id: string;
+    school_id?: string | null;
+    class_id: string;
+    subject_id?: string | null;
+    teacher_id?: string | null;
+    day_of_week: DayOfWeek;
+    start_time: string;
+    end_time: string;
+    room?: string;
+    notes?: string;
+    created_at: string;
+  }>;
+  attempts: Array<{
+    id: string;
+    student_id: string;
+    question_id: string;
+    answer: string;
+    is_correct: boolean;
+    points_awarded: number;
+    created_at: string;
+  }>;
+  attendance: Array<{
+    id: string;
+    student_id: string;
+    class_id: string;
+    school_id?: string | null;
+    date: string;
+    status: AttendanceStatus;
+    note?: string;
+    marked_by: string;
+    updated_at: string;
+  }>;
+  materials: Array<{
+    id: string;
+    title: string;
+    description: string;
+    type: MaterialType;
+    class_id?: string | null;
+    topic_id?: string | null;
+    teacher_id: string;
+    school_id?: string | null;
+    file_url?: string;
+    file_name?: string;
+    slides?: Array<{
+      title: string;
+      body: string;
+      formula?: string;
+      checkQuestion?: string;
+      checkAnswer?: string;
+      hint?: string;
+    }>;
+    created_at: string;
+  }>;
+  lessons: Array<{
+    id: string;
+    title: string;
+    platform: VirtualPlatform;
+    meeting_url: string;
+    scheduled_at: string;
+    duration_min: number;
+    class_id?: string | null;
+    topic_id?: string | null;
+    teacher_id: string;
+    school_id?: string | null;
+    notes?: string;
+    created_at: string;
+  }>;
+  quizzes: Array<{
+    id: string;
+    teacher_id: string;
+    title: string;
+    max_mark: number;
+    quiz_date: string;
+    class_id?: string | null;
+    topic_id?: string | null;
+    created_at: string;
+  }>;
+  quiz_marks: Array<{
+    id: string;
+    quiz_id: string;
+    student_id: string;
+    mark: number | null;
+    note?: string | null;
+    ai_feedback?: string | null;
+    updated_at: string;
+  }>;
+  posts: Array<{
+    id: string;
+    author_id: string;
+    content: string | null;
+    image_url: string | null;
+    created_at: string;
+  }>;
+  messages: Array<{
+    id: string;
+    sender_id: string;
+    recipient_id: string;
+    body: string;
+    read: boolean;
+    created_at: string;
+  }>;
+  challenges: Array<{
+    id: string;
+    challenger_id: string;
+    opponent_id: string;
+    status: 'pending' | 'active' | 'completed' | 'declined' | 'cancelled';
+    challenger_question_id: string;
+    opponent_question_id: string;
+    challenger_result: 'correct' | 'wrong' | 'timeout' | null;
+    opponent_result: 'correct' | 'wrong' | 'timeout' | null;
+    challenger_steal_result: 'correct' | 'wrong' | null;
+    opponent_steal_result: 'correct' | 'wrong' | null;
+    challenger_points: number;
+    opponent_points: number;
+    winner_id: string | null;
+    round_started_at: string;
+    round_duration_sec: number;
+    created_at: string;
+    completed_at?: string | null;
+  }>;
+  crossword_challenges: Array<{
+    id: string;
+    challenger_id: string;
+    opponent_id: string;
+    status: 'pending' | 'active' | 'completed' | 'declined';
+    question_ids: string[];
+    challenger_progress: Record<string, boolean>;
+    opponent_progress: Record<string, boolean>;
+    winner_id: string | null;
+    round_started_at: string;
+    round_duration_sec: number;
+    created_at: string;
+  }>;
+  certificates: Array<{
+    id: string;
+    week_start: string;
+    week_end: string;
+    student_id: string;
+    student_name: string;
+    school_name: string;
+    rank: number;
+    questions_solved: number;
+    generated_at: string;
+  }>;
+  student_notes: Array<{
+    id: string;
+    student_id: string;
+    teacher_id: string;
+    date: string;
+    category: string;
+    note: string;
+    created_at: string;
+  }>;
+  student_evaluations: Array<{
+    id: string;
+    student_id: string;
+    teacher_id: string;
+    criterion: string;
+    score: number;
+    max_score: number;
+    date: string;
+    note?: string;
+    updated_at: string;
+  }>;
+  deployed_games: Array<{
+    id: string;
+    title: string;
+    description: string;
+    cover_image_url?: string | null;
+    entry_url: string;
+    file_name: string;
+    deployed_by: string;
+    created_at: string;
+  }>;
+  question_assignments: Array<{
+    id: string;
+    question_id: string;
+    teacher_id: string;
+    scope: 'all' | 'selected';
+    student_ids: string[];
+    assigned_at: string;
+    updated_at: string;
+  }>;
+}
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DB_FILE = path.join(DATA_DIR, 'arena-db.json');
+
+const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32).toString('hex');
+
+function getSessionSecret(): string {
+  return process.env.SESSION_SECRET?.trim() || EPHEMERAL_SESSION_KEY;
+}
+
+export function hashPassword(password: string, existingSalt?: string): { salt: string; hash: string } {
+  const salt = existingSalt || crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+export function verifyPassword(password: string, salt: string, expectedHash: string): boolean {
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHash, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+export function signSessionToken(userId: string, role: UserRole): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      uid: userId,
+      role,
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    }),
+    'utf8',
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifySessionToken(token: string): { uid: string; role: UserRole } | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!parsed.uid || !parsed.role || typeof parsed.exp !== 'number' || parsed.exp < Date.now()) {
+      return null;
+    }
+    return { uid: parsed.uid, role: parsed.role };
+  } catch {
+    return null;
+  }
+}
+
+export function toPublicUser(user: StoredUser): PublicUser {
+  const { password_salt: _s, password_hash: _h, ...pub } = user;
+  return pub;
+}
+
+function createInitialSeed(): StoredDatabase {
+  const now = new Date().toISOString();
+  const school1Id = 'sch-oakridge';
+  const school2Id = 'sch-sunrise';
+
+  const subjects = [
+    {
+      id: 'sub-math',
+      name: 'Mathematics',
+      icon: '📐',
+      description: 'Number, geometry, measurement, algebra, and problem solving.',
+      created_at: now,
+    },
+    {
+      id: 'sub-science',
+      name: 'Science',
+      icon: '🔬',
+      description: 'Physics, chemistry, biology, and scientific enquiry.',
+      created_at: now,
+    },
+    {
+      id: 'sub-english',
+      name: 'English',
+      icon: '📖',
+      description: 'Reading comprehension, grammar, vocabulary, and writing.',
+      created_at: now,
+    },
+    {
+      id: 'sub-computing',
+      name: 'Computing',
+      icon: '💻',
+      description: 'Algorithms, logic, digital literacy, and programming.',
+      created_at: now,
+    },
+  ];
+
+  const topics = [
+    {
+      id: 'top-angles',
+      subject_id: 'sub-math',
+      name: 'Angles & Geometry',
+      icon: '📐',
+      stage_group: 'Primary & Lower Secondary',
+      description: 'Triangle interior angles, straight lines, and protractor measurement.',
+    },
+    {
+      id: 'top-fractions',
+      subject_id: 'sub-math',
+      name: 'Fractions & Decimals',
+      icon: '🥧',
+      stage_group: 'Primary Stages 3–6',
+      description: 'Visual grid fractions, equivalence, and shaded area ratios.',
+    },
+    {
+      id: 'top-measurement',
+      subject_id: 'sub-math',
+      name: 'Measurement & Scale',
+      icon: '📏',
+      stage_group: 'Primary & Lower Secondary',
+      description: 'Perimeter, area, and calibrated ruler measurements.',
+    },
+    {
+      id: 'top-ratio',
+      subject_id: 'sub-math',
+      name: 'Ratio & Proportion',
+      icon: '⚖️',
+      stage_group: 'Stage 6 & Lower Secondary',
+      description: 'Comparing quantities, simplifying ratios, and proportional scaling.',
+    },
+    {
+      id: 'top-algebra',
+      subject_id: 'sub-math',
+      name: 'Algebra & Sequences',
+      icon: '🔢',
+      stage_group: 'Lower Secondary Stages 7–9',
+      description: 'Balance scale equations, linear sequences, and unknown variables.',
+    },
+    {
+      id: 'top-forces',
+      subject_id: 'sub-science',
+      name: 'Forces & Motion',
+      icon: '🧲',
+      stage_group: 'Primary & Lower Secondary',
+      description: 'Balanced and unbalanced forces, friction, gravity, and speed.',
+    },
+    {
+      id: 'top-grammar',
+      subject_id: 'sub-english',
+      name: 'Grammar & Comprehension',
+      icon: '✍️',
+      stage_group: 'Primary & Lower Secondary',
+      description: 'Sentence structure, parts of speech, and close reading.',
+    },
+  ];
+
+  const questions = [
+    {
+      id: 'q-tri-angle',
+      topic_id: 'top-angles',
+      title: 'Find missing angle x in triangle ABC',
+      stage: 'Primary Stage 6',
+      image_url: '/src/assets/images/math_angles_triangle_1796152402628.jpg',
+      points: 15,
+      require_multi: false,
+      image_width_cm: null,
+      answer_groups: [{ values: ['60', '60°', '60 deg', '60 degrees'] }],
+      created_at: now,
+    },
+    {
+      id: 'q-frac-grid',
+      topic_id: 'top-fractions',
+      title: 'What fraction of the 12-square grid is shaded blue?',
+      stage: 'Primary Stage 5',
+      image_url: '/src/assets/images/math_fractions_grid_1796152403051.jpg',
+      points: 10,
+      require_multi: false,
+      image_width_cm: null,
+      answer_groups: [{ values: ['5/12', '5 / 12'] }],
+      created_at: now,
+    },
+    {
+      id: 'q-proto-angle',
+      topic_id: 'top-angles',
+      title: 'Use the Protractor tool to measure acute angle AOB (degrees)',
+      stage: 'Primary Stage 5',
+      image_url: '/src/assets/images/math_protractor_angle_1796152403982.jpg',
+      points: 15,
+      require_multi: false,
+      image_width_cm: null,
+      answer_groups: [{ values: ['43', '44', '45', '46', '47', '45°'] }],
+      created_at: now,
+    },
+    {
+      id: 'q-rect-pa',
+      topic_id: 'top-measurement',
+      title: 'Enter (1) Perimeter in cm and (2) Area in cm² of the rectangle',
+      stage: 'Primary Stage 5',
+      image_url: '/diagrams/rectangle_area.svg',
+      points: 20,
+      require_multi: true,
+      image_width_cm: null,
+      answer_groups: [
+        { values: ['38', '38 cm', '38cm'] },
+        { values: ['84', '84 cm2', '84cm2', '84 cm²'] },
+      ],
+      created_at: now,
+    },
+    {
+      id: 'q-ratio-1',
+      topic_id: 'top-ratio',
+      title: 'Write the ratio of Red counters to Blue counters (Red : Blue)',
+      stage: 'Primary Stage 6',
+      image_url: '/diagrams/ratio_counters.svg',
+      points: 10,
+      require_multi: false,
+      image_width_cm: null,
+      answer_groups: [{ values: ['3:5', '3 : 5'] }],
+      created_at: now,
+    },
+    {
+      id: 'q-alg-bal',
+      topic_id: 'top-algebra',
+      title: 'Balance scale: solve for x',
+      stage: 'Lower Secondary Stage 7',
+      image_url: '/diagrams/algebra_balance.svg',
+      points: 15,
+      require_multi: false,
+      image_width_cm: null,
+      answer_groups: [{ values: ['12', 'x=12', 'x = 12'] }],
+      created_at: now,
+    },
+    {
+      id: 'q-ruler-seg',
+      topic_id: 'top-measurement',
+      title: 'Use the Ruler tool to measure segment AB in cm (round to nearest 0.5 cm)',
+      stage: 'Primary Stage 4',
+      image_url: '/diagrams/measure_segment.svg',
+      points: 15,
+      require_multi: false,
+      image_width_cm: 12,
+      answer_groups: [{ values: ['7.5', '7.5 cm', '7.5cm', '7', '8'] }],
+      created_at: now,
+    },
+    {
+      id: 'q-straight-y',
+      topic_id: 'top-angles',
+      title: 'Angles on a straight line: find angle y',
+      stage: 'Lower Secondary Stage 7',
+      image_url: '/diagrams/straight_line_angle.svg',
+      points: 15,
+      require_multi: false,
+      image_width_cm: null,
+      answer_groups: [{ values: ['48', '48°', '48 deg'] }],
+      created_at: now,
+    },
+    {
+      id: 'q-seq-next',
+      topic_id: 'top-algebra',
+      title: 'Find the next number in the linear sequence 4, 9, 14, ...',
+      stage: 'Primary Stage 5',
+      image_url: '/diagrams/number_sequence.svg',
+      points: 10,
+      require_multi: false,
+      image_width_cm: null,
+      answer_groups: [{ values: ['19'] }],
+      created_at: now,
+    },
+  ];
+
+  const materials = [
+    {
+      id: 'mat-angles-interactive',
+      title: 'Interactive Lesson: Triangle & Straight-Line Angle Rules',
+      description: 'Step-by-step interactive slides with quick concept checks and formulas.',
+      type: 'interactive' as MaterialType,
+      class_id: null,
+      topic_id: 'top-angles',
+      teacher_id: 'system',
+      school_id: null,
+      slides: [
+        {
+          title: 'Rule 1: Angles in Any Triangle',
+          body: 'The three interior angles inside every triangle always add up to 180 degrees. To find a missing angle, add the two known angles and subtract from 180.',
+          formula: 'a + b + c = 180°',
+          checkQuestion: 'A triangle has angles 50° and 70°. What is the third angle?',
+          checkAnswer: '60',
+          hint: 'Add 50 + 70 = 120, then subtract from 180.',
+        },
+        {
+          title: 'Rule 2: Angles on a Straight Line',
+          body: 'Adjacent angles sitting on a straight line form a half-turn and always sum to 180 degrees.',
+          formula: 'x + y = 180°',
+          checkQuestion: 'If one angle on a straight line is 132°, what is the other angle?',
+          checkAnswer: '48',
+          hint: 'Calculate 180 - 132.',
+        },
+        {
+          title: 'Rule 3: Using a Protractor Accurately',
+          body: 'Place the center crosshair directly on the vertex, align the baseline with 0° along one ray, and read the scale starting from 0°.',
+          formula: 'Read from the 0° baseline',
+          checkQuestion: 'What angle is exactly half of a straight line?',
+          checkAnswer: '90',
+          hint: 'Divide 180° by 2.',
+        },
+      ],
+      created_at: now,
+    },
+  ];
+
+  return {
+    schools: [
+      { id: school1Id, name: 'Oakridge International Academy', district: 'North Campus', created_at: now },
+      { id: school2Id, name: 'Sunrise Cambridge School', district: 'Central District', created_at: now },
+    ],
+    classes: [
+      { id: 'cls-stage5-alpha', name: 'Stage 5 Alpha', stage: 'Primary Stage 5', teacher_id: 'system', school_id: school1Id, created_at: now },
+      { id: 'cls-stage7-beta', name: 'Stage 7 Beta', stage: 'Lower Secondary Stage 7', teacher_id: 'system', school_id: school1Id, created_at: now },
+    ],
+    departments: [
+      {
+        id: 'dept-stem',
+        name: 'STEM Department',
+        description: 'Mathematics, Science, and Computing faculty.',
+        school_id: school1Id,
+        head_user_id: null,
+        staff_ids: [],
+        created_at: now,
+      },
+      {
+        id: 'dept-humanities',
+        name: 'Languages & Humanities',
+        description: 'English, Literature, and Humanities faculty.',
+        school_id: school1Id,
+        head_user_id: null,
+        staff_ids: [],
+        created_at: now,
+      },
+    ],
+    users: [],
+    subjects,
+    topics,
+    questions,
+    schedule: [
+      {
+        id: 'sch-mon-math',
+        school_id: school1Id,
+        class_id: 'cls-stage5-alpha',
+        subject_id: 'sub-math',
+        teacher_id: null,
+        day_of_week: 'Monday',
+        start_time: '08:30',
+        end_time: '09:15',
+        room: 'Room 104',
+        notes: 'Visual geometry and fractions practice',
+        created_at: now,
+      },
+      {
+        id: 'sch-tue-sci',
+        school_id: school1Id,
+        class_id: 'cls-stage5-alpha',
+        subject_id: 'sub-science',
+        teacher_id: null,
+        day_of_week: 'Tuesday',
+        start_time: '09:30',
+        end_time: '10:15',
+        room: 'Science Lab A',
+        notes: 'Forces & Motion experiment',
+        created_at: now,
+      },
+      {
+        id: 'sch-wed-eng',
+        school_id: school1Id,
+        class_id: 'cls-stage5-alpha',
+        subject_id: 'sub-english',
+        teacher_id: null,
+        day_of_week: 'Wednesday',
+        start_time: '10:30',
+        end_time: '11:15',
+        room: 'Room 108',
+        notes: 'Reading comprehension & grammar workshop',
+        created_at: now,
+      },
+      {
+        id: 'sch-thu-comp',
+        school_id: school1Id,
+        class_id: 'cls-stage7-beta',
+        subject_id: 'sub-computing',
+        teacher_id: null,
+        day_of_week: 'Thursday',
+        start_time: '11:30',
+        end_time: '12:15',
+        room: 'Computing Lab 2',
+        notes: 'Algorithms & problem solving',
+        created_at: now,
+      },
+    ],
+    attempts: [],
+    attendance: [],
+    materials,
+    lessons: [],
+    quizzes: [],
+    quiz_marks: [],
+    posts: [],
+    messages: [],
+    challenges: [],
+    crossword_challenges: [],
+    certificates: [],
+    student_notes: [],
+    student_evaluations: [],
+    deployed_games: [],
+    question_assignments: [],
+  };
+}
+
+let dbCache: StoredDatabase | null = null;
+
+function ensureSchemaMigrations(db: StoredDatabase): boolean {
+  let dirty = false;
+  const now = new Date().toISOString();
+  if (!Array.isArray(db.subjects) || db.subjects.length === 0) {
+    db.subjects = [
+      {
+        id: 'sub-math',
+        name: 'Mathematics',
+        icon: '📐',
+        description: 'Number, geometry, measurement, algebra, and problem solving.',
+        head_user_id: null,
+        created_at: now,
+      },
+      {
+        id: 'sub-science',
+        name: 'Science',
+        icon: '🔬',
+        description: 'Physics, chemistry, biology, and scientific enquiry.',
+        head_user_id: null,
+        created_at: now,
+      },
+      {
+        id: 'sub-english',
+        name: 'English',
+        icon: '📖',
+        description: 'Reading comprehension, grammar, vocabulary, and writing.',
+        head_user_id: null,
+        created_at: now,
+      },
+      {
+        id: 'sub-computing',
+        name: 'Computing',
+        icon: '💻',
+        description: 'Algorithms, logic, digital literacy, and programming.',
+        head_user_id: null,
+        created_at: now,
+      },
+    ];
+    dirty = true;
+  }
+  if (!Array.isArray(db.departments)) {
+    db.departments = [
+      {
+        id: 'dept-stem',
+        name: 'STEM Department',
+        description: 'Mathematics, Science, and Computing faculty.',
+        school_id: db.schools[0]?.id || null,
+        head_user_id: null,
+        staff_ids: [],
+        created_at: now,
+      },
+      {
+        id: 'dept-humanities',
+        name: 'Languages & Humanities',
+        description: 'English, Literature, and Humanities faculty.',
+        school_id: db.schools[0]?.id || null,
+        head_user_id: null,
+        staff_ids: [],
+        created_at: now,
+      },
+    ];
+    dirty = true;
+  }
+  if (!Array.isArray(db.schedule)) {
+    const firstClassId = db.classes[0]?.id || 'cls-stage5-alpha';
+    const firstSchoolId = db.schools[0]?.id || null;
+    db.schedule = [
+      {
+        id: 'sch-mon-math',
+        school_id: firstSchoolId,
+        class_id: firstClassId,
+        subject_id: db.subjects[0]?.id || null,
+        teacher_id: null,
+        day_of_week: 'Monday',
+        start_time: '08:30',
+        end_time: '09:15',
+        room: 'Room 104',
+        notes: 'Core lesson',
+        created_at: now,
+      },
+      {
+        id: 'sch-wed-sci',
+        school_id: firstSchoolId,
+        class_id: firstClassId,
+        subject_id: db.subjects[1]?.id || null,
+        teacher_id: null,
+        day_of_week: 'Wednesday',
+        start_time: '09:30',
+        end_time: '10:15',
+        room: 'Science Lab A',
+        notes: 'Practical session',
+        created_at: now,
+      },
+    ];
+    dirty = true;
+  }
+  const fallbackSubId = db.subjects[0].id;
+  for (const t of db.topics) {
+    if (!t.subject_id) {
+      t.subject_id = fallbackSubId;
+      dirty = true;
+    }
+  }
+  if (!Array.isArray(db.student_notes)) {
+    db.student_notes = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.student_evaluations)) {
+    db.student_evaluations = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.deployed_games)) {
+    db.deployed_games = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.question_assignments)) {
+    db.question_assignments = [];
+    dirty = true;
+  }
+  return dirty;
+}
+
+export function getDb(): StoredDatabase {
+  if (dbCache) return dbCache;
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (fs.existsSync(DB_FILE)) {
+    try {
+      const raw = fs.readFileSync(DB_FILE, 'utf8');
+      dbCache = JSON.parse(raw) as StoredDatabase;
+      if (ensureSchemaMigrations(dbCache)) {
+        saveDb();
+      }
+      return dbCache;
+    } catch {
+      dbCache = createInitialSeed();
+      saveDb();
+      return dbCache;
+    }
+  }
+  dbCache = createInitialSeed();
+  saveDb();
+  return dbCache;
+}
+
+export function saveDb(): void {
+  if (!dbCache) return;
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmpFile = `${DB_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(dbCache, null, 2), 'utf8');
+  fs.renameSync(tmpFile, DB_FILE);
+}
+
+export function normalizeAnswerText(val: string): string {
+  return val.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+const ONES_WORDS: Record<string, number> = {
+  zero: 0,
+  nought: 0,
+  nil: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+};
+
+const TENS_WORDS: Record<string, number> = {
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fourty: 40,
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90,
+};
+
+const SCALE_WORDS: Record<string, number> = {
+  hundred: 100,
+  thousand: 1000,
+  million: 1_000_000,
+};
+
+function parseIntegerWords(tokens: string[]): number | null {
+  if (tokens.length === 0) return null;
+  let total = 0;
+  let current = 0;
+  let seenNumberWord = false;
+
+  for (const token of tokens) {
+    if (token === 'and') continue;
+    if (token in ONES_WORDS) {
+      current += ONES_WORDS[token];
+      seenNumberWord = true;
+    } else if (token in TENS_WORDS) {
+      current += TENS_WORDS[token];
+      seenNumberWord = true;
+    } else if (token === 'hundred') {
+      current = (current === 0 ? 1 : current) * 100;
+      seenNumberWord = true;
+    } else if (token in SCALE_WORDS) {
+      current = (current === 0 ? 1 : current) * SCALE_WORDS[token];
+      total += current;
+      current = 0;
+      seenNumberWord = true;
+    } else {
+      return null;
+    }
+  }
+
+  return seenNumberWord ? total + current : null;
+}
+
+export function parseNumericOrWordValue(raw: string): number | null {
+  let cleaned = normalizeAnswerText(raw)
+    .replace(/^(?:[a-z]\s*=\s*|answer\s*[:=]\s*|ans\s*[:=]\s*)/i, '')
+    .replace(/[.,;!?]+$/g, '')
+    .trim();
+
+  if (!cleaned) return null;
+
+  // Strip degree symbol/word when checking pure numeric answers
+  cleaned = cleaned.replace(/(?:°|\s*(?:degrees?|degs?))$/i, '').trim();
+
+  // Direct numeric literal (handles commas like 1,000 and leading + / -)
+  const numericCandidate = cleaned.replace(/,/g, '');
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(numericCandidate)) {
+    const n = Number(numericCandidate);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  // Handle common fraction words
+  const fractionWordMap: Record<string, number> = {
+    half: 0.5,
+    'a half': 0.5,
+    'one half': 0.5,
+    quarter: 0.25,
+    'a quarter': 0.25,
+    'one quarter': 0.25,
+    'three quarters': 0.75,
+    'three-quarters': 0.75,
+  };
+  if (cleaned in fractionWordMap) {
+    return fractionWordMap[cleaned];
+  }
+
+  // Handle negative/minus prefix for word numbers
+  let sign = 1;
+  if (/^(?:minus|negative)\s+/.test(cleaned)) {
+    sign = -1;
+    cleaned = cleaned.replace(/^(?:minus|negative)\s+/, '').trim();
+    if (/^(?:\d+\.?\d*|\.\d+)$/.test(cleaned.replace(/,/g, ''))) {
+      return -Number(cleaned.replace(/,/g, ''));
+    }
+  }
+
+  // Handle "three point five"
+  const pointParts = cleaned.split(/\s+point\s+/);
+  if (pointParts.length === 2) {
+    const intPart = parseIntegerWords(pointParts[0].replace(/-/g, ' ').split(/\s+/).filter(Boolean));
+    const decTokens = pointParts[1].replace(/-/g, ' ').split(/\s+/).filter(Boolean);
+    if (intPart !== null && decTokens.length > 0 && decTokens.every((t) => t in ONES_WORDS && ONES_WORDS[t] < 10)) {
+      const decStr = decTokens.map((t) => String(ONES_WORDS[t])).join('');
+      return sign * Number(`${intPart}.${decStr}`);
+    }
+    return null;
+  }
+
+  const wordTokens = cleaned.replace(/-/g, ' ').split(/\s+/).filter(Boolean);
+  const parsedWords = parseIntegerWords(wordTokens);
+  return parsedWords !== null ? sign * parsedWords : null;
+}
+
+function canonicalizeExpressionAndUnits(val: string): string {
+  return normalizeAnswerText(val)
+    .replace(/^(?:[a-z]\s*=\s*|answer\s*[:=]\s*|ans\s*[:=]\s*)/i, '')
+    .replace(/[.,;!?]+$/g, '')
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/\s*:\s*/g, ':')
+    .replace(/\s*°\s*/g, '°')
+    .replace(/\b(?:degrees?|degs?)\b/g, '°')
+    .replace(/\b(?:centimetres?|centimeters?)\b/g, 'cm')
+    .replace(/\b(?:millimetres?|millimeters?)\b/g, 'mm')
+    .replace(/\b(?:kilometres?|kilometers?)\b/g, 'km')
+    .replace(/\b(?:metres?|meters?)\b/g, 'm')
+    .replace(/\b(?:grams?)\b/g, 'g')
+    .replace(/\b(?:kilograms?)\b/g, 'kg')
+    .replace(/\s*%\s*/g, '%')
+    .replace(/\s+percent\b/g, '%')
+    .replace(/(\d)\s+(cm|mm|km|m|kg|g|°|%)\b/g, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function singleAnswerMatches(expectedRaw: string, submittedRaw: string): boolean {
+  const expNorm = normalizeAnswerText(expectedRaw);
+  const subNorm = normalizeAnswerText(submittedRaw);
+  if (!expNorm || !subNorm) return false;
+  if (expNorm === subNorm) return true;
+
+  const expCanon = canonicalizeExpressionAndUnits(expectedRaw);
+  const subCanon = canonicalizeExpressionAndUnits(submittedRaw);
+  if (expCanon === subCanon) return true;
+
+  // Compare numeric/word values (e.g. "9" === "Nine", "60°" === "sixty", "09" === "9.0")
+  const expNum = parseNumericOrWordValue(expectedRaw);
+  const subNum = parseNumericOrWordValue(submittedRaw);
+  if (expNum !== null && subNum !== null && Math.abs(expNum - subNum) < 1e-9) {
+    // Only avoid matching conflicting non-degree units like "9 cm" vs "9 kg"
+    const expUnitMatch = expCanon.match(/(cm|mm|km|kg|m|g|%)$/);
+    const subUnitMatch = subCanon.match(/(cm|mm|km|kg|m|g|%)$/);
+    if (expUnitMatch && subUnitMatch && expUnitMatch[1] !== subUnitMatch[1]) {
+      return false;
+    }
+    return true;
+  }
+
+  return false;
+}
+
+export function checkAnswerGroups(answerGroups: Array<{ values: string[] }>, rawAnswer: string): boolean {
+  let submitted: string[] = [];
+  try {
+    const parsed = JSON.parse(rawAnswer);
+    if (Array.isArray(parsed)) {
+      submitted = parsed.map((v) => String(v));
+    } else {
+      submitted = [String(parsed)];
+    }
+  } catch {
+    submitted = [rawAnswer];
+  }
+
+  if (answerGroups.length === 0) return false;
+  if (submitted.length !== answerGroups.length) {
+    if (answerGroups.length === 1 && submitted.length > 0) {
+      submitted = [submitted[0]];
+    } else {
+      return false;
+    }
+  }
+
+  return answerGroups.every((group, idx) => {
+    const allowed = group.values || [];
+    return allowed.some((expected) => singleAnswerMatches(expected, submitted[idx] || ''));
+  });
+}
+
+export function isTeacherActive(user: StoredUser): boolean {
+  if (user.role === 'owner' || user.role === 'admin') return true;
+  if (user.subscription_waived) return true;
+  if (!user.trial_ends_at) return true;
+  return new Date(user.trial_ends_at).getTime() > Date.now();
+}
