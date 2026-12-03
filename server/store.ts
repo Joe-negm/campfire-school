@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  downloadCloudDbJson,
+  flushCloudSync,
+  isCloudSyncConfigured,
+  queueCloudDbUpload,
+} from './cloudSync.ts';
 
 export type UserRole = 'owner' | 'admin' | 'teacher' | 'student' | 'parent';
 export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
@@ -292,7 +298,13 @@ const DB_FILE = path.join(DATA_DIR, 'arena-db.json');
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32).toString('hex');
 
 function getSessionSecret(): string {
-  return process.env.SESSION_SECRET?.trim() || EPHEMERAL_SESSION_KEY;
+  const explicit = process.env.SESSION_SECRET?.trim();
+  if (explicit) return explicit;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (serviceKey) {
+    return crypto.createHmac('sha256', serviceKey).update('campfire-session-key-v1').digest('hex');
+  }
+  return EPHEMERAL_SESSION_KEY;
 }
 
 export function hashPassword(password: string, existingSalt?: string): { salt: string; hash: string } {
@@ -825,6 +837,69 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   return dirty;
 }
 
+function writeLocalDbFile(): void {
+  if (!dbCache) return;
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmpFile = `${DB_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(dbCache, null, 2), 'utf8');
+  fs.renameSync(tmpFile, DB_FILE);
+}
+
+export async function initStore(): Promise<{ persistence: 'supabase' | 'local' }> {
+  if (!isCloudSyncConfigured()) {
+    getDb();
+    return { persistence: 'local' };
+  }
+
+  let res = await downloadCloudDbJson();
+  if (res.status === 'error') {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    res = await downloadCloudDbJson();
+  }
+
+  if (res.status === 'ok') {
+    try {
+      dbCache = JSON.parse(res.text) as StoredDatabase;
+      const migrated = ensureSchemaMigrations(dbCache);
+      writeLocalDbFile();
+      if (migrated) {
+        await queueCloudDbUpload(() => (dbCache ? JSON.stringify(dbCache) : null));
+      }
+      console.log('[CloudSync] Restored database from Supabase Storage.');
+      return { persistence: 'supabase' };
+    } catch (err: any) {
+      console.error('[CloudSync] Failed to parse cloud database JSON:', err?.message || err);
+    }
+  }
+
+  if (res.status === 'not_found') {
+    getDb();
+    await queueCloudDbUpload(() => (dbCache ? JSON.stringify(dbCache) : null));
+    console.log('[CloudSync] Initialized Supabase Storage database snapshot.');
+    return { persistence: 'supabase' };
+  }
+
+  // Transient cloud error at startup: load local disk without overwriting cloud snapshot
+  if (!dbCache) {
+    if (fs.existsSync(DB_FILE)) {
+      try {
+        dbCache = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) as StoredDatabase;
+        ensureSchemaMigrations(dbCache);
+        return { persistence: 'local' };
+      } catch {
+        // Ignore corrupt local file
+      }
+    }
+    dbCache = createInitialSeed();
+    writeLocalDbFile();
+  }
+  return { persistence: 'local' };
+}
+
+export { flushCloudSync };
+
 export function getDb(): StoredDatabase {
   if (dbCache) return dbCache;
   if (!fs.existsSync(DATA_DIR)) {
@@ -851,12 +926,8 @@ export function getDb(): StoredDatabase {
 
 export function saveDb(): void {
   if (!dbCache) return;
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(dbCache, null, 2), 'utf8');
-  fs.renameSync(tmpFile, DB_FILE);
+  writeLocalDbFile();
+  void queueCloudDbUpload(() => (dbCache ? JSON.stringify(dbCache) : null));
 }
 
 export function normalizeAnswerText(val: string): string {

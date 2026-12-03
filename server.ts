@@ -6,10 +6,13 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { checkSemanticAnswerWithAi, generateReportComment, generateStudentHint, gradeStudentWork } from './server/ai.ts';
+import { deleteCloudAsset, downloadCloudAsset, uploadCloudAsset } from './server/cloudSync.ts';
 import {
   checkAnswerGroups,
+  flushCloudSync,
   getDb,
   hashPassword,
+  initStore,
   isTeacherActive,
   parseNumericOrWordValue,
   saveDb,
@@ -603,6 +606,7 @@ function computeStudentReport(student: StoredUser, allowedSubjectIds?: Set<strin
 }
 
 async function startServer(): Promise<void> {
+  await initStore();
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '5mb' }));
@@ -658,28 +662,47 @@ async function startServer(): Promise<void> {
     res.json({ seq: eventSeq, events: matched });
   });
 
-  // Safe file serving from uploads directory
-  app.get('/uploads/:filename', (req, res) => {
+  // Safe file serving from uploads directory (with Supabase Storage fallback after container wake)
+  app.get('/uploads/:filename', async (req, res) => {
     const rawName = path.basename(req.params.filename || '');
     const resolved = path.resolve(UPLOADS_DIR, rawName);
-    if (!resolved.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(resolved)) {
+    if (!resolved.startsWith(UPLOADS_DIR + path.sep)) {
       res.status(404).json({ error: 'File not found.' });
       return;
+    }
+    if (!fs.existsSync(resolved)) {
+      const cloudBuf = await downloadCloudAsset(`uploads/${rawName}`);
+      if (!cloudBuf) {
+        res.status(404).json({ error: 'File not found.' });
+        return;
+      }
+      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+      fs.writeFileSync(resolved, cloudBuf);
     }
     res.sendFile(resolved);
   });
 
   // Sandboxed HTML game serving (isolated opaque origin without allow-same-origin)
-  const serveDeployedGame = (req: Request, res: Response) => {
+  const serveDeployedGame = async (req: Request, res: Response) => {
     const rawId = String(req.params.gameId || '');
     if (!/^[a-zA-Z0-9_-]{4,64}$/.test(rawId)) {
       res.status(404).send('Game not found.');
       return;
     }
-    const targetFile = path.resolve(GAMES_DIR, rawId, 'index.html');
-    if (!targetFile.startsWith(GAMES_DIR + path.sep) || !fs.existsSync(targetFile)) {
+    const gameDir = path.resolve(GAMES_DIR, rawId);
+    const targetFile = path.resolve(gameDir, 'index.html');
+    if (!targetFile.startsWith(GAMES_DIR + path.sep)) {
       res.status(404).send('Game not found.');
       return;
+    }
+    if (!fs.existsSync(targetFile)) {
+      const cloudBuf = await downloadCloudAsset(`games/${rawId}/index.html`);
+      if (!cloudBuf) {
+        res.status(404).send('Game not found.');
+        return;
+      }
+      fs.mkdirSync(gameDir, { recursive: true });
+      fs.writeFileSync(targetFile, cloudBuf);
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -702,7 +725,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/games', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
-    const handleDeploy = () => {
+    const handleDeploy = async () => {
       const db = getDb();
       const actor = req.authUser!;
       const title = String(req.body?.title || '').trim();
@@ -736,6 +759,7 @@ async function startServer(): Promise<void> {
       fs.mkdirSync(gameDir, { recursive: true });
       const htmlBuffer = htmlFile ? htmlFile.buffer : Buffer.from(htmlCode, 'utf8');
       fs.writeFileSync(indexPath, htmlBuffer);
+      await uploadCloudAsset(`games/${gameId}/index.html`, htmlBuffer, 'text/html; charset=utf-8');
 
       let coverUrl: string | null = null;
       if (coverFile) {
@@ -745,6 +769,7 @@ async function startServer(): Promise<void> {
         const coverPath = path.resolve(UPLOADS_DIR, coverName);
         if (coverPath.startsWith(UPLOADS_DIR + path.sep)) {
           fs.writeFileSync(coverPath, coverFile.buffer);
+          await uploadCloudAsset(`uploads/${coverName}`, coverFile.buffer, coverFile.mimetype || 'image/png');
           coverUrl = `/uploads/${coverName}`;
         }
       }
@@ -775,12 +800,12 @@ async function startServer(): Promise<void> {
           res.status(400).json({ error: err.message || 'Game upload failed.' });
           return;
         }
-        handleDeploy();
+        void handleDeploy();
       });
       return;
     }
 
-    handleDeploy();
+    void handleDeploy();
   });
 
   app.delete('/api/games/:id', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
@@ -796,6 +821,10 @@ async function startServer(): Promise<void> {
       if (gameDir.startsWith(GAMES_DIR + path.sep) && fs.existsSync(gameDir)) {
         fs.rmSync(gameDir, { recursive: true, force: true });
       }
+      void deleteCloudAsset(`games/${gameId}/index.html`);
+      if (game.cover_image_url?.startsWith('/uploads/')) {
+        void deleteCloudAsset(`uploads/${path.basename(game.cover_image_url)}`);
+      }
     }
     db.deployed_games = db.deployed_games.filter((g) => g.id !== gameId);
     saveDb();
@@ -805,7 +834,7 @@ async function startServer(): Promise<void> {
 
   // Upload endpoint
   app.post('/api/uploads', requireAuth, (req: AuthedRequest, res: Response) => {
-    upload.single('file')(req, res, (err) => {
+    upload.single('file')(req, res, async (err) => {
       if (err) {
         res.status(400).json({ error: err.message || 'Upload failed.' });
         return;
@@ -813,6 +842,12 @@ async function startServer(): Promise<void> {
       if (!req.file) {
         res.status(400).json({ error: 'No file provided.' });
         return;
+      }
+      try {
+        const fileBuf = fs.readFileSync(req.file.path);
+        await uploadCloudAsset(`uploads/${req.file.filename}`, fileBuf, req.file.mimetype);
+      } catch {
+        // Local file already written; best-effort cloud backup
       }
       res.json({
         url: `/uploads/${req.file.filename}`,
@@ -3807,6 +3842,13 @@ async function startServer(): Promise<void> {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://localhost:${PORT}`);
   });
+
+  const shutdownGracefully = async () => {
+    await flushCloudSync();
+    server.close(() => process.exit(0));
+  };
+  process.once('SIGTERM', () => void shutdownGracefully());
+  process.once('SIGINT', () => void shutdownGracefully());
 }
 
 startServer().catch((err) => {
