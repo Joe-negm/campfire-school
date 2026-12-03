@@ -5,11 +5,13 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Headphones,
   Layers,
   Plus,
   Presentation,
   Trash2,
   Video,
+  Volume2,
   X,
 } from 'lucide-react';
 import { apiRequest, uploadFile } from '../lib/api';
@@ -72,10 +74,21 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   const [matClassId, setMatClassId] = useState('');
   const [matTopicId, setMatTopicId] = useState('');
   const [matFile, setMatFile] = useState<File | null>(null);
+  const [matAudioFile, setMatAudioFile] = useState<File | null>(null);
+  const [uploadingSlideAudioIdx, setUploadingSlideAudioIdx] = useState<number | null>(null);
   const [slidesDraft, setSlidesDraft] = useState<InteractiveSlide[]>([
-    { title: '', body: '', formula: '', checkQuestion: '', checkAnswer: '', hint: '' },
+    { title: '', body: '', formula: '', checkQuestion: '', checkAnswer: '', hint: '', audioUrl: '', audioName: '' },
   ]);
   const [uploadingMat, setUploadingMat] = useState(false);
+
+  const isEnglishSubject = (sub?: Subject | null) =>
+    Boolean(sub && (sub.id === 'sub-english' || /\b(?:english|esl|ela|literacy|listening|phonics)\b/i.test(sub.name)));
+  const selectedMatTopic = topics.find((t) => t.id === matTopicId);
+  const selectedMatSubject = selectedMatTopic ? subjects.find((s) => s.id === selectedMatTopic.subject_id) : null;
+  const canAddAudio =
+    isLeader ||
+    isEnglishSubject(selectedMatSubject) ||
+    (!selectedMatTopic && subjects.some((s) => isEnglishSubject(s)));
 
   // Create Virtual Lesson Form
   const [lesTitle, setLesTitle] = useState('');
@@ -127,7 +140,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   const handleAddSlideRow = () => {
     setSlidesDraft((prev) => [
       ...prev,
-      { title: '', body: '', formula: '', checkQuestion: '', checkAnswer: '', hint: '' },
+      { title: '', body: '', formula: '', checkQuestion: '', checkAnswer: '', hint: '', audioUrl: '', audioName: '' },
     ]);
   };
 
@@ -137,25 +150,65 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
     );
   };
 
+  const handleUploadSlideAudio = async (idx: number, file: File | null) => {
+    if (!file) return;
+    setUploadingSlideAudioIdx(idx);
+    try {
+      const uploaded = await uploadFile(file);
+      setSlidesDraft((prev) =>
+        prev.map((s, i) =>
+          i === idx ? { ...s, audioUrl: uploaded.url, audioName: uploaded.originalName } : s,
+        ),
+      );
+      onNotify('Slide audio uploaded!', 'success');
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    } finally {
+      setUploadingSlideAudioIdx(null);
+    }
+  };
+
   const handleCreateMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
     setUploadingMat(true);
     try {
       let fileUrl: string | undefined;
       let fileName: string | undefined;
+      let audioUrl: string | undefined;
+      let audioName: string | undefined;
 
-      if (matType === 'pdf' || matType === 'ppt') {
+      if (matType === 'pdf' || matType === 'ppt' || matType === 'audio') {
         if (!matFile) {
-          throw new Error(`Please attach a ${matType.toUpperCase()} file.`);
+          throw new Error(
+            matType === 'audio'
+              ? 'Please attach a listening audio file (MP3, WAV, M4A, OGG, or AAC).'
+              : `Please attach a ${matType.toUpperCase()} file.`,
+          );
         }
         const uploaded = await uploadFile(matFile);
         fileUrl = uploaded.url;
         fileName = uploaded.originalName;
+        if (matType === 'audio') {
+          audioUrl = uploaded.url;
+          audioName = uploaded.originalName;
+        }
+      }
+
+      if ((matType === 'pdf' || matType === 'ppt') && matAudioFile && canAddAudio) {
+        const uploadedAudio = await uploadFile(matAudioFile);
+        audioUrl = uploadedAudio.url;
+        audioName = uploadedAudio.originalName;
       }
 
       const validSlides =
         matType === 'interactive'
-          ? slidesDraft.filter((s) => s.title.trim() && s.body.trim())
+          ? slidesDraft
+              .filter((s) => s.title.trim() && s.body.trim())
+              .map((s) => ({
+                ...s,
+                audioUrl: s.audioUrl || undefined,
+                audioName: s.audioName || undefined,
+              }))
           : undefined;
       if (matType === 'interactive' && (!validSlides || validSlides.length === 0)) {
         throw new Error('Add at least one interactive slide with a title and body.');
@@ -175,6 +228,8 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
           topic_id: matTopicId || null,
           file_url: fileUrl,
           file_name: fileName,
+          audio_url: audioUrl,
+          audio_name: audioName,
           slides: validSlides,
         }),
       });
@@ -183,7 +238,8 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
       setMatTitle('');
       setMatDesc('');
       setMatFile(null);
-      setSlidesDraft([{ title: '', body: '', formula: '', checkQuestion: '', checkAnswer: '', hint: '' }]);
+      setMatAudioFile(null);
+      setSlidesDraft([{ title: '', body: '', formula: '', checkQuestion: '', checkAnswer: '', hint: '', audioUrl: '', audioName: '' }]);
       await loadData();
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -442,9 +498,11 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
       {/* Course Materials Section */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-lg font-bold text-slate-900">Course Materials (PDF, PPT &amp; Interactive)</h3>
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-            {(['all', 'pdf', 'ppt', 'interactive'] as const).map((t) => (
+          <h3 className="text-lg font-bold text-slate-900">
+            Course Materials (Worksheets, Audio Lessons, PPT &amp; Interactive)
+          </h3>
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+            {(['all', 'pdf', 'ppt', 'audio', 'interactive'] as const).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -455,7 +513,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {t === 'all' ? 'All' : t.toUpperCase()}
+                {t === 'all' ? 'All' : t === 'audio' ? 'Listening Audio' : t.toUpperCase()}
               </button>
             ))}
           </div>
@@ -469,7 +527,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
             >
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
                 <BookOpen className="h-4 w-4 text-amber-600" />
-                Add Course Material
+                Add Course Material / Listening Worksheet
               </div>
               <input
                 type="text"
@@ -489,11 +547,17 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <select
                   value={matType}
-                  onChange={(e) => setMatType(e.target.value as MaterialType)}
+                  onChange={(e) => {
+                    const nextType = e.target.value as MaterialType;
+                    setMatType(nextType);
+                    setMatFile(null);
+                    setMatAudioFile(null);
+                  }}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="pdf">PDF Document</option>
+                  <option value="pdf">PDF / Worksheet</option>
                   <option value="ppt">PowerPoint (PPT/PPTX)</option>
+                  {canAddAudio && <option value="audio">Listening Audio Lesson</option>}
                   <option value="interactive">Interactive Lesson</option>
                 </select>
                 <select
@@ -528,16 +592,45 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
               </select>
 
               {matType !== 'interactive' ? (
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Upload {matType.toUpperCase()} File
-                  </label>
-                  <input
-                    type="file"
-                    accept={matType === 'pdf' ? '.pdf' : '.ppt,.pptx'}
-                    onChange={(e) => setMatFile(e.target.files?.[0] || null)}
-                    className="w-full text-xs text-slate-600"
-                  />
+                <div className="space-y-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {matType === 'audio'
+                        ? 'Upload Listening Audio File (MP3, WAV, M4A, OGG, AAC)'
+                        : `Upload ${matType.toUpperCase()} File`}
+                    </label>
+                    <input
+                      type="file"
+                      accept={
+                        matType === 'pdf'
+                          ? '.pdf'
+                          : matType === 'ppt'
+                            ? '.ppt,.pptx'
+                            : 'audio/*,.mp3,.wav,.m4a,.ogg,.aac,.webm,.opus'
+                      }
+                      onChange={(e) => setMatFile(e.target.files?.[0] || null)}
+                      className="w-full text-xs text-slate-600"
+                    />
+                  </div>
+                  {(matType === 'pdf' || matType === 'ppt') && canAddAudio && (
+                    <div className="rounded-lg border border-teal-200 bg-teal-50/50 p-3">
+                      <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-teal-900">
+                        <Headphones className="h-3.5 w-3.5 text-teal-700" />
+                        Attach Listening Audio Track (Optional for English Worksheets)
+                      </label>
+                      <input
+                        type="file"
+                        accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.webm,.opus"
+                        onChange={(e) => setMatAudioFile(e.target.files?.[0] || null)}
+                        className="w-full text-xs text-slate-700"
+                      />
+                      {matAudioFile && (
+                        <p className="mt-1 text-[11px] font-medium text-teal-800">
+                          Selected audio: {matAudioFile.name}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-3 border-t border-slate-200 pt-3">
@@ -562,18 +655,57 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                       />
                       <textarea
                         rows={2}
-                        placeholder="Concept explanation"
+                        placeholder="Concept explanation or listening prompt"
                         value={s.body}
                         onChange={(e) => handleUpdateSlide(idx, 'body', e.target.value)}
                         className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       />
                       <input
                         type="text"
-                        placeholder="Formula (optional, e.g. a + b + c = 180°)"
+                        placeholder="Key note / formula (optional)"
                         value={s.formula || ''}
                         onChange={(e) => handleUpdateSlide(idx, 'formula', e.target.value)}
                         className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       />
+                      {canAddAudio && (
+                        <div className="rounded border border-teal-200 bg-white p-2 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-900">
+                              <Volume2 className="h-3.5 w-3.5 text-teal-700" />
+                              Slide Listening Audio (Optional)
+                            </span>
+                            {s.audioUrl && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleUpdateSlide(idx, 'audioUrl', '');
+                                  handleUpdateSlide(idx, 'audioName', '');
+                                }}
+                                className="text-[11px] font-semibold text-rose-600 hover:underline"
+                              >
+                                Remove Audio
+                              </button>
+                            )}
+                          </div>
+                          {s.audioUrl ? (
+                            <audio controls preload="metadata" src={s.audioUrl} className="h-8 w-full" />
+                          ) : (
+                            <input
+                              type="file"
+                              disabled={uploadingSlideAudioIdx === idx}
+                              accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.webm,.opus"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0] || null;
+                                void handleUploadSlideAudio(idx, file);
+                              }}
+                              className="w-full text-[11px] text-slate-600"
+                            />
+                          )}
+                          {uploadingSlideAudioIdx === idx && (
+                            <p className="text-[11px] text-teal-700">Uploading audio…</p>
+                          )}
+                        </div>
+                      )}
                       <div className="grid grid-cols-2 gap-2">
                         <input
                           type="text"
@@ -597,7 +729,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
 
               <button
                 type="submit"
-                disabled={uploadingMat || (isTeacher && topics.length === 0)}
+                disabled={uploadingMat || uploadingSlideAudioIdx !== null || (isTeacher && topics.length === 0)}
                 className="w-full rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
               >
                 {uploadingMat ? 'Publishing…' : 'Publish Material'}
@@ -606,73 +738,86 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
           )}
 
           <div className={`grid gap-4 sm:grid-cols-2 ${canEditStaff ? 'lg:col-span-7' : 'lg:col-span-12 xl:grid-cols-3'}`}>
-            {filteredMaterials.map((m) => (
-              <div
-                key={m.id}
-                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                      {m.type === 'pdf' && <FileText className="h-4 w-4 text-rose-600" />}
-                      {m.type === 'ppt' && <Presentation className="h-4 w-4 text-amber-600" />}
-                      {m.type === 'interactive' && <Layers className="h-4 w-4 text-blue-700" />}
-                      <span>{m.type.toUpperCase()}</span>
-                      <span>·</span>
-                      <span>{m.teacher_name}</span>
-                    </div>
-                    {canEditStaff && m.teacher_id !== 'system' && (isLeader || m.teacher_id === currentUser.id) && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteMaterial(m.id)}
-                        className="text-slate-400 hover:text-rose-600"
-                        aria-label="Delete material"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                  <h4 className="mt-2 text-base font-bold text-slate-900">{m.title}</h4>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600">{m.description}</p>
-                </div>
-
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {m.type === 'interactive' ? (
-                    <button
-                      type="button"
-                      onClick={() => openInteractive(m)}
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
-                    >
-                      <Layers className="h-3.5 w-3.5" />
-                      Launch Interactive Lesson ({m.slides?.length || 0} slides)
-                    </button>
-                  ) : (
-                    <>
-                      {m.type === 'pdf' && m.file_url && (
+            {filteredMaterials.map((m) => {
+              const attachedAudio = m.audio_url || (m.type === 'audio' ? m.file_url : undefined);
+              return (
+                <div
+                  key={m.id}
+                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                        {m.type === 'pdf' && <FileText className="h-4 w-4 text-rose-600" />}
+                        {m.type === 'ppt' && <Presentation className="h-4 w-4 text-amber-600" />}
+                        {m.type === 'audio' && <Headphones className="h-4 w-4 text-teal-700" />}
+                        {m.type === 'interactive' && <Layers className="h-4 w-4 text-blue-700" />}
+                        <span>{m.type === 'audio' ? 'LISTENING AUDIO' : m.type.toUpperCase()}</span>
+                        <span>·</span>
+                        <span>{m.teacher_name}</span>
+                      </div>
+                      {canEditStaff && m.teacher_id !== 'system' && (isLeader || m.teacher_id === currentUser.id) && (
                         <button
                           type="button"
-                          onClick={() => setPreviewPdfUrl(m.file_url!)}
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                          onClick={() => handleDeleteMaterial(m.id)}
+                          className="text-slate-400 hover:text-rose-600"
+                          aria-label="Delete material"
                         >
-                          <FileText className="h-3.5 w-3.5" />
-                          View PDF
+                          <Trash2 className="h-4 w-4" />
                         </button>
                       )}
-                      {m.file_url && (
-                        <a
-                          href={m.file_url}
-                          download={m.file_name || true}
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          Download
-                        </a>
-                      )}
-                    </>
-                  )}
+                    </div>
+                    <h4 className="mt-2 text-base font-bold text-slate-900">{m.title}</h4>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">{m.description}</p>
+                    {attachedAudio && (
+                      <div className="mt-3 rounded-lg border border-teal-200 bg-teal-50/50 p-2.5">
+                        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-teal-900">
+                          <Headphones className="h-3.5 w-3.5 text-teal-700" />
+                          <span>{m.audio_name || 'Listening Audio Track'}</span>
+                        </div>
+                        <audio controls preload="metadata" src={attachedAudio} className="h-9 w-full" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {m.type === 'interactive' ? (
+                      <button
+                        type="button"
+                        onClick={() => openInteractive(m)}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                      >
+                        <Layers className="h-3.5 w-3.5" />
+                        Launch Interactive Lesson ({m.slides?.length || 0} slides)
+                      </button>
+                    ) : (
+                      <>
+                        {m.type === 'pdf' && m.file_url && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewPdfUrl(m.file_url!)}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                            View PDF
+                          </button>
+                        )}
+                        {m.file_url && (
+                          <a
+                            href={m.file_url}
+                            download={m.file_name || true}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            Download
+                          </a>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </section>
@@ -698,6 +843,16 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
             </div>
 
             <div className="mt-5 space-y-4">
+              {currentSlide.audioUrl && (
+                <div className="rounded-xl border border-teal-200 bg-teal-50 p-3">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-teal-900">
+                    <Headphones className="h-4 w-4 text-teal-700" />
+                    <span>{currentSlide.audioName || 'Listening Audio Track'}</span>
+                  </div>
+                  <audio controls preload="metadata" src={currentSlide.audioUrl} className="w-full" />
+                </div>
+              )}
+
               <p className="text-base leading-relaxed text-slate-700">{currentSlide.body}</p>
 
               {currentSlide.formula && (

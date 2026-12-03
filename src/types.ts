@@ -77,11 +77,14 @@ export interface MathQuestion {
   title: string;
   stage: string;
   image_url: string;
+  audio_url?: string | null;
+  audio_name?: string | null;
   points: number;
   slot_count: number;
   image_width_cm?: number | null;
   require_multi?: boolean;
-  answer_mode?: 'short' | 'explanation';
+  answer_mode?: 'short' | 'explanation' | 'mcq';
+  mcq_options?: string[];
   answer_groups?: AnswerGroup[];
   created_by?: string | null;
   created_by_name?: string | null;
@@ -150,7 +153,7 @@ export interface AttendanceRecord {
   updated_at: string;
 }
 
-export type MaterialType = 'pdf' | 'ppt' | 'interactive';
+export type MaterialType = 'pdf' | 'ppt' | 'interactive' | 'audio';
 
 export interface InteractiveSlide {
   title: string;
@@ -159,6 +162,8 @@ export interface InteractiveSlide {
   checkQuestion?: string;
   checkAnswer?: string;
   hint?: string;
+  audioUrl?: string;
+  audioName?: string;
 }
 
 export interface CourseMaterial {
@@ -173,6 +178,8 @@ export interface CourseMaterial {
   school_id?: string | null;
   file_url?: string;
   file_name?: string;
+  audio_url?: string;
+  audio_name?: string;
   slides?: InteractiveSlide[];
   created_at: string;
 }
@@ -196,15 +203,55 @@ export interface VirtualLesson {
   created_at: string;
 }
 
+export interface QuizQuestion {
+  id: string;
+  prompt: string;
+  answer_mode: 'mcq' | 'short' | 'explanation';
+  points: number;
+  mcq_options?: string[];
+  correct_answer?: string;
+  image_url?: string | null;
+  audio_url?: string | null;
+  audio_name?: string | null;
+}
+
 export interface Quiz {
   id: string;
   teacher_id: string;
+  teacher_name?: string;
   title: string;
+  description?: string;
   max_mark: number;
   quiz_date: string;
   class_id?: string | null;
+  class_name?: string;
   topic_id?: string | null;
+  topic_name?: string;
+  published?: boolean;
+  time_limit_min?: number | null;
+  questions?: QuizQuestion[];
   created_at: string;
+}
+
+export interface QuizSubmissionAnswer {
+  question_id: string;
+  answer: string;
+  is_correct: boolean;
+  points_awarded: number;
+  max_points: number;
+  correct_answer?: string;
+  ai_feedback?: string;
+}
+
+export interface QuizSubmission {
+  id: string;
+  quiz_id: string;
+  student_id: string;
+  student_name?: string;
+  answers: QuizSubmissionAnswer[];
+  total_score: number;
+  max_mark: number;
+  submitted_at: string;
 }
 
 export interface QuizMark {

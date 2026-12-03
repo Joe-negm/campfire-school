@@ -5,6 +5,7 @@ import {
   Eye,
   FileSpreadsheet,
   FileText,
+  Headphones,
   Plus,
   Ruler,
   Trash2,
@@ -134,7 +135,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [qWidthCm, setQWidthCm] = useState('');
   const [qFile, setQFile] = useState<File | null>(null);
   const [qPreviewUrl, setQPreviewUrl] = useState<string | null>(null);
-  const [qAnswerMode, setQAnswerMode] = useState<'short' | 'explanation'>('short');
+  const [qAudioFile, setQAudioFile] = useState<File | null>(null);
+    const [qAudioPreviewUrl, setQAudioPreviewUrl] = useState<string | null>(null);
+  const [qAnswerMode, setQAnswerMode] = useState<'short' | 'explanation' | 'mcq'>('short');
+  const [mcqOptions, setMcqOptions] = useState<string[]>(['', '', '', '']);
+  const [mcqCorrectIdx, setMcqCorrectIdx] = useState<number>(0);
   const [explanationModelText, setExplanationModelText] = useState('');
   const [newGroupRaw, setNewGroupRaw] = useState('');
   const [answerGroups, setAnswerGroups] = useState<AnswerGroup[]>([]);
@@ -166,6 +171,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     setQPreviewUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [qFile]);
+
+  useEffect(() => {
+    if (!qAudioFile) {
+      setQAudioPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(qAudioFile);
+    setQAudioPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [qAudioFile]);
 
   const students = users.filter((u) => u.role === 'student');
   const teachers = users.filter((u) => u.role === 'teacher');
@@ -398,14 +413,30 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       onNotify('Please add a topic inside an assigned subject before publishing a question.', 'error');
       return;
     }
-    if (!qFile) {
-      onNotify('Please upload a question diagram image.', 'error');
+    if (!qFile && !qAudioFile && qAnswerMode === 'short') {
+      onNotify('Please upload a question diagram/worksheet image or a listening audio file.', 'error');
       return;
     }
-    const resolvedGroups =
-      qAnswerMode === 'explanation' && answerGroups.length === 0 && explanationModelText.trim()
-        ? [{ values: [explanationModelText.trim()] }]
-        : answerGroups;
+
+    let resolvedGroups = answerGroups;
+    let resolvedMcqOptions: string[] | undefined;
+
+    if (qAnswerMode === 'mcq') {
+      const uniqueOpts = Array.from(new Set(mcqOptions.map((o) => o.trim()).filter(Boolean)));
+      const selectedCorrect = (mcqOptions[mcqCorrectIdx] || '').trim();
+      if (uniqueOpts.length < 2) {
+        onNotify('Add at least 2 distinct multiple choice options.', 'error');
+        return;
+      }
+      if (!selectedCorrect || !uniqueOpts.some((o) => o.toLowerCase() === selectedCorrect.toLowerCase())) {
+        onNotify('Select a non-empty option as the correct answer.', 'error');
+        return;
+      }
+      resolvedMcqOptions = uniqueOpts;
+      resolvedGroups = [{ values: [selectedCorrect] }];
+    } else if (qAnswerMode === 'explanation' && answerGroups.length === 0 && explanationModelText.trim()) {
+      resolvedGroups = [{ values: [explanationModelText.trim()] }];
+    }
 
     if (resolvedGroups.length === 0) {
       onNotify(
@@ -418,24 +449,31 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     }
     setPublishingQ(true);
     try {
-      const uploaded = await uploadFile(qFile);
+      const uploadedImage = qFile ? await uploadFile(qFile) : null;
+      const uploadedAudio = qAudioFile ? await uploadFile(qAudioFile) : null;
       await apiRequest('/api/questions', {
         method: 'POST',
         body: JSON.stringify({
           topic_id: resolvedTopicId,
           title: qTitle,
           stage: qStage,
-          image_url: uploaded.url,
+          image_url: uploadedImage?.url || '',
+          audio_url: uploadedAudio?.url || null,
+          audio_name: uploadedAudio?.originalName || null,
           points: qPoints,
           image_width_cm: qWidthCm ? Number(qWidthCm) : null,
           answer_mode: qAnswerMode,
+          ...(resolvedMcqOptions ? { mcq_options: resolvedMcqOptions } : {}),
           answer_groups: resolvedGroups,
         }),
       });
       setQTitle('');
       setQWidthCm('');
       setQFile(null);
+      setQAudioFile(null);
       setExplanationModelText('');
+      setMcqOptions(['', '', '', '']);
+      setMcqCorrectIdx(0);
       setNewGroupRaw('');
       setAnswerGroups([]);
       onNotify('Question published to the bank!', 'success');
@@ -1863,23 +1901,53 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <input
-                type="file"
-                accept="image/*"
-                required
-                onChange={(e) => setQFile(e.target.files?.[0] || null)}
-                className="text-xs text-slate-600"
-              />
-              <input
-                type="number"
-                step="0.1"
-                min="0.5"
-                placeholder="Picture width cm (for Ruler)"
-                value={qWidthCm}
-                onChange={(e) => setQWidthCm(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                  Diagram / Worksheet Image {qAudioFile || qAnswerMode !== 'short' ? '(Optional)' : ''}
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  required={!qAudioFile && qAnswerMode === 'short'}
+                  onChange={(e) => setQFile(e.target.files?.[0] || null)}
+                  className="w-full text-xs text-slate-600"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                  Picture width cm (for Ruler)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.5"
+                  placeholder="Optional cm"
+                  value={qWidthCm}
+                  onChange={(e) => setQWidthCm(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
             </div>
+            {(isOwnerOrAdmin ||
+              subjects.some(
+                (s) => s.id === 'sub-english' || /\b(?:english|esl|ela|literacy|listening|phonics)\b/i.test(s.name),
+              )) && (
+              <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-3 space-y-2">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-teal-900">
+                  <Headphones className="h-3.5 w-3.5 text-teal-700" />
+                  Listening Exercise Audio (Optional — MP3, WAV, M4A, OGG)
+                </label>
+                <input
+                  type="file"
+                  accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.webm,.opus"
+                  onChange={(e) => setQAudioFile(e.target.files?.[0] || null)}
+                  className="w-full text-xs text-slate-700"
+                />
+                {qAudioPreviewUrl && (
+                  <audio controls preload="metadata" src={qAudioPreviewUrl} className="h-8 w-full" />
+                )}
+              </div>
+            )}
 
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1927,7 +1995,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                   How Should Student Answers Be Checked?
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <button
                     type="button"
                     onClick={() => {
@@ -1945,6 +2013,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      setQAnswerMode('mcq');
+                      setAnswerGroups([]);
+                    }}
+                    className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                      qAnswerMode === 'mcq'
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    Multiple Choice (MCQ)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       setQAnswerMode('explanation');
                       setAnswerGroups([]);
                     }}
@@ -1954,12 +2036,78 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                     }`}
                   >
-                    Explanation (AI Meaning Check)
+                    Explanation (AI Meaning)
                   </button>
                 </div>
               </div>
 
-              {qAnswerMode === 'explanation' ? (
+              {qAnswerMode === 'mcq' ? (
+                <div className="space-y-2.5 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-indigo-950">
+                      Choices (click the circle to mark the correct answer)
+                    </label>
+                    {mcqOptions.length < 6 && (
+                      <button
+                        type="button"
+                        onClick={() => setMcqOptions((prev) => [...prev, ''])}
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" /> Add Choice
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    {mcqOptions.map((opt, idx) => {
+                      const isCorrect = mcqCorrectIdx === idx;
+                      return (
+                        <div key={idx} className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="bank-mcq-correct"
+                            checked={isCorrect}
+                            onChange={() => setMcqCorrectIdx(idx)}
+                            title="Mark as correct option"
+                            className="h-4 w-4 accent-indigo-600 cursor-pointer shrink-0"
+                          />
+                          <span className="w-5 text-xs font-bold text-slate-500">
+                            {String.fromCharCode(65 + idx)}.
+                          </span>
+                          <input
+                            type="text"
+                            placeholder={`Choice ${String.fromCharCode(65 + idx)}`}
+                            value={opt}
+                            onChange={(e) => {
+                              const next = [...mcqOptions];
+                              next[idx] = e.target.value;
+                              setMcqOptions(next);
+                            }}
+                            className={`flex-1 rounded-lg border px-2.5 py-1.5 text-sm bg-white focus:outline-none ${
+                              isCorrect ? 'border-indigo-500 ring-1 ring-indigo-200' : 'border-slate-300'
+                            }`}
+                          />
+                          {mcqOptions.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMcqOptions((prev) => prev.filter((_, i) => i !== idx));
+                                if (mcqCorrectIdx === idx) {
+                                  setMcqCorrectIdx(0);
+                                } else if (mcqCorrectIdx > idx) {
+                                  setMcqCorrectIdx(mcqCorrectIdx - 1);
+                                }
+                              }}
+                              className="text-xs font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : qAnswerMode === 'explanation' ? (
                 <div className="space-y-2 rounded-lg border border-teal-200 bg-teal-50/50 p-3">
                   <label className="block text-xs font-semibold text-teal-950">
                     Model Answer / Key Meaning (AI accepts any student wording with the same meaning)
@@ -2125,21 +2273,59 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 return (
                   <div key={q.id} className="flex flex-col justify-between rounded-xl border border-slate-200 p-4 space-y-3">
                     <div>
-                      <img
-                        src={q.image_url}
-                        alt={q.title}
-                        referrerPolicy="no-referrer"
-                        onClick={() => onOpenZoom(q.image_url)}
-                        className="h-36 w-full cursor-zoom-in rounded bg-slate-50 object-contain"
-                      />
+                      {q.image_url && (
+                        <img
+                          src={q.image_url}
+                          alt={q.title}
+                          referrerPolicy="no-referrer"
+                          onClick={() => onOpenZoom(q.image_url)}
+                          className="h-36 w-full cursor-zoom-in rounded bg-slate-50 object-contain"
+                        />
+                      )}
+                      {q.audio_url && (
+                        <div className="mt-2 rounded-lg border border-teal-200 bg-teal-50/60 p-2">
+                          <div className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-teal-900">
+                            <Headphones className="h-3.5 w-3.5 text-teal-700" />
+                            <span>{q.audio_name || 'Listening Audio'}</span>
+                          </div>
+                          <audio controls preload="metadata" src={q.audio_url} className="h-8 w-full" />
+                        </div>
+                      )}
                       <p className="mt-2 text-xs text-slate-500">
                         {subject ? `${subject.name} · ` : ''}
                         {topic?.name ? `${topic.name} · ` : ''}
                         {q.stage} · {q.points} pts
-                        {q.answer_mode === 'explanation' ? ' · AI Meaning Check' : ''}
+                        {q.audio_url ? ' · Listening Audio' : ''}
+                        {q.answer_mode === 'mcq'
+                          ? ' · Multiple Choice'
+                          : q.answer_mode === 'explanation'
+                            ? ' · AI Meaning Check'
+                            : ''}
                         {q.created_by_name ? ` · By ${q.created_by_name}` : ''}
                       </p>
                       <h4 className="mt-1 text-sm font-bold text-slate-900">{q.title}</h4>
+                      {q.answer_mode === 'mcq' && q.mcq_options && q.mcq_options.length > 0 && (
+                        <div className="mt-2 grid grid-cols-1 gap-1.5">
+                          {q.mcq_options.map((opt, idx) => {
+                            const isCorrect = q.answer_groups?.[0]?.values?.some(
+                              (v) => v.trim().toLowerCase() === opt.trim().toLowerCase(),
+                            );
+                            return (
+                              <div
+                                key={idx}
+                                className={`rounded-lg border px-2.5 py-1 text-xs ${
+                                  isCorrect
+                                    ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-900'
+                                    : 'border-slate-200 bg-slate-50 text-slate-700'
+                                }`}
+                              >
+                                {String.fromCharCode(65 + idx)}. {opt}
+                                {isCorrect ? ' ✓' : ''}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
 
                       {isOwnerQuestion && (
                         <div className="mt-2">
@@ -2167,22 +2353,26 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onOpenMeasure(q.image_url, 'protractor', q.image_width_cm)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                          >
-                            <Compass className="h-3 w-3 text-teal-600" />
-                            Protractor
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenMeasure(q.image_url, 'ruler', q.image_width_cm)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                          >
-                            <Ruler className="h-3 w-3 text-amber-600" />
-                            Ruler
-                          </button>
+                          {q.image_url && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onOpenMeasure(q.image_url, 'protractor', q.image_width_cm)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                              >
+                                <Compass className="h-3 w-3 text-teal-600" />
+                                Protractor
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenMeasure(q.image_url, 'ruler', q.image_width_cm)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                              >
+                                <Ruler className="h-3 w-3 text-amber-600" />
+                                Ruler
+                              </button>
+                            </>
+                          )}
                           {currentUser.role === 'teacher' && !readOnly && (
                             <button
                               type="button"

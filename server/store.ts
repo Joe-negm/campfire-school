@@ -10,7 +10,7 @@ import {
 
 export type UserRole = 'owner' | 'admin' | 'teacher' | 'student' | 'parent';
 export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
-export type MaterialType = 'pdf' | 'ppt' | 'interactive';
+export type MaterialType = 'pdf' | 'ppt' | 'interactive' | 'audio';
 export type VirtualPlatform = 'zoom' | 'teams' | 'google_classroom';
 
 export interface StoredUser {
@@ -100,7 +100,10 @@ export interface StoredDatabase {
     points: number;
     require_multi: boolean;
     image_width_cm: number | null;
-    answer_mode?: 'short' | 'explanation';
+    audio_url?: string | null;
+    audio_name?: string | null;
+    answer_mode?: 'short' | 'explanation' | 'mcq';
+    mcq_options?: string[];
     answer_groups: Array<{ values: string[] }>;
     created_by?: string | null;
     created_by_name?: string | null;
@@ -150,6 +153,8 @@ export interface StoredDatabase {
     school_id?: string | null;
     file_url?: string;
     file_name?: string;
+    audio_url?: string;
+    audio_name?: string;
     slides?: Array<{
       title: string;
       body: string;
@@ -157,6 +162,8 @@ export interface StoredDatabase {
       checkQuestion?: string;
       checkAnswer?: string;
       hint?: string;
+      audioUrl?: string;
+      audioName?: string;
     }>;
     created_at: string;
   }>;
@@ -178,10 +185,24 @@ export interface StoredDatabase {
     id: string;
     teacher_id: string;
     title: string;
+    description?: string;
     max_mark: number;
     quiz_date: string;
     class_id?: string | null;
     topic_id?: string | null;
+    published?: boolean;
+    time_limit_min?: number | null;
+    questions?: Array<{
+      id: string;
+      prompt: string;
+      answer_mode: 'mcq' | 'short' | 'explanation';
+      points: number;
+      mcq_options?: string[];
+      correct_answer: string;
+      image_url?: string | null;
+      audio_url?: string | null;
+      audio_name?: string | null;
+    }>;
     created_at: string;
   }>;
   quiz_marks: Array<{
@@ -192,6 +213,22 @@ export interface StoredDatabase {
     note?: string | null;
     ai_feedback?: string | null;
     updated_at: string;
+  }>;
+  quiz_submissions: Array<{
+    id: string;
+    quiz_id: string;
+    student_id: string;
+    answers: Array<{
+      question_id: string;
+      answer: string;
+      is_correct: boolean;
+      points_awarded: number;
+      max_points: number;
+      ai_feedback?: string;
+    }>;
+    total_score: number;
+    max_mark: number;
+    submitted_at: string;
   }>;
   posts: Array<{
     id: string;
@@ -701,6 +738,7 @@ function createInitialSeed(): StoredDatabase {
     lessons: [],
     quizzes: [],
     quiz_marks: [],
+    quiz_submissions: [],
     posts: [],
     messages: [],
     challenges: [],
@@ -832,6 +870,10 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.question_assignments)) {
     db.question_assignments = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.quiz_submissions)) {
+    db.quiz_submissions = [];
     dirty = true;
   }
   return dirty;
@@ -1140,6 +1182,23 @@ export function checkAnswerGroups(answerGroups: Array<{ values: string[] }>, raw
     const allowed = group.values || [];
     return allowed.some((expected) => singleAnswerMatches(expected, submitted[idx] || ''));
   });
+}
+
+export function checkMcqAnswer(expectedChoice: string, rawAnswer: string): boolean {
+  let submitted = rawAnswer;
+  try {
+    const parsed = JSON.parse(rawAnswer);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      submitted = String(parsed[0] ?? '');
+    } else if (parsed !== null && parsed !== undefined) {
+      submitted = String(parsed);
+    }
+  } catch {
+    submitted = rawAnswer;
+  }
+  const exp = normalizeAnswerText(expectedChoice);
+  const sub = normalizeAnswerText(submitted);
+  return Boolean(exp && sub && exp === sub);
 }
 
 export function isTeacherActive(user: StoredUser): boolean {

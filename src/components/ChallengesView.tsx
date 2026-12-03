@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Grid3X3, Ruler, Search, Swords, TriangleRight, Trophy, X } from 'lucide-react';
+import { Grid3X3, Headphones, Ruler, Search, Swords, TriangleRight, Trophy, X } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import type { Challenge, CrosswordChallenge, MathQuestion, UserProfile } from '../types';
 
@@ -259,8 +259,8 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
     }
   };
 
-  const submitCrosswordCell = async (qid: string) => {
-    const val = (cwCellInputs[qid] || '').trim();
+  const submitCrosswordCell = async (qid: string, overrideVal?: string) => {
+    const val = (overrideVal !== undefined ? overrideVal : cwCellInputs[qid] || '').trim();
     if (!val) return;
     if (cwMode === 'solo') {
       try {
@@ -641,45 +641,80 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                           <span>{myQ.title}</span>
                           <span className="font-semibold text-amber-700">+{myQ.points} pts</span>
                         </div>
-                        <img
-                          src={myQ.image_url}
-                          alt={myQ.title}
-                          referrerPolicy="no-referrer"
-                          onClick={() => onOpenZoom(myQ.image_url)}
-                          className="mx-auto max-h-52 cursor-zoom-in rounded object-contain"
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onOpenMeasure(myQ.image_url, 'protractor', myQ.image_width_cm)}
-                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold"
-                          >
-                            <TriangleRight className="h-3.5 w-3.5" /> Protractor
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenMeasure(myQ.image_url, 'ruler', myQ.image_width_cm)}
-                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold"
-                          >
-                            <Ruler className="h-3.5 w-3.5" /> Ruler
-                          </button>
-                        </div>
+                        {myQ.image_url && (
+                          <img
+                            src={myQ.image_url}
+                            alt={myQ.title}
+                            referrerPolicy="no-referrer"
+                            onClick={() => onOpenZoom(myQ.image_url)}
+                            className="mx-auto max-h-52 cursor-zoom-in rounded object-contain"
+                          />
+                        )}
+                        {myQ.audio_url && (
+                          <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-2.5">
+                            <div className="mb-1 flex items-center gap-1 text-xs font-semibold text-teal-900">
+                              <Headphones className="h-3.5 w-3.5 text-teal-700" />
+                              <span>{myQ.audio_name || 'Listening Audio'}</span>
+                            </div>
+                            <audio controls preload="metadata" src={myQ.audio_url} className="h-8 w-full" />
+                          </div>
+                        )}
+                        {myQ.image_url && (
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onOpenMeasure(myQ.image_url, 'protractor', myQ.image_width_cm)}
+                              className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold"
+                            >
+                              <TriangleRight className="h-3.5 w-3.5" /> Protractor
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenMeasure(myQ.image_url, 'ruler', myQ.image_width_cm)}
+                              className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold"
+                            >
+                              <Ruler className="h-3.5 w-3.5" /> Ruler
+                            </button>
+                          </div>
+                        )}
                         <form onSubmit={(e) => submitChallengeAnswer(e, false)} className="space-y-2">
-                          {Array.from({ length: Math.max(1, myQ.slot_count || 1) }, (_, idx) => (
-                            <input
-                              key={idx}
-                              type="text"
-                              required
-                              placeholder={`Answer ${myQ.slot_count > 1 ? `#${idx + 1}` : ''}`}
-                              value={ownInputs[idx] || ''}
-                              onChange={(e) => {
-                                const next = [...ownInputs];
-                                next[idx] = e.target.value;
-                                setOwnInputs(next);
-                              }}
-                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                            />
-                          ))}
+                          {myQ.answer_mode === 'mcq' && myQ.mcq_options && myQ.mcq_options.length > 0 ? (
+                            <div className="space-y-1.5">
+                              {myQ.mcq_options.map((opt, oIdx) => {
+                                const selected = ownInputs[0] === opt;
+                                return (
+                                  <button
+                                    key={oIdx}
+                                    type="button"
+                                    onClick={() => setOwnInputs([opt])}
+                                    className={`w-full rounded-lg border px-3 py-2 text-left text-sm cursor-pointer ${
+                                      selected
+                                        ? 'border-blue-600 bg-blue-50 font-semibold text-blue-950'
+                                        : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    {String.fromCharCode(65 + oIdx)}. {opt}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            Array.from({ length: Math.max(1, myQ.slot_count || 1) }, (_, idx) => (
+                              <input
+                                key={idx}
+                                type="text"
+                                required
+                                placeholder={`Answer ${myQ.slot_count > 1 ? `#${idx + 1}` : ''}`}
+                                value={ownInputs[idx] || ''}
+                                onChange={(e) => {
+                                  const next = [...ownInputs];
+                                  next[idx] = e.target.value;
+                                  setOwnInputs(next);
+                                }}
+                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                              />
+                            ))
+                          )}
                           <button
                             type="submit"
                             className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
@@ -696,29 +731,56 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                       <h4 className="text-sm font-bold text-amber-900">
                         Steal Opportunity! {oppName} missed — solve to steal +{oppQ.points} pts
                       </h4>
-                      <img
-                        src={oppQ.image_url}
-                        alt={oppQ.title}
-                        referrerPolicy="no-referrer"
-                        onClick={() => onOpenZoom(oppQ.image_url)}
-                        className="mx-auto max-h-44 cursor-zoom-in rounded object-contain"
-                      />
+                      {oppQ.image_url && (
+                        <img
+                          src={oppQ.image_url}
+                          alt={oppQ.title}
+                          referrerPolicy="no-referrer"
+                          onClick={() => onOpenZoom(oppQ.image_url)}
+                          className="mx-auto max-h-44 cursor-zoom-in rounded object-contain"
+                        />
+                      )}
+                      {oppQ.audio_url && (
+                        <audio controls preload="metadata" src={oppQ.audio_url} className="h-8 w-full" />
+                      )}
                       <form onSubmit={(e) => submitChallengeAnswer(e, true)} className="space-y-2">
-                        {Array.from({ length: Math.max(1, oppQ.slot_count || 1) }, (_, idx) => (
-                          <input
-                            key={idx}
-                            type="text"
-                            required
-                            placeholder={`Steal Answer ${oppQ.slot_count > 1 ? `#${idx + 1}` : ''}`}
-                            value={stealInputs[idx] || ''}
-                            onChange={(e) => {
-                              const next = [...stealInputs];
-                              next[idx] = e.target.value;
-                              setStealInputs(next);
-                            }}
-                            className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
-                          />
-                        ))}
+                        {oppQ.answer_mode === 'mcq' && oppQ.mcq_options && oppQ.mcq_options.length > 0 ? (
+                          <div className="space-y-1.5">
+                            {oppQ.mcq_options.map((opt, oIdx) => {
+                              const selected = stealInputs[0] === opt;
+                              return (
+                                <button
+                                  key={oIdx}
+                                  type="button"
+                                  onClick={() => setStealInputs([opt])}
+                                  className={`w-full rounded-lg border px-3 py-2 text-left text-sm cursor-pointer ${
+                                    selected
+                                      ? 'border-amber-600 bg-amber-100 font-semibold text-amber-950'
+                                      : 'border-amber-200 bg-white text-slate-800 hover:bg-amber-50'
+                                  }`}
+                                >
+                                  {String.fromCharCode(65 + oIdx)}. {opt}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          Array.from({ length: Math.max(1, oppQ.slot_count || 1) }, (_, idx) => (
+                            <input
+                              key={idx}
+                              type="text"
+                              required
+                              placeholder={`Steal Answer ${oppQ.slot_count > 1 ? `#${idx + 1}` : ''}`}
+                              value={stealInputs[idx] || ''}
+                              onChange={(e) => {
+                                const next = [...stealInputs];
+                                next[idx] = e.target.value;
+                                setStealInputs(next);
+                              }}
+                              className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
+                            />
+                          ))
+                        )}
                         <button
                           type="submit"
                           className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
@@ -821,30 +883,59 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                                 : 'border-slate-200 bg-white'
                           }`}
                         >
-                          <img
-                            src={q.image_url}
-                            alt={q.title}
-                            referrerPolicy="no-referrer"
-                            onClick={() => onOpenZoom(q.image_url)}
-                            className="h-24 w-full cursor-zoom-in bg-slate-50 object-contain p-1"
-                          />
-                          <div className="flex border-t border-slate-200">
-                            <input
-                              type="text"
-                              disabled={isSolvedByMe || disabledGrid}
-                              value={cwCellInputs[qid] || ''}
-                              onChange={(e) =>
-                                setCwCellInputs((prev) => ({ ...prev, [qid]: e.target.value }))
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  submitCrosswordCell(qid);
-                                }
-                              }}
-                              placeholder={isSolvedByMe ? 'Solved' : 'Answer + Enter'}
-                              className="w-full px-2 py-1.5 text-center text-xs focus:bg-blue-50 focus:outline-none disabled:bg-transparent"
+                          {q.image_url ? (
+                            <img
+                              src={q.image_url}
+                              alt={q.title}
+                              referrerPolicy="no-referrer"
+                              onClick={() => onOpenZoom(q.image_url)}
+                              className="h-24 w-full cursor-zoom-in bg-slate-50 object-contain p-1"
                             />
+                          ) : (
+                            <div className="flex h-24 w-full flex-col items-center justify-center gap-1 bg-teal-50/50 p-2 text-center">
+                              <span className="text-[11px] font-semibold text-teal-900 line-clamp-1">{q.title}</span>
+                              {q.audio_url && (
+                                <audio controls preload="metadata" src={q.audio_url} className="h-8 w-full" />
+                              )}
+                            </div>
+                          )}
+                          <div className="flex border-t border-slate-200">
+                            {q.answer_mode === 'mcq' && q.mcq_options && q.mcq_options.length > 0 ? (
+                              <select
+                                disabled={isSolvedByMe || disabledGrid}
+                                value={cwCellInputs[qid] || ''}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setCwCellInputs((prev) => ({ ...prev, [qid]: val }));
+                                  if (val) submitCrosswordCell(qid, val);
+                                }}
+                                className="w-full px-1.5 py-1.5 text-center text-xs bg-white focus:bg-blue-50 focus:outline-none disabled:bg-transparent"
+                              >
+                                <option value="">{isSolvedByMe ? 'Solved ✓' : 'Pick choice…'}</option>
+                                {q.mcq_options.map((opt, oIdx) => (
+                                  <option key={oIdx} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                disabled={isSolvedByMe || disabledGrid}
+                                value={cwCellInputs[qid] || ''}
+                                onChange={(e) =>
+                                  setCwCellInputs((prev) => ({ ...prev, [qid]: e.target.value }))
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    submitCrosswordCell(qid);
+                                  }
+                                }}
+                                placeholder={isSolvedByMe ? 'Solved' : 'Answer + Enter'}
+                                className="w-full px-2 py-1.5 text-center text-xs focus:bg-blue-50 focus:outline-none disabled:bg-transparent"
+                              />
+                            )}
                           </div>
                         </div>
                       );

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, CheckCircle2, HelpCircle, Ruler, Sparkles, TriangleRight } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Headphones, HelpCircle, Ruler, Sparkles, TriangleRight } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import type { AttemptResult, MathQuestion, Subject, Topic, UserProfile } from '../types';
 
@@ -357,18 +357,20 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                       solved ? 'border-emerald-300' : 'border-slate-200'
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => onOpenZoom(q.image_url)}
-                      className="flex h-56 w-full items-center justify-center border-b border-slate-200 bg-slate-50 p-3 hover:bg-slate-100"
-                    >
-                      <img
-                        src={q.image_url}
-                        alt={q.title}
-                        referrerPolicy="no-referrer"
-                        className="max-h-full max-w-full rounded object-contain"
-                      />
-                    </button>
+                    {q.image_url && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenZoom(q.image_url)}
+                        className="flex h-56 w-full items-center justify-center border-b border-slate-200 bg-slate-50 p-3 hover:bg-slate-100"
+                      >
+                        <img
+                          src={q.image_url}
+                          alt={q.title}
+                          referrerPolicy="no-referrer"
+                          className="max-h-full max-w-full rounded object-contain"
+                        />
+                      </button>
+                    )}
 
                     <div className="flex flex-1 flex-col justify-between p-5">
                       <div>
@@ -385,23 +387,37 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
 
                         <h4 className="mt-1.5 text-base font-bold text-slate-900">{q.title}</h4>
 
+                        {q.audio_url && (
+                          <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50/70 p-3">
+                            <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-teal-900">
+                              <Headphones className="h-4 w-4 text-teal-700" />
+                              <span>{q.audio_name || 'Listening Exercise Audio'}</span>
+                            </div>
+                            <audio controls preload="metadata" src={q.audio_url} className="h-9 w-full" />
+                          </div>
+                        )}
+
                         <div className="mt-3 flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onOpenMeasure(q.image_url, 'protractor', q.image_width_cm)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <TriangleRight className="h-3.5 w-3.5 text-blue-700" />
-                            Protractor
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenMeasure(q.image_url, 'ruler', q.image_width_cm)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <Ruler className="h-3.5 w-3.5 text-amber-600" />
-                            Ruler
-                          </button>
+                          {q.image_url && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onOpenMeasure(q.image_url, 'protractor', q.image_width_cm)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                <TriangleRight className="h-3.5 w-3.5 text-blue-700" />
+                                Protractor
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenMeasure(q.image_url, 'ruler', q.image_width_cm)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                <Ruler className="h-3.5 w-3.5 text-amber-600" />
+                                Ruler
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             disabled={hintLoadingId === q.id}
@@ -487,43 +503,78 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                             Explanation Question — write in your own words (AI checks that your meaning matches).
                           </p>
                         )}
-                        {slots.map((val, idx) => (
-                          <div key={idx}>
-                            <label className="mb-1 block text-xs font-semibold text-slate-700">
-                              {slots.length > 1
-                                ? q.answer_mode === 'explanation'
-                                  ? `Explanation Part #${idx + 1}`
-                                  : `Answer #${idx + 1}`
-                                : q.answer_mode === 'explanation'
-                                  ? 'Your Explanation'
-                                  : 'Your Answer'}
-                            </label>
-                            {q.answer_mode === 'explanation' ? (
-                              <textarea
-                                rows={3}
-                                disabled={solved || submittingAnswerId === q.id}
-                                value={val}
-                                onChange={(e) => handleSlotChange(q, idx, e.target.value)}
-                                placeholder="Explain in your own words…"
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
-                              />
-                            ) : (
-                              <input
-                                type="text"
-                                disabled={solved || submittingAnswerId === q.id}
-                                value={val}
-                                onChange={(e) => handleSlotChange(q, idx, e.target.value)}
-                                placeholder={slots.length > 1 ? `Answer ${idx + 1}` : 'Type your answer…'}
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
-                              />
-                            )}
+                        {q.answer_mode === 'mcq' && q.mcq_options && q.mcq_options.length > 0 ? (
+                          <div className="space-y-2">
+                            <p className="text-xs font-semibold text-slate-700">Choose the correct answer:</p>
+                            <div className="space-y-1.5">
+                              {q.mcq_options.map((opt, oIdx) => {
+                                const selected = slots[0] === opt;
+                                return (
+                                  <button
+                                    key={oIdx}
+                                    type="button"
+                                    disabled={solved || submittingAnswerId === q.id}
+                                    onClick={() => handleSlotChange(q, 0, opt)}
+                                    className={`w-full flex items-center gap-2.5 rounded-lg border px-3 py-2 text-left text-sm transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                                      selected
+                                        ? 'border-blue-600 bg-blue-50 font-semibold text-blue-950'
+                                        : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`inline-flex h-5 w-5 items-center justify-center rounded-full border text-xs font-bold shrink-0 ${
+                                        selected
+                                          ? 'border-blue-600 bg-blue-600 text-white'
+                                          : 'border-slate-300 text-slate-600'
+                                      }`}
+                                    >
+                                      {String.fromCharCode(65 + oIdx)}
+                                    </span>
+                                    <span>{opt}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
-                        ))}
+                        ) : (
+                          slots.map((val, idx) => (
+                            <div key={idx}>
+                              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                                {slots.length > 1
+                                  ? q.answer_mode === 'explanation'
+                                    ? `Explanation Part #${idx + 1}`
+                                    : `Answer #${idx + 1}`
+                                  : q.answer_mode === 'explanation'
+                                    ? 'Your Explanation'
+                                    : 'Your Answer'}
+                              </label>
+                              {q.answer_mode === 'explanation' ? (
+                                <textarea
+                                  rows={3}
+                                  disabled={solved || submittingAnswerId === q.id}
+                                  value={val}
+                                  onChange={(e) => handleSlotChange(q, idx, e.target.value)}
+                                  placeholder="Explain in your own words…"
+                                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                                />
+                              ) : (
+                                <input
+                                  type="text"
+                                  disabled={solved || submittingAnswerId === q.id}
+                                  value={val}
+                                  onChange={(e) => handleSlotChange(q, idx, e.target.value)}
+                                  placeholder={slots.length > 1 ? `Answer ${idx + 1}` : 'Type your answer…'}
+                                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                                />
+                              )}
+                            </div>
+                          ))
+                        )}
 
                         <button
                           type="submit"
                           disabled={solved || submittingAnswerId === q.id}
-                          className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 disabled:bg-emerald-600"
+                          className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 disabled:bg-emerald-600 cursor-pointer"
                         >
                           {solved
                             ? 'Solved'

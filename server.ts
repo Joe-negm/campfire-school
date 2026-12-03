@@ -9,6 +9,7 @@ import { checkSemanticAnswerWithAi, generateReportComment, generateStudentHint, 
 import { deleteCloudAsset, downloadCloudAsset, uploadCloudAsset } from './server/cloudSync.ts';
 import {
   checkAnswerGroups,
+  checkMcqAnswer,
   flushCloudSync,
   getDb,
   hashPassword,
@@ -44,7 +45,17 @@ if (!fs.existsSync(GAMES_DIR)) {
   fs.mkdirSync(GAMES_DIR, { recursive: true });
 }
 
-const ALLOWED_UPLOAD_EXTS = new Set(['.pdf', '.ppt', '.pptx', '.png', '.jpg', '.jpeg', '.webp']);
+const ALLOWED_AUDIO_EXTS = new Set(['.mp3', '.wav', '.m4a', '.ogg', '.aac', '.webm', '.opus']);
+const ALLOWED_UPLOAD_EXTS = new Set([
+  '.pdf',
+  '.ppt',
+  '.pptx',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  ...ALLOWED_AUDIO_EXTS,
+]);
 const ALLOWED_UPLOAD_MIMES = new Set([
   'application/pdf',
   'application/vnd.ms-powerpoint',
@@ -52,6 +63,19 @@ const ALLOWED_UPLOAD_MIMES = new Set([
   'image/png',
   'image/jpeg',
   'image/webp',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/m4a',
+  'audio/ogg',
+  'audio/aac',
+  'audio/webm',
+  'audio/opus',
+  'application/ogg',
 ]);
 
 const upload = multer({
@@ -63,11 +87,14 @@ const upload = multer({
       cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${safeExt}`);
     },
   }),
-  limits: { fileSize: 15 * 1024 * 1024 },
+  limits: { fileSize: 25 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
-    if (!ALLOWED_UPLOAD_EXTS.has(ext) || !ALLOWED_UPLOAD_MIMES.has(file.mimetype)) {
-      cb(new Error('Only PDF, PPT, PPTX, PNG, JPG, and WEBP files are allowed.'));
+    const mimeOk =
+      ALLOWED_UPLOAD_MIMES.has(file.mimetype) ||
+      (ALLOWED_AUDIO_EXTS.has(ext) && file.mimetype.startsWith('audio/'));
+    if (!ALLOWED_UPLOAD_EXTS.has(ext) || !mimeOk) {
+      cb(new Error('Only PDF, PPT, PPTX, image (PNG/JPG/WEBP), and audio (MP3/WAV/M4A/OGG/AAC) files are allowed.'));
       return;
     }
     cb(null, true);
@@ -343,6 +370,24 @@ function canTeacherAccessTopic(teacher: StoredUser, topicId: string | null | und
   return getTeacherSubjectIds(teacher).has(topic.subject_id);
 }
 
+function isEnglishSubjectRecord(subject: { id: string; name: string } | undefined | null): boolean {
+  if (!subject) return false;
+  return subject.id === 'sub-english' || /\b(?:english|esl|ela|literacy|listening|phonics)\b/i.test(subject.name);
+}
+
+function canActorAttachAudio(actor: StoredUser, topicId?: string | null): boolean {
+  if (actor.role === 'owner' || actor.role === 'admin') return true;
+  if (actor.role !== 'teacher') return false;
+  const db = getDb();
+  if (topicId) {
+    const topic = db.topics.find((t) => t.id === topicId);
+    const subject = topic ? db.subjects.find((s) => s.id === topic.subject_id) : null;
+    if (isEnglishSubjectRecord(subject)) return true;
+  }
+  const teacherSubjectIds = getTeacherSubjectIds(actor);
+  return db.subjects.some((s) => teacherSubjectIds.has(s.id) && isEnglishSubjectRecord(s));
+}
+
 function canStudentAccessQuestion(
   student: StoredUser,
   question: { id: string; created_by?: string | null },
@@ -385,6 +430,28 @@ function canStudentAccessQuestion(
   }
 
   return tIds.has(question.created_by);
+}
+
+function canStudentAccessQuiz(
+  student: StoredUser,
+  quiz: { teacher_id: string; class_id?: string | null; published?: boolean; questions?: unknown[] },
+): boolean {
+  if (!quiz.published || !Array.isArray(quiz.questions) || quiz.questions.length === 0) {
+    return false;
+  }
+  if (quiz.class_id && quiz.class_id !== student.class_id) {
+    return false;
+  }
+  const db = getDb();
+  const tIds = getStudentTeacherIds(student);
+  if (tIds.has(quiz.teacher_id)) return true;
+  const creator = db.users.find((u) => u.id === quiz.teacher_id);
+  if (!creator) return false;
+  if (creator.role === 'owner') return true;
+  if (creator.role === 'admin' || creator.role === 'teacher') {
+    return !creator.school_id || !student.school_id || creator.school_id === student.school_id;
+  }
+  return false;
 }
 
 function computeStudentReport(student: StoredUser, allowedSubjectIds?: Set<string> | null) {
@@ -2080,11 +2147,14 @@ async function startServer(): Promise<void> {
         title: q.title,
         stage: q.stage,
         image_url: q.image_url,
+        audio_url: q.audio_url ?? null,
+        audio_name: q.audio_name ?? null,
         points: q.points,
         slot_count: q.answer_groups.length,
         image_width_cm: q.image_width_cm,
         require_multi: q.require_multi,
         answer_mode: q.answer_mode || 'short',
+        ...(Array.isArray(q.mcq_options) && q.mcq_options.length > 0 ? { mcq_options: q.mcq_options } : {}),
         created_by: q.created_by ?? null,
         created_by_name: q.created_by_name ?? null,
         created_by_role: creator?.role ?? null,
@@ -2183,14 +2253,37 @@ async function startServer(): Promise<void> {
     const topicId = String(req.body?.topic_id || '');
     const stage = String(req.body?.stage || 'Primary Stage 5');
     const imageUrl = String(req.body?.image_url || '').trim();
+    const audioUrl = req.body?.audio_url ? String(req.body.audio_url).trim() : null;
+    const audioName = req.body?.audio_name ? String(req.body.audio_name).trim() : null;
     const points = Math.max(1, Math.min(500, Number(req.body?.points) || 10));
     const widthCm = req.body?.image_width_cm ? Number(req.body.image_width_cm) : null;
-    const answerMode: 'short' | 'explanation' = req.body?.answer_mode === 'explanation' ? 'explanation' : 'short';
+    const rawAnswerMode = String(req.body?.answer_mode || 'short');
+    const answerMode: 'short' | 'explanation' | 'mcq' =
+      rawAnswerMode === 'explanation' ? 'explanation' : rawAnswerMode === 'mcq' ? 'mcq' : 'short';
+    const rawMcqOptions: string[] = Array.isArray(req.body?.mcq_options)
+      ? req.body.mcq_options.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+      : [];
     const groups = Array.isArray(req.body?.answer_groups) ? req.body.answer_groups : [];
 
-    if (!title || !topicId || !imageUrl || groups.length === 0) {
-      res.status(400).json({ error: 'Title, topic, image, and at least one answer group are required.' });
+    if (!title || !topicId || groups.length === 0) {
+      res.status(400).json({ error: 'Title, topic, and at least one answer are required.' });
       return;
+    }
+    if (answerMode === 'short' && !imageUrl && !audioUrl) {
+      res.status(400).json({ error: 'Short-answer visual questions require an image or listening audio file (or choose Multiple Choice / Explanation).' });
+      return;
+    }
+    if (answerMode === 'mcq') {
+      const uniqueMcq = Array.from(new Set(rawMcqOptions));
+      if (uniqueMcq.length < 2) {
+        res.status(400).json({ error: 'Multiple choice (MCQ) questions require at least 2 distinct options.' });
+        return;
+      }
+      const correctOpt = String(groups[0]?.values?.[0] || '').trim();
+      if (!uniqueMcq.some((opt) => opt.toLowerCase() === correctOpt.toLowerCase())) {
+        res.status(400).json({ error: 'Select which multiple choice option is the correct answer.' });
+        return;
+      }
     }
     const topic = db.topics.find((t) => t.id === topicId);
     if (!topic) {
@@ -2201,6 +2294,16 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Teachers can only upload questions in their assigned subjects.' });
       return;
     }
+    if (audioUrl && !canActorAttachAudio(actor, topicId)) {
+      res.status(403).json({ error: 'Listening audio exercises can only be added by English teachers, Admins, or Owners.' });
+      return;
+    }
+
+    const dedupedMcqOptions = answerMode === 'mcq' ? Array.from(new Set(rawMcqOptions)) : undefined;
+    const normalizedGroups =
+      answerMode === 'mcq'
+        ? [{ values: [String(groups[0]?.values?.[0] || '').trim()] }]
+        : groups;
 
     const q = {
       id: `q-${crypto.randomUUID()}`,
@@ -2208,11 +2311,14 @@ async function startServer(): Promise<void> {
       title,
       stage,
       image_url: imageUrl,
+      audio_url: audioUrl,
+      audio_name: audioName,
       points,
-      require_multi: groups.length > 1,
+      require_multi: normalizedGroups.length > 1,
       image_width_cm: widthCm && widthCm > 0 ? widthCm : null,
       answer_mode: answerMode,
-      answer_groups: groups,
+      ...(dedupedMcqOptions ? { mcq_options: dedupedMcqOptions } : {}),
+      answer_groups: normalizedGroups,
       created_by: actor.id,
       created_by_name: actor.full_name,
       created_at: new Date().toISOString(),
@@ -2425,11 +2531,14 @@ async function startServer(): Promise<void> {
     const subject = topic ? db.subjects.find((s) => s.id === topic.subject_id) : null;
     const answerMode = question.answer_mode || 'short';
 
-    let isCorrect = checkAnswerGroups(question.answer_groups, answer);
+    let isCorrect =
+      answerMode === 'mcq'
+        ? checkMcqAnswer(question.answer_groups[0]?.values?.[0] || '', answer)
+        : checkAnswerGroups(question.answer_groups, answer);
     let aiFeedback = '';
     let aiUnavailable = false;
 
-    if (!isCorrect) {
+    if (!isCorrect && answerMode !== 'mcq') {
       let submittedSingle = answer;
       try {
         const parsed = JSON.parse(answer);
@@ -2640,7 +2749,12 @@ async function startServer(): Promise<void> {
     const description = String(req.body?.description || '').trim();
     const type = String(req.body?.type || 'pdf') as MaterialType;
     const topicId = req.body?.topic_id ? String(req.body.topic_id) : null;
-    if (!title || !['pdf', 'ppt', 'interactive'].includes(type)) {
+    const audioUrl = req.body?.audio_url ? String(req.body.audio_url).trim() : undefined;
+    const audioName = req.body?.audio_name ? String(req.body.audio_name).trim() : undefined;
+    const slides = Array.isArray(req.body?.slides) ? req.body.slides : undefined;
+    const hasSlideAudio = Boolean(slides?.some((s: any) => s?.audioUrl));
+
+    if (!title || !['pdf', 'ppt', 'interactive', 'audio'].includes(type)) {
       res.status(400).json({ error: 'Valid material title and type are required.' });
       return;
     }
@@ -2655,6 +2769,10 @@ async function startServer(): Promise<void> {
         return;
       }
     }
+    if ((type === 'audio' || audioUrl || hasSlideAudio) && !canActorAttachAudio(actor, topicId)) {
+      res.status(403).json({ error: 'Listening audio lessons and worksheets can only be added by English teachers, Admins, or Owners.' });
+      return;
+    }
 
     const material = {
       id: `mat-${crypto.randomUUID()}`,
@@ -2667,7 +2785,9 @@ async function startServer(): Promise<void> {
       school_id: actor.school_id ?? null,
       file_url: req.body?.file_url ? String(req.body.file_url) : undefined,
       file_name: req.body?.file_name ? String(req.body.file_name) : undefined,
-      slides: Array.isArray(req.body?.slides) ? req.body.slides : undefined,
+      audio_url: audioUrl,
+      audio_name: audioName,
+      slides,
       created_at: new Date().toISOString(),
     };
     db.materials.unshift(material);
@@ -2784,7 +2904,105 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
-  // --- QUIZZES & MARKS ---
+  // --- QUIZZES, INTERACTIVE QUIZ MAKER & MARKS ---
+  function sanitizeAndValidateQuizQuestions(
+    rawQuestions: unknown,
+    actor: StoredUser,
+    topicId: string | null,
+  ): {
+    ok: true;
+    questions: Array<{
+      id: string;
+      prompt: string;
+      answer_mode: 'mcq' | 'short' | 'explanation';
+      points: number;
+      mcq_options?: string[];
+      correct_answer: string;
+      image_url?: string | null;
+      audio_url?: string | null;
+      audio_name?: string | null;
+    }>;
+  } | { ok: false; error: string } {
+    if (!Array.isArray(rawQuestions)) {
+      return { ok: true, questions: [] };
+    }
+    const normalized: Array<{
+      id: string;
+      prompt: string;
+      answer_mode: 'mcq' | 'short' | 'explanation';
+      points: number;
+      mcq_options?: string[];
+      correct_answer: string;
+      image_url?: string | null;
+      audio_url?: string | null;
+      audio_name?: string | null;
+    }> = [];
+
+    for (let i = 0; i < rawQuestions.length; i++) {
+      const item = rawQuestions[i] as Record<string, unknown>;
+      const prompt = String(item?.prompt || '').trim();
+      const rawMode = String(item?.answer_mode || 'mcq');
+      const answerMode: 'mcq' | 'short' | 'explanation' =
+        rawMode === 'short' ? 'short' : rawMode === 'explanation' ? 'explanation' : 'mcq';
+      const points = Math.max(0.5, Number(item?.points) || 1);
+      const correctAnswer = String(item?.correct_answer || '').trim();
+      const imageUrl = item?.image_url ? String(item.image_url).trim() : null;
+      const audioUrl = item?.audio_url ? String(item.audio_url).trim() : null;
+      const audioName = item?.audio_name ? String(item.audio_name).trim() : null;
+
+      if (!prompt) {
+        return { ok: false, error: `Question #${i + 1} needs a question prompt.` };
+      }
+      if (audioUrl && !canActorAttachAudio(actor, topicId)) {
+        return { ok: false, error: 'Listening audio can only be added by English teachers, Admins, or Owners.' };
+      }
+      if (answerMode === 'mcq') {
+        const opts = Array.isArray(item?.mcq_options)
+          ? Array.from(new Set(item.mcq_options.map((x) => String(x || '').trim()).filter(Boolean)))
+          : [];
+        if (opts.length < 2) {
+          return { ok: false, error: `Question #${i + 1} (MCQ) needs at least 2 distinct options.` };
+        }
+        const matchedOpt = opts.find((o) => o.toLowerCase() === correctAnswer.toLowerCase());
+        if (!matchedOpt) {
+          return { ok: false, error: `Question #${i + 1} (MCQ) must select one of its options as the correct answer.` };
+        }
+        normalized.push({
+          id: item?.id ? String(item.id) : `qq-${crypto.randomUUID()}`,
+          prompt,
+          answer_mode: 'mcq',
+          points,
+          mcq_options: opts,
+          correct_answer: matchedOpt,
+          image_url: imageUrl,
+          audio_url: audioUrl,
+          audio_name: audioName,
+        });
+      } else {
+        if (!correctAnswer) {
+          return {
+            ok: false,
+            error:
+              answerMode === 'explanation'
+                ? `Question #${i + 1} needs a model explanation answer.`
+                : `Question #${i + 1} needs an accepted answer.`,
+          };
+        }
+        normalized.push({
+          id: item?.id ? String(item.id) : `qq-${crypto.randomUUID()}`,
+          prompt,
+          answer_mode: answerMode,
+          points,
+          correct_answer: correctAnswer,
+          image_url: imageUrl,
+          audio_url: audioUrl,
+          audio_name: audioName,
+        });
+      }
+    }
+    return { ok: true, questions: normalized };
+  }
+
   app.get('/api/quizzes', requireAuth, (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
@@ -2800,22 +3018,86 @@ async function startServer(): Promise<void> {
     } else if (actor.role === 'admin' && actor.school_id) {
       const schoolTeacherIds = new Set(db.users.filter((u) => u.school_id === actor.school_id).map((u) => u.id));
       quizzes = quizzes.filter((q) => schoolTeacherIds.has(q.teacher_id));
+    } else if (actor.role === 'student') {
+      quizzes = quizzes.filter((q) => canStudentAccessQuiz(actor, q));
+    } else if (actor.role === 'parent') {
+      const childSet = new Set(actor.child_ids || []);
+      const childQuizIds = new Set(
+        db.quiz_marks.filter((m) => childSet.has(m.student_id)).map((m) => m.quiz_id),
+      );
+      quizzes = quizzes.filter((q) => childQuizIds.has(q.id));
     }
+
     const quizIds = new Set(quizzes.map((q) => q.id));
-    const marks = db.quiz_marks.filter((m) => quizIds.has(m.quiz_id));
-    res.json({ quizzes, marks });
+    const isStaff = actor.role === 'owner' || actor.role === 'admin' || actor.role === 'teacher';
+
+    const enrichedQuizzes = quizzes.map((q) => {
+      const teacherName = db.users.find((u) => u.id === q.teacher_id)?.full_name || 'Teacher';
+      const className = q.class_id ? db.classes.find((c) => c.id === q.class_id)?.name || 'Class' : 'All Students';
+      const topicName = q.topic_id ? db.topics.find((t) => t.id === q.topic_id)?.name || '' : '';
+      const safeQuestions = Array.isArray(q.questions)
+        ? q.questions.map((qq) =>
+            isStaff
+              ? qq
+              : {
+                  id: qq.id,
+                  prompt: qq.prompt,
+                  answer_mode: qq.answer_mode,
+                  points: qq.points,
+                  ...(qq.mcq_options ? { mcq_options: qq.mcq_options } : {}),
+                  image_url: qq.image_url ?? null,
+                  audio_url: qq.audio_url ?? null,
+                  audio_name: qq.audio_name ?? null,
+                },
+          )
+        : undefined;
+      return {
+        ...q,
+        teacher_name: teacherName,
+        class_name: className,
+        topic_name: topicName,
+        ...(safeQuestions ? { questions: safeQuestions } : {}),
+      };
+    });
+
+    const marks = db.quiz_marks.filter((m) => {
+      if (!quizIds.has(m.quiz_id)) return false;
+      if (actor.role === 'student') return m.student_id === actor.id;
+      if (actor.role === 'parent') return Boolean(actor.child_ids?.includes(m.student_id));
+      return true;
+    });
+
+    const submissions = db.quiz_submissions
+      .filter((s) => {
+        if (!quizIds.has(s.quiz_id)) return false;
+        if (actor.role === 'student') return s.student_id === actor.id;
+        if (actor.role === 'parent') return Boolean(actor.child_ids?.includes(s.student_id));
+        return true;
+      })
+      .map((s) => {
+        const qz = quizzes.find((x) => x.id === s.quiz_id);
+        return {
+          ...s,
+          student_name: db.users.find((u) => u.id === s.student_id)?.full_name || 'Student',
+          answers: s.answers.map((ans) => {
+            const qq = qz?.questions?.find((item) => item.id === ans.question_id);
+            return {
+              ...ans,
+              ...(qq ? { correct_answer: qq.correct_answer } : {}),
+            };
+          }),
+        };
+      });
+
+    res.json({ quizzes: enrichedQuizzes, marks, submissions });
   });
 
   app.post('/api/quizzes', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
     const title = String(req.body?.title || '').trim();
-    const maxMark = Number(req.body?.max_mark);
+    const description = req.body?.description ? String(req.body.description).trim() : '';
     const topicId = req.body?.topic_id ? String(req.body.topic_id) : null;
-    if (!title || !(maxMark > 0)) {
-      res.status(400).json({ error: 'Quiz title and positive max mark are required.' });
-      return;
-    }
     if (actor.role === 'teacher') {
       const allowedSubjects = getTeacherSubjectIds(actor);
       if (allowedSubjects.size === 0) {
@@ -2827,18 +3109,106 @@ async function startServer(): Promise<void> {
         return;
       }
     }
+
+    const validated = sanitizeAndValidateQuizQuestions(req.body?.questions, actor, topicId);
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    const hasInteractiveQuestions = validated.questions.length > 0;
+    const computedMax = hasInteractiveQuestions
+      ? Math.round(validated.questions.reduce((sum, qq) => sum + qq.points, 0) * 10) / 10
+      : Number(req.body?.max_mark);
+
+    if (!title || !(computedMax > 0)) {
+      res.status(400).json({ error: 'Quiz title and positive max mark are required.' });
+      return;
+    }
+
+    const timeLimitRaw = req.body?.time_limit_min ? Number(req.body.time_limit_min) : null;
     const quiz = {
       id: `qz-${crypto.randomUUID()}`,
       teacher_id: actor.id,
       title,
-      max_mark: maxMark,
+      ...(description ? { description } : {}),
+      max_mark: computedMax,
       quiz_date: String(req.body?.quiz_date || new Date().toISOString().slice(0, 10)),
       class_id: req.body?.class_id ? String(req.body.class_id) : null,
       topic_id: topicId,
+      published: hasInteractiveQuestions ? req.body?.published !== false : false,
+      time_limit_min: timeLimitRaw && timeLimitRaw > 0 ? Math.min(180, Math.round(timeLimitRaw)) : null,
+      ...(hasInteractiveQuestions ? { questions: validated.questions } : {}),
       created_at: new Date().toISOString(),
     };
     db.quizzes.unshift(quiz);
     saveDb();
+    broadcastEvent('quizzes:updated', { quiz_id: quiz.id });
+    res.json({ quiz });
+  });
+
+  app.put('/api/quizzes/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const quiz = db.quizzes.find((q) => q.id === req.params.id);
+    if (!quiz) {
+      res.status(404).json({ error: 'Quiz not found.' });
+      return;
+    }
+    if (actor.role === 'teacher' && quiz.teacher_id !== actor.id) {
+      res.status(403).json({ error: 'You can view staff quizzes, but can only edit your own.' });
+      return;
+    }
+
+    const title = req.body?.title !== undefined ? String(req.body.title).trim() : quiz.title;
+    const description =
+      req.body?.description !== undefined ? String(req.body.description || '').trim() : quiz.description || '';
+    const topicId =
+      req.body?.topic_id !== undefined ? (req.body.topic_id ? String(req.body.topic_id) : null) : quiz.topic_id ?? null;
+
+    if (actor.role === 'teacher' && topicId && !canTeacherAccessTopic(actor, topicId)) {
+      res.status(403).json({ error: 'Teachers can only assign topics within their assigned subject.' });
+      return;
+    }
+
+    const validated =
+      req.body?.questions !== undefined
+        ? sanitizeAndValidateQuizQuestions(req.body.questions, actor, topicId)
+        : { ok: true as const, questions: quiz.questions || [] };
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    const hasInteractiveQuestions = validated.questions.length > 0;
+    const computedMax = hasInteractiveQuestions
+      ? Math.round(validated.questions.reduce((sum, qq) => sum + qq.points, 0) * 10) / 10
+      : req.body?.max_mark !== undefined
+        ? Number(req.body.max_mark)
+        : quiz.max_mark;
+
+    if (!title || !(computedMax > 0)) {
+      res.status(400).json({ error: 'Quiz title and positive max mark are required.' });
+      return;
+    }
+
+    quiz.title = title;
+    quiz.description = description || undefined;
+    quiz.topic_id = topicId;
+    quiz.class_id =
+      req.body?.class_id !== undefined ? (req.body.class_id ? String(req.body.class_id) : null) : quiz.class_id ?? null;
+    quiz.quiz_date = req.body?.quiz_date ? String(req.body.quiz_date) : quiz.quiz_date;
+    quiz.max_mark = computedMax;
+    quiz.published =
+      req.body?.published !== undefined ? Boolean(req.body.published) : Boolean(quiz.published);
+    if (req.body?.time_limit_min !== undefined) {
+      const tl = Number(req.body.time_limit_min);
+      quiz.time_limit_min = tl > 0 ? Math.min(180, Math.round(tl)) : null;
+    }
+    quiz.questions = hasInteractiveQuestions ? validated.questions : undefined;
+
+    saveDb();
+    broadcastEvent('quizzes:updated', { quiz_id: quiz.id });
     res.json({ quiz });
   });
 
@@ -2856,7 +3226,213 @@ async function startServer(): Promise<void> {
     }
     db.quizzes = db.quizzes.filter((q) => q.id !== req.params.id);
     db.quiz_marks = db.quiz_marks.filter((m) => m.quiz_id !== req.params.id);
+    db.quiz_submissions = db.quiz_submissions.filter((s) => s.quiz_id !== req.params.id);
     saveDb();
+    broadcastEvent('quizzes:updated', { quiz_id: req.params.id });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/quizzes/:id/submit', requireAuth, requireRole('student'), async (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const quiz = db.quizzes.find((q) => q.id === req.params.id);
+    if (!quiz || !canStudentAccessQuiz(actor, quiz)) {
+      res.status(404).json({ error: 'Quiz is not available.' });
+      return;
+    }
+    const existingSub = db.quiz_submissions.find(
+      (s) => s.quiz_id === quiz.id && s.student_id === actor.id,
+    );
+    if (existingSub) {
+      res.status(400).json({ error: 'You have already submitted this quiz.' });
+      return;
+    }
+
+    const answerMap = (req.body?.answers && typeof req.body.answers === 'object' ? req.body.answers : {}) as Record<
+      string,
+      unknown
+    >;
+    const quizTopic = quiz.topic_id ? db.topics.find((t) => t.id === quiz.topic_id) : null;
+    const quizSubject = quizTopic ? db.subjects.find((s) => s.id === quizTopic.subject_id) : null;
+
+    const gradedAnswers: Array<{
+      question_id: string;
+      answer: string;
+      is_correct: boolean;
+      points_awarded: number;
+      max_points: number;
+      correct_answer?: string;
+      ai_feedback?: string;
+    }> = [];
+
+    for (const qq of quiz.questions || []) {
+      const submitted = String(answerMap[qq.id] ?? '').trim();
+      let isCorrect = false;
+      let aiFeedback = '';
+
+      if (submitted) {
+        if (qq.answer_mode === 'mcq') {
+          isCorrect = checkMcqAnswer(qq.correct_answer, submitted);
+        } else if (qq.answer_mode === 'short') {
+          const accepted = qq.correct_answer
+            .split(',')
+            .map((v) => v.trim())
+            .filter(Boolean);
+          const groups = [{ values: accepted.length > 0 ? accepted : [qq.correct_answer] }];
+          isCorrect = checkAnswerGroups(groups, submitted);
+          if (!isCorrect) {
+            const subNum = parseNumericOrWordValue(submitted);
+            const allExpectedNum = groups[0].values.every((v) => parseNumericOrWordValue(v) !== null);
+            if (!(subNum !== null && allExpectedNum)) {
+              const aiRes = await checkSemanticAnswerWithAi({
+                questionTitle: qq.prompt,
+                subjectName: quizSubject?.name,
+                answerMode: 'short',
+                answerGroups: groups,
+                submittedRaw: submitted,
+              });
+              isCorrect = aiRes.equivalent;
+              aiFeedback = aiRes.feedback;
+            }
+          }
+        } else {
+          const aiRes = await checkSemanticAnswerWithAi({
+            questionTitle: qq.prompt,
+            subjectName: quizSubject?.name,
+            answerMode: 'explanation',
+            answerGroups: [{ values: [qq.correct_answer] }],
+            submittedRaw: submitted,
+          });
+          isCorrect = aiRes.equivalent;
+          aiFeedback = aiRes.unavailable
+            ? 'AI meaning check was busy — your teacher can review this explanation.'
+            : aiRes.feedback;
+        }
+      }
+
+      gradedAnswers.push({
+        question_id: qq.id,
+        answer: submitted,
+        is_correct: isCorrect,
+        points_awarded: isCorrect ? qq.points : 0,
+        max_points: qq.points,
+        correct_answer: qq.correct_answer,
+        ...(aiFeedback ? { ai_feedback: aiFeedback } : {}),
+      });
+    }
+
+    const totalScore = Math.round(gradedAnswers.reduce((sum, a) => sum + a.points_awarded, 0) * 10) / 10;
+    const now = new Date().toISOString();
+    const submissionRecord = {
+      id: `qsub-${crypto.randomUUID()}`,
+      quiz_id: quiz.id,
+      student_id: actor.id,
+      answers: gradedAnswers.map(({ correct_answer: _ca, ...rest }) => rest),
+      total_score: totalScore,
+      max_mark: quiz.max_mark,
+      submitted_at: now,
+    };
+    db.quiz_submissions.unshift(submissionRecord);
+
+    const existingMark = db.quiz_marks.find((m) => m.quiz_id === quiz.id && m.student_id === actor.id);
+    if (existingMark) {
+      existingMark.mark = totalScore;
+      existingMark.note = existingMark.note || 'Online quiz auto-graded';
+      existingMark.updated_at = now;
+    } else {
+      db.quiz_marks.push({
+        id: `qm-${crypto.randomUUID()}`,
+        quiz_id: quiz.id,
+        student_id: actor.id,
+        mark: totalScore,
+        note: 'Online quiz auto-graded',
+        ai_feedback: null,
+        updated_at: now,
+      });
+    }
+
+    saveDb();
+    broadcastEvent('quizzes:updated', { quiz_id: quiz.id, student_id: actor.id });
+    res.json({
+      submission: {
+        ...submissionRecord,
+        student_name: actor.full_name,
+        answers: gradedAnswers,
+      },
+    });
+  });
+
+  app.patch('/api/quizzes/:id/submissions/:subId', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const quiz = db.quizzes.find((q) => q.id === req.params.id);
+    const sub = db.quiz_submissions.find((s) => s.id === req.params.subId && s.quiz_id === req.params.id);
+    if (!quiz || !sub) {
+      res.status(404).json({ error: 'Submission not found.' });
+      return;
+    }
+    if (actor.role === 'teacher' && quiz.teacher_id !== actor.id) {
+      res.status(403).json({ error: 'You can only update grades on your own quizzes.' });
+      return;
+    }
+
+    const updates = Array.isArray(req.body?.answers) ? req.body.answers : [];
+    for (const upd of updates) {
+      const target = sub.answers.find((a) => a.question_id === String(upd.question_id || ''));
+      if (!target) continue;
+      if (upd.points_awarded !== undefined) {
+        const pts = Math.max(0, Math.min(target.max_points, Number(upd.points_awarded) || 0));
+        target.points_awarded = pts;
+        target.is_correct = pts >= target.max_points;
+      }
+      if (upd.is_correct !== undefined && upd.points_awarded === undefined) {
+        target.is_correct = Boolean(upd.is_correct);
+        target.points_awarded = target.is_correct ? target.max_points : 0;
+      }
+      if (upd.ai_feedback !== undefined) {
+        target.ai_feedback = String(upd.ai_feedback || '').trim() || undefined;
+      }
+    }
+
+    sub.total_score = Math.round(sub.answers.reduce((sum, a) => sum + a.points_awarded, 0) * 10) / 10;
+    const now = new Date().toISOString();
+    const markRec = db.quiz_marks.find((m) => m.quiz_id === quiz.id && m.student_id === sub.student_id);
+    if (markRec) {
+      markRec.mark = sub.total_score;
+      markRec.updated_at = now;
+    } else {
+      db.quiz_marks.push({
+        id: `qm-${crypto.randomUUID()}`,
+        quiz_id: quiz.id,
+        student_id: sub.student_id,
+        mark: sub.total_score,
+        note: 'Teacher reviewed online quiz',
+        ai_feedback: null,
+        updated_at: now,
+      });
+    }
+    saveDb();
+    broadcastEvent('quizzes:updated', { quiz_id: quiz.id, student_id: sub.student_id });
+    res.json({ submission: sub });
+  });
+
+  app.delete('/api/quizzes/:id/submissions/:subId', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const quiz = db.quizzes.find((q) => q.id === req.params.id);
+    const sub = db.quiz_submissions.find((s) => s.id === req.params.subId && s.quiz_id === req.params.id);
+    if (!quiz || !sub) {
+      res.status(404).json({ error: 'Submission not found.' });
+      return;
+    }
+    if (actor.role === 'teacher' && quiz.teacher_id !== actor.id) {
+      res.status(403).json({ error: 'You can only reset submissions on your own quizzes.' });
+      return;
+    }
+    db.quiz_submissions = db.quiz_submissions.filter((s) => s.id !== sub.id);
+    db.quiz_marks = db.quiz_marks.filter((m) => !(m.quiz_id === quiz.id && m.student_id === sub.student_id));
+    saveDb();
+    broadcastEvent('quizzes:updated', { quiz_id: quiz.id, student_id: sub.student_id });
     res.json({ ok: true });
   });
 
@@ -3562,8 +4138,11 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Question not found.' });
       return;
     }
-    let ok = checkAnswerGroups(q.answer_groups, answer);
-    if (!ok) {
+    let ok =
+      q.answer_mode === 'mcq'
+        ? checkMcqAnswer(q.answer_groups[0]?.values?.[0] || '', answer)
+        : checkAnswerGroups(q.answer_groups, answer);
+    if (!ok && q.answer_mode !== 'mcq') {
       const subNum = parseNumericOrWordValue(answer);
       const allExpectedNumeric =
         q.answer_groups.length === 1 &&
@@ -3742,7 +4321,10 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Question not found.' });
       return;
     }
-    const isCorrect = checkAnswerGroups(q.answer_groups, rawAnswer);
+    const isCorrect =
+      q.answer_mode === 'mcq'
+        ? checkMcqAnswer(q.answer_groups[0]?.values?.[0] || '', rawAnswer)
+        : checkAnswerGroups(q.answer_groups, rawAnswer);
     let wonGame = false;
 
     if (isCorrect) {
@@ -3771,7 +4353,11 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Question not found.' });
       return;
     }
-    res.json({ is_correct: checkAnswerGroups(q.answer_groups, rawAnswer) });
+    const isCorrect =
+      q.answer_mode === 'mcq'
+        ? checkMcqAnswer(q.answer_groups[0]?.values?.[0] || '', rawAnswer)
+        : checkAnswerGroups(q.answer_groups, rawAnswer);
+    res.json({ is_correct: isCorrect });
   });
 
   // --- CERTIFICATES ---

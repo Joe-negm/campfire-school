@@ -1,0 +1,1729 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  BookOpenCheck,
+  CheckCircle2,
+  Clock,
+  Headphones,
+  Image as ImageIcon,
+  Layers,
+  Plus,
+  RotateCcw,
+  Save,
+  Send,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import { apiRequest, uploadFile } from '../lib/api';
+import { getAccessibleSubjectIds } from '../lib/hierarchy';
+import type {
+  Department,
+  MathQuestion,
+  Quiz,
+  QuizQuestion,
+  QuizSubmission,
+  SchoolClass,
+  Subject,
+  Topic,
+  UserProfile,
+} from '../types';
+
+interface QuizMakerViewProps {
+  currentUser: UserProfile;
+  classes: SchoolClass[];
+  departments: Department[];
+  subjects: Subject[];
+  topics: Topic[];
+  users: UserProfile[];
+  bankQuestions: MathQuestion[];
+  realtimeTick: number;
+  readOnly?: boolean;
+  onOpenZoom: (url: string) => void;
+  onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
+}
+
+interface DraftQuizQuestion {
+  id: string;
+  prompt: string;
+  answer_mode: 'mcq' | 'short' | 'explanation';
+  points: number;
+  mcq_options: string[];
+  correct_idx: number;
+  correct_answer: string;
+  image_url: string | null;
+  audio_url: string | null;
+  audio_name: string | null;
+}
+
+function makeEmptyQuestion(mode: 'mcq' | 'short' | 'explanation'): DraftQuizQuestion {
+  return {
+    id: `qq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    prompt: '',
+    answer_mode: mode,
+    points: 2,
+    mcq_options: ['', '', '', ''],
+    correct_idx: 0,
+    correct_answer: '',
+    image_url: null,
+    audio_url: null,
+    audio_name: null,
+  };
+}
+
+function quizQuestionToDraft(q: QuizQuestion): DraftQuizQuestion {
+  if (q.answer_mode === 'mcq') {
+    const opts = q.mcq_options && q.mcq_options.length >= 2 ? [...q.mcq_options] : ['', '', '', ''];
+    const foundIdx = opts.findIndex(
+      (o) => o.trim().toLowerCase() === (q.correct_answer || '').trim().toLowerCase(),
+    );
+    return {
+      id: q.id,
+      prompt: q.prompt,
+      answer_mode: 'mcq',
+      points: q.points || 1,
+      mcq_options: opts,
+      correct_idx: foundIdx >= 0 ? foundIdx : 0,
+      correct_answer: q.correct_answer || '',
+      image_url: q.image_url ?? null,
+      audio_url: q.audio_url ?? null,
+      audio_name: q.audio_name ?? null,
+    };
+  }
+  return {
+    id: q.id,
+    prompt: q.prompt,
+    answer_mode: q.answer_mode || 'short',
+    points: q.points || 1,
+    mcq_options: ['', '', '', ''],
+    correct_idx: 0,
+    correct_answer: q.correct_answer || '',
+    image_url: q.image_url ?? null,
+    audio_url: q.audio_url ?? null,
+    audio_name: q.audio_name ?? null,
+  };
+}
+
+export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
+  currentUser,
+  classes,
+  departments,
+  subjects,
+  topics,
+  users,
+  bankQuestions,
+  realtimeTick,
+  readOnly = false,
+  onOpenZoom,
+  onNotify,
+}) => {
+  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
+  const [submissions, setSubmissions] = useState<QuizSubmission[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const loadQuizzes = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ quizzes: Quiz[]; submissions?: QuizSubmission[] }>('/api/quizzes');
+      setQuizzes(res.quizzes || []);
+      setSubmissions(res.submissions || []);
+    } catch (err: any) {
+      onNotify(err.message || 'Could not load quizzes.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [onNotify]);
+
+  useEffect(() => {
+    loadQuizzes();
+  }, [loadQuizzes, realtimeTick]);
+
+  // ==========================================
+  // STUDENT QUIZ TAKER & REVIEW WORKSPACE
+  // ==========================================
+  const [studentFilter, setStudentFilter] = useState<'todo' | 'completed' | 'all'>('todo');
+  const [activeTakeQuizId, setActiveTakeQuizId] = useState<string | null>(null);
+  const [activeReviewQuizId, setActiveReviewQuizId] = useState<string | null>(null);
+  const [studentAnswers, setStudentAnswers] = useState<Record<string, string>>({});
+  const [submittingQuiz, setSubmittingQuiz] = useState(false);
+  const [confirmBlankSubmit, setConfirmBlankSubmit] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+
+  const activeTakeQuiz = quizzes.find((q) => q.id === activeTakeQuizId) || null;
+  const activeReviewQuiz = quizzes.find((q) => q.id === activeReviewQuizId) || null;
+
+  const submitStudentQuiz = useCallback(
+    async (quiz: Quiz) => {
+      setSubmittingQuiz(true);
+      setConfirmBlankSubmit(false);
+      try {
+        const res = await apiRequest<{ submission: QuizSubmission }>(`/api/quizzes/${quiz.id}/submit`, {
+          method: 'POST',
+          body: JSON.stringify({ answers: studentAnswers }),
+        });
+        onNotify(
+          `Quiz submitted! Score: ${res.submission.total_score} / ${res.submission.max_mark}`,
+          'success',
+        );
+        await loadQuizzes();
+        setActiveTakeQuizId(null);
+        setActiveReviewQuizId(quiz.id);
+        setSecondsLeft(null);
+      } catch (err: any) {
+        onNotify(err.message || 'Could not submit quiz.', 'error');
+      } finally {
+        setSubmittingQuiz(false);
+      }
+    },
+    [loadQuizzes, onNotify, studentAnswers],
+  );
+
+  useEffect(() => {
+    if (!activeTakeQuiz || secondsLeft === null) return;
+    if (secondsLeft <= 0) {
+      submitStudentQuiz(activeTakeQuiz);
+      return;
+    }
+    const t = setTimeout(() => {
+      setSecondsLeft((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [activeTakeQuiz, secondsLeft, submitStudentQuiz]);
+
+  // ==========================================
+  // TEACHER / ADMIN / OWNER QUIZ MAKER STATE
+  // ==========================================
+  const isLeader = currentUser.role === 'owner' || currentUser.role === 'admin';
+  const canAttachAudio = useMemo(() => {
+    if (isLeader) return true;
+    const accessibleIds = getAccessibleSubjectIds(currentUser, departments, subjects, users);
+    return subjects.some(
+      (s) =>
+        accessibleIds.has(s.id) &&
+        (s.id === 'sub-english' || /\b(?:english|esl|ela|literacy|listening|phonics)\b/i.test(s.name)),
+    );
+  }, [currentUser, departments, isLeader, subjects, users]);
+
+  const editableTopics = useMemo(() => {
+    if (isLeader) return topics;
+    const allowedSubIds = getAccessibleSubjectIds(currentUser, departments, subjects, users);
+    return topics.filter((t) => allowedSubIds.has(t.subject_id));
+  }, [currentUser, departments, isLeader, subjects, topics, users]);
+
+  const [selectedQuizId, setSelectedQuizId] = useState<string | null>(null);
+  const [teacherSubTab, setTeacherSubTab] = useState<'builder' | 'submissions'>('builder');
+  const [qTitle, setQTitle] = useState('');
+  const [qDesc, setQDesc] = useState('');
+  const [qDate, setQDate] = useState(new Date().toISOString().slice(0, 10));
+  const [qClassId, setQClassId] = useState('');
+  const [qTopicId, setQTopicId] = useState('');
+  const [qTimeLimit, setQTimeLimit] = useState('');
+  const [qPublished, setQPublished] = useState(true);
+  const [draftQuestions, setDraftQuestions] = useState<DraftQuizQuestion[]>([makeEmptyQuestion('mcq')]);
+  const [uploadingKey, setUploadingKey] = useState<string | null>(null);
+  const [savingQuiz, setSavingQuiz] = useState(false);
+  const [bankPickerOpen, setBankPickerOpen] = useState(false);
+  const [bankSearch, setBankSearch] = useState('');
+  const [confirmDeleteQuizId, setConfirmDeleteQuizId] = useState<string | null>(null);
+
+  // Submission review / override state
+  const [expandedSubId, setExpandedSubId] = useState<string | null>(null);
+  const [overridePoints, setOverridePoints] = useState<Record<string, Record<string, string>>>({});
+  const [savingOverrideSubId, setSavingOverrideSubId] = useState<string | null>(null);
+
+  const loadQuizIntoEditor = useCallback((quiz: Quiz | null) => {
+    setConfirmDeleteQuizId(null);
+    if (!quiz) {
+      setSelectedQuizId(null);
+      setTeacherSubTab('builder');
+      setQTitle('');
+      setQDesc('');
+      setQDate(new Date().toISOString().slice(0, 10));
+      setQClassId('');
+      setQTopicId('');
+      setQTimeLimit('');
+      setQPublished(true);
+      setDraftQuestions([makeEmptyQuestion('mcq')]);
+      return;
+    }
+    setSelectedQuizId(quiz.id);
+    setQTitle(quiz.title);
+    setQDesc(quiz.description || '');
+    setQDate(quiz.quiz_date || new Date().toISOString().slice(0, 10));
+    setQClassId(quiz.class_id || '');
+    setQTopicId(quiz.topic_id || '');
+    setQTimeLimit(quiz.time_limit_min ? String(quiz.time_limit_min) : '');
+    setQPublished(quiz.published !== false);
+    setDraftQuestions(
+      quiz.questions && quiz.questions.length > 0
+        ? quiz.questions.map(quizQuestionToDraft)
+        : [makeEmptyQuestion('mcq')],
+    );
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+        Loading quizzes…
+      </div>
+    );
+  }
+
+  // ------------------------------------------
+  // STUDENT PORTAL
+  // ------------------------------------------
+  if (currentUser.role === 'student') {
+    const subByQuizId = new Map<string, QuizSubmission>();
+    for (const s of submissions) {
+      subByQuizId.set(s.quiz_id, s);
+    }
+
+    if (activeTakeQuiz) {
+      const qList = activeTakeQuiz.questions || [];
+      const answeredCount = qList.filter((qq) => Boolean((studentAnswers[qq.id] || '').trim())).length;
+      const mins = secondsLeft !== null ? Math.floor(secondsLeft / 60) : null;
+      const secs = secondsLeft !== null ? secondsLeft % 60 : null;
+
+      return (
+        <div className="space-y-5">
+          <div className="sticky top-14 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-sm backdrop-blur-sm">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTakeQuizId(null);
+                  setSecondsLeft(null);
+                  setConfirmBlankSubmit(false);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Exit
+              </button>
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-bold text-slate-900">{activeTakeQuiz.title}</h2>
+                <p className="text-xs text-slate-500 tabular-nums">
+                  {answeredCount} of {qList.length} answered · Total {activeTakeQuiz.max_mark} pts
+                </p>
+              </div>
+            </div>
+            {mins !== null && secs !== null && (
+              <div
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-mono-num text-sm font-bold ${
+                  (secondsLeft || 0) <= 60
+                    ? 'border-rose-300 bg-rose-50 text-rose-700'
+                    : 'border-slate-200 bg-slate-50 text-slate-800'
+                }`}
+              >
+                <Clock className="h-4 w-4" />
+                {String(mins).padStart(2, '0')}:{String(secs).padStart(2, '0')}
+              </div>
+            )}
+          </div>
+
+          {activeTakeQuiz.description && (
+            <div className="rounded-xl border border-teal-200 bg-teal-50/50 px-4 py-3 text-sm text-teal-950">
+              {activeTakeQuiz.description}
+            </div>
+          )}
+
+          <div className="space-y-4">
+            {qList.map((qq, idx) => {
+              const currentAns = studentAnswers[qq.id] || '';
+              return (
+                <div key={qq.id} className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                    <span className="font-bold text-slate-700">
+                      Question {idx + 1} of {qList.length}
+                    </span>
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                      {qq.answer_mode === 'mcq'
+                        ? 'Multiple Choice'
+                        : qq.answer_mode === 'explanation'
+                          ? 'Explanation (AI Meaning Check)'
+                          : 'Short Answer'}{' '}
+                      · {qq.points} pts
+                    </span>
+                  </div>
+
+                  <p className="text-base font-bold text-slate-900">{qq.prompt}</p>
+
+                  {qq.image_url && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenZoom(qq.image_url!)}
+                      className="block rounded-xl border border-slate-200 bg-slate-50 p-2 hover:bg-slate-100 cursor-zoom-in"
+                    >
+                      <img
+                        src={qq.image_url}
+                        alt={`Question ${idx + 1} visual`}
+                        referrerPolicy="no-referrer"
+                        className="max-h-60 rounded object-contain"
+                      />
+                    </button>
+                  )}
+
+                  {qq.audio_url && (
+                    <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3">
+                      <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-teal-900">
+                        <Headphones className="h-4 w-4 text-teal-700" />
+                        <span>{qq.audio_name || 'Listening Audio'}</span>
+                      </div>
+                      <audio controls preload="metadata" src={qq.audio_url} className="h-9 w-full" />
+                    </div>
+                  )}
+
+                  {qq.answer_mode === 'mcq' && qq.mcq_options && qq.mcq_options.length > 0 ? (
+                    <div className="space-y-2 pt-1">
+                      {qq.mcq_options.map((opt, oIdx) => {
+                        const selected = currentAns === opt;
+                        return (
+                          <button
+                            key={oIdx}
+                            type="button"
+                            disabled={submittingQuiz}
+                            onClick={() =>
+                              setStudentAnswers((prev) => ({ ...prev, [qq.id]: opt }))
+                            }
+                            className={`w-full flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left text-sm transition cursor-pointer ${
+                              selected
+                                ? 'border-blue-600 bg-blue-50 font-semibold text-blue-950'
+                                : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span
+                              className={`inline-flex h-6 w-6 items-center justify-center rounded-full border text-xs font-bold shrink-0 ${
+                                selected
+                                  ? 'border-blue-600 bg-blue-600 text-white'
+                                  : 'border-slate-300 text-slate-600'
+                              }`}
+                            >
+                              {String.fromCharCode(65 + oIdx)}
+                            </span>
+                            <span>{opt}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : qq.answer_mode === 'explanation' ? (
+                    <div className="space-y-1 pt-1">
+                      <p className="text-xs font-medium text-teal-800">
+                        Write in your own words — AI checks that your meaning matches.
+                      </p>
+                      <textarea
+                        rows={3}
+                        disabled={submittingQuiz}
+                        value={currentAns}
+                        onChange={(e) =>
+                          setStudentAnswers((prev) => ({ ...prev, [qq.id]: e.target.value }))
+                        }
+                        placeholder="Type your explanation…"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      disabled={submittingQuiz}
+                      value={currentAns}
+                      onChange={(e) =>
+                        setStudentAnswers((prev) => ({ ...prev, [qq.id]: e.target.value }))
+                      }
+                      placeholder="Type your answer…"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="text-xs text-slate-600">
+              {answeredCount < qList.length
+                ? `${qList.length - answeredCount} question(s) still unanswered.`
+                : 'All questions answered — ready to submit!'}
+            </p>
+            {confirmBlankSubmit ? (
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-amber-800">
+                  Submit with unanswered questions?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBlankSubmit(false)}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Keep Checking
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingQuiz}
+                  onClick={() => submitStudentQuiz(activeTakeQuiz)}
+                  className="rounded-lg bg-blue-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                >
+                  {submittingQuiz ? 'Grading…' : 'Submit Anyway'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={submittingQuiz}
+                onClick={() => {
+                  if (answeredCount < qList.length) {
+                    setConfirmBlankSubmit(true);
+                  } else {
+                    submitStudentQuiz(activeTakeQuiz);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Send className="h-4 w-4" />
+                {submittingQuiz ? 'Grading Quiz…' : 'Submit Quiz'}
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    if (activeReviewQuiz) {
+      const sub = subByQuizId.get(activeReviewQuiz.id);
+      const pct = sub && sub.max_mark > 0 ? Math.round((sub.total_score / sub.max_mark) * 100) : 0;
+      return (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setActiveReviewQuizId(null)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Quizzes
+            </button>
+            {sub && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-900 tabular-nums">
+                Score: {sub.total_score} / {sub.max_mark} ({pct}%)
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-5">
+            <h2 className="text-xl font-bold text-slate-900">{activeReviewQuiz.title}</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {activeReviewQuiz.teacher_name ? `By ${activeReviewQuiz.teacher_name} · ` : ''}
+              Submitted {sub ? new Date(sub.submitted_at).toLocaleString() : ''}
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            {(activeReviewQuiz.questions || []).map((qq, idx) => {
+              const ans = sub?.answers.find((a) => a.question_id === qq.id);
+              const isCorrect = Boolean(ans?.is_correct);
+              return (
+                <div
+                  key={qq.id}
+                  className={`rounded-2xl border bg-white p-5 space-y-2 ${
+                    isCorrect ? 'border-emerald-300' : 'border-rose-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-slate-700">Question {idx + 1}</span>
+                    <span
+                      className={`inline-flex items-center gap-1 font-bold tabular-nums ${
+                        isCorrect ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {isCorrect ? (
+                        <CheckCircle2 className="h-4 w-4" />
+                      ) : (
+                        <XCircle className="h-4 w-4" />
+                      )}
+                      {ans?.points_awarded ?? 0} / {qq.points} pts
+                    </span>
+                  </div>
+                  <p className="text-sm font-bold text-slate-900">{qq.prompt}</p>
+                  {qq.audio_url && (
+                    <audio controls preload="metadata" src={qq.audio_url} className="h-8 w-full" />
+                  )}
+                  <div className="rounded-lg bg-slate-50 p-3 text-xs space-y-1">
+                    <p>
+                      <strong className="text-slate-700">Your Answer:</strong>{' '}
+                      <span className={isCorrect ? 'text-emerald-800 font-semibold' : 'text-rose-800 font-semibold'}>
+                        {ans?.answer || 'No answer submitted'}
+                      </span>
+                    </p>
+                    {ans?.correct_answer && (
+                      <p>
+                        <strong className="text-slate-700">Expected Answer:</strong>{' '}
+                        <span className="text-slate-800">{ans.correct_answer}</span>
+                      </p>
+                    )}
+                    {ans?.ai_feedback && (
+                      <p className="text-teal-800">
+                        <strong>Feedback:</strong> {ans.ai_feedback}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    const todoQuizzes = quizzes.filter((q) => !subByQuizId.has(q.id));
+    const completedQuizzes = quizzes.filter((q) => subByQuizId.has(q.id));
+    const visibleList =
+      studentFilter === 'todo' ? todoQuizzes : studentFilter === 'completed' ? completedQuizzes : quizzes;
+
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900">Online Quizzes</h2>
+            <p className="mt-0.5 text-sm text-slate-600">
+              Complete quizzes assigned by your teachers. Your scores automatically update your report card.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+            {(
+              [
+                { id: 'todo', label: `To Do (${todoQuizzes.length})` },
+                { id: 'completed', label: `Completed (${completedQuizzes.length})` },
+                { id: 'all', label: `All (${quizzes.length})` },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setStudentFilter(f.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  studentFilter === f.id
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {visibleList.length === 0 ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+            {studentFilter === 'todo'
+              ? 'No pending quizzes right now.'
+              : 'No quizzes found in this section yet.'}
+          </div>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            {visibleList.map((qz) => {
+              const sub = subByQuizId.get(qz.id);
+              const qCount = qz.questions?.length || 0;
+              const pct = sub && sub.max_mark > 0 ? Math.round((sub.total_score / sub.max_mark) * 100) : null;
+              return (
+                <div
+                  key={qz.id}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 space-y-4"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>
+                        {qz.teacher_name || 'Teacher'}
+                        {qz.topic_name ? ` · ${qz.topic_name}` : ''}
+                      </span>
+                      {sub ? (
+                        <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700 tabular-nums">
+                          {sub.total_score}/{sub.max_mark} ({pct}%)
+                        </span>
+                      ) : qz.time_limit_min ? (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
+                          <Clock className="h-3 w-3" /> {qz.time_limit_min} min
+                        </span>
+                      ) : null}
+                    </div>
+                    <h3 className="mt-1.5 text-lg font-bold text-slate-900">{qz.title}</h3>
+                    {qz.description && (
+                      <p className="mt-1 text-xs text-slate-600 line-clamp-2">{qz.description}</p>
+                    )}
+                    <p className="mt-2 text-xs font-medium text-slate-500 tabular-nums">
+                      {qCount} Question{qCount === 1 ? '' : 's'} · {qz.max_mark} pts · Due {qz.quiz_date}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-end border-t border-slate-100 pt-3">
+                    {sub ? (
+                      <button
+                        type="button"
+                        onClick={() => setActiveReviewQuizId(qz.id)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <BookOpenCheck className="h-4 w-4 text-emerald-600" />
+                        Review Answers
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudentAnswers({});
+                          setConfirmBlankSubmit(false);
+                          setActiveTakeQuizId(qz.id);
+                          setSecondsLeft(qz.time_limit_min ? qz.time_limit_min * 60 : null);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+                      >
+                        Start Quiz
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ------------------------------------------
+  // TEACHER / ADMIN / OWNER QUIZ MAKER WORKSPACE
+  // ------------------------------------------
+  const selectedQuiz = quizzes.find((q) => q.id === selectedQuizId) || null;
+  const canEditQuiz =
+    !readOnly && (!selectedQuiz || isLeader || selectedQuiz.teacher_id === currentUser.id);
+
+  const totalDraftPoints = Math.round(
+    draftQuestions.reduce((sum, q) => sum + Math.max(0.5, Number(q.points) || 1), 0) * 10,
+  ) / 10;
+
+  const handleQuestionUpload = async (
+    qIdx: number,
+    kind: 'image' | 'audio',
+    file: File | null,
+  ) => {
+    if (!file) return;
+    const key = `${qIdx}-${kind}`;
+    setUploadingKey(key);
+    try {
+      const uploaded = await uploadFile(file);
+      setDraftQuestions((prev) =>
+        prev.map((item, i) => {
+          if (i !== qIdx) return item;
+          if (kind === 'image') {
+            return { ...item, image_url: uploaded.url };
+          }
+          return {
+            ...item,
+            audio_url: uploaded.url,
+            audio_name: uploaded.originalName || file.name,
+          };
+        }),
+      );
+      onNotify(kind === 'image' ? 'Image attached to question.' : 'Listening audio attached.', 'success');
+    } catch (err: any) {
+      onNotify(err.message || 'Upload failed.', 'error');
+    } finally {
+      setUploadingKey(null);
+    }
+  };
+
+  const handleImportFromBank = (bq: MathQuestion) => {
+    const mode: 'mcq' | 'short' | 'explanation' =
+      bq.answer_mode === 'mcq'
+        ? 'mcq'
+        : bq.answer_mode === 'explanation'
+          ? 'explanation'
+          : 'short';
+    const opts =
+      mode === 'mcq' && bq.mcq_options && bq.mcq_options.length >= 2
+        ? [...bq.mcq_options]
+        : ['', '', '', ''];
+    const correctChoice = bq.answer_groups?.[0]?.values?.[0] || '';
+    const cIdx =
+      mode === 'mcq'
+        ? Math.max(
+            0,
+            opts.findIndex((o) => o.trim().toLowerCase() === correctChoice.trim().toLowerCase()),
+          )
+        : 0;
+    const shortVal = (bq.answer_groups || [])
+      .map((g) => (g.values || []).join(', '))
+      .filter(Boolean)
+      .join(', ');
+
+    setDraftQuestions((prev) => [
+      ...prev,
+      {
+        id: `qq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        prompt: bq.title,
+        answer_mode: mode,
+        points: bq.points || 2,
+        mcq_options: opts,
+        correct_idx: cIdx,
+        correct_answer: mode === 'mcq' ? opts[cIdx] || '' : shortVal,
+        image_url: bq.image_url || null,
+        audio_url: bq.audio_url || null,
+        audio_name: bq.audio_name || null,
+      },
+    ]);
+    setBankPickerOpen(false);
+    onNotify(`Added "${bq.title}" to your quiz!`, 'success');
+  };
+
+  const handleSaveQuiz = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qTitle.trim()) {
+      onNotify('Enter a quiz title first.', 'error');
+      return;
+    }
+    if (draftQuestions.length === 0) {
+      onNotify('Add at least 1 question to the quiz.', 'error');
+      return;
+    }
+
+    const formattedQuestions: QuizQuestion[] = [];
+    for (let i = 0; i < draftQuestions.length; i++) {
+      const dq = draftQuestions[i];
+      if (!dq.prompt.trim()) {
+        onNotify(`Question #${i + 1} needs question text.`, 'error');
+        return;
+      }
+      if (dq.answer_mode === 'mcq') {
+        const cleanOpts = Array.from(new Set(dq.mcq_options.map((o) => o.trim()).filter(Boolean)));
+        const chosen = (dq.mcq_options[dq.correct_idx] || '').trim();
+        if (cleanOpts.length < 2) {
+          onNotify(`Question #${i + 1} (MCQ) needs at least 2 distinct options.`, 'error');
+          return;
+        }
+        if (!chosen || !cleanOpts.some((o) => o.toLowerCase() === chosen.toLowerCase())) {
+          onNotify(`Question #${i + 1}: mark a non-empty option as the correct answer.`, 'error');
+          return;
+        }
+        formattedQuestions.push({
+          id: dq.id,
+          prompt: dq.prompt.trim(),
+          answer_mode: 'mcq',
+          points: Math.max(0.5, Number(dq.points) || 1),
+          mcq_options: cleanOpts,
+          correct_answer: chosen,
+          image_url: dq.image_url,
+          audio_url: dq.audio_url,
+          audio_name: dq.audio_name,
+        });
+      } else {
+        if (!dq.correct_answer.trim()) {
+          onNotify(
+            dq.answer_mode === 'explanation'
+              ? `Question #${i + 1}: enter a model explanation meaning.`
+              : `Question #${i + 1}: enter the accepted answer.`,
+            'error',
+          );
+          return;
+        }
+        formattedQuestions.push({
+          id: dq.id,
+          prompt: dq.prompt.trim(),
+          answer_mode: dq.answer_mode,
+          points: Math.max(0.5, Number(dq.points) || 1),
+          correct_answer: dq.correct_answer.trim(),
+          image_url: dq.image_url,
+          audio_url: dq.audio_url,
+          audio_name: dq.audio_name,
+        });
+      }
+    }
+
+    setSavingQuiz(true);
+    try {
+      const payload = {
+        title: qTitle.trim(),
+        description: qDesc.trim(),
+        quiz_date: qDate,
+        class_id: qClassId || null,
+        topic_id: qTopicId || null,
+        time_limit_min: qTimeLimit ? Number(qTimeLimit) : null,
+        published: qPublished,
+        questions: formattedQuestions,
+      };
+      if (selectedQuiz) {
+        await apiRequest<{ quiz: Quiz }>(`/api/quizzes/${selectedQuiz.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        onNotify('Quiz updated and synced!', 'success');
+      } else {
+        const res = await apiRequest<{ quiz: Quiz }>('/api/quizzes', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setSelectedQuizId(res.quiz.id);
+        onNotify(
+          qPublished ? 'Quiz created and published to students!' : 'Quiz saved as draft.',
+          'success',
+        );
+      }
+      await loadQuizzes();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not save quiz.', 'error');
+    } finally {
+      setSavingQuiz(false);
+    }
+  };
+
+  const handleDeleteQuiz = async (quizId: string) => {
+    try {
+      await apiRequest(`/api/quizzes/${quizId}`, { method: 'DELETE' });
+      onNotify('Quiz deleted.', 'info');
+      loadQuizIntoEditor(null);
+      await loadQuizzes();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not delete quiz.', 'error');
+    }
+  };
+
+  const selectedQuizSubmissions = selectedQuiz
+    ? submissions.filter((s) => s.quiz_id === selectedQuiz.id)
+    : [];
+
+  const handleSaveSubmissionOverride = async (sub: QuizSubmission) => {
+    if (!selectedQuiz) return;
+    setSavingOverrideSubId(sub.id);
+    try {
+      const draftMap = overridePoints[sub.id] || {};
+      const updates = sub.answers.map((a) => ({
+        question_id: a.question_id,
+        points_awarded:
+          draftMap[a.question_id] !== undefined ? Number(draftMap[a.question_id]) : a.points_awarded,
+      }));
+      await apiRequest(`/api/quizzes/${selectedQuiz.id}/submissions/${sub.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ answers: updates }),
+      });
+      onNotify('Student quiz grade updated and synced to gradebook!', 'success');
+      await loadQuizzes();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not update grade.', 'error');
+    } finally {
+      setSavingOverrideSubId(null);
+    }
+  };
+
+  const handleResetSubmission = async (sub: QuizSubmission) => {
+    if (!selectedQuiz) return;
+    try {
+      await apiRequest(`/api/quizzes/${selectedQuiz.id}/submissions/${sub.id}`, {
+        method: 'DELETE',
+      });
+      onNotify(`${sub.student_name || 'Student'} can now retake this quiz.`, 'info');
+      setExpandedSubId(null);
+      await loadQuizzes();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not reset submission.', 'error');
+    }
+  };
+
+  const filteredBankQuestions = bankQuestions.filter(
+    (bq) =>
+      !bankSearch.trim() ||
+      bq.title.toLowerCase().includes(bankSearch.trim().toLowerCase()),
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">Quiz Maker &amp; Online Assessments</h2>
+          <p className="mt-0.5 text-sm text-slate-600">
+            Create quizzes with Multiple Choice (MCQ), Short Answer, and AI Explanation questions. Student scores sync automatically to Marks &amp; Reports.
+          </p>
+        </div>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => loadQuizIntoEditor(null)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            New Interactive Quiz
+          </button>
+        )}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Left: Quiz List */}
+        <div className="space-y-3 lg:col-span-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <h3 className="text-sm font-bold text-slate-900">Quizzes ({quizzes.length})</h3>
+            {quizzes.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No quizzes created yet. Build your first MCQ or mixed quiz on the right.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-[70vh] overflow-y-auto">
+                {quizzes.map((qz) => {
+                  const isSel = qz.id === selectedQuizId;
+                  const qCount = qz.questions?.length || 0;
+                  const subCount = submissions.filter((s) => s.quiz_id === qz.id).length;
+                  return (
+                    <button
+                      key={qz.id}
+                      type="button"
+                      onClick={() => {
+                        loadQuizIntoEditor(qz);
+                        setTeacherSubTab('builder');
+                      }}
+                      className={`w-full rounded-xl border p-3 text-left transition cursor-pointer ${
+                        isSel
+                          ? 'border-teal-600 bg-teal-50/70'
+                          : 'border-slate-200 bg-white hover:border-teal-300'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-sm font-bold text-slate-900">{qz.title}</p>
+                        <span
+                          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                            qCount === 0
+                              ? 'bg-slate-100 text-slate-600'
+                              : qz.published
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {qCount === 0 ? 'Gradebook' : qz.published ? 'Published' : 'Draft'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                        {qCount > 0 ? `${qCount} Qs · ` : ''}
+                        {qz.max_mark} pts · {qz.quiz_date}
+                        {subCount > 0 ? ` · ${subCount} submitted` : ''}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Quiz Builder / Submissions */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-8 space-y-5">
+          {selectedQuiz && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTeacherSubTab('builder')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                    teacherSubTab === 'builder'
+                      ? 'bg-teal-600 text-white'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Edit Quiz Questions
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTeacherSubTab('submissions')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                    teacherSubTab === 'submissions'
+                      ? 'bg-teal-600 text-white'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Student Submissions ({selectedQuizSubmissions.length})
+                </button>
+              </div>
+              {canEditQuiz && (
+                <div>
+                  {confirmDeleteQuizId === selectedQuiz.id ? (
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-semibold text-rose-700">Delete this quiz?</span>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteQuizId(null)}
+                        className="rounded border border-slate-200 px-2 py-1 text-slate-600 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteQuiz(selectedQuiz.id)}
+                        className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white cursor-pointer"
+                      >
+                        Confirm Delete
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteQuizId(selectedQuiz.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete Quiz
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {selectedQuiz && teacherSubTab === 'submissions' ? (
+            <div className="space-y-4">
+              {selectedQuizSubmissions.length === 0 ? (
+                <p className="py-10 text-center text-sm text-slate-500">
+                  No students have submitted this quiz online yet.
+                </p>
+              ) : (
+                selectedQuizSubmissions.map((sub) => {
+                  const isExp = expandedSubId === sub.id;
+                  const pct = sub.max_mark > 0 ? Math.round((sub.total_score / sub.max_mark) * 100) : 0;
+                  return (
+                    <div key={sub.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">{sub.student_name || 'Student'}</p>
+                          <p className="text-xs text-slate-500">
+                            Submitted {new Date(sub.submitted_at).toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-lg bg-white border border-slate-200 px-3 py-1 font-mono-num text-xs font-bold text-teal-800">
+                            {sub.total_score} / {sub.max_mark} ({pct}%)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedSubId(isExp ? null : sub.id)}
+                            className="rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            {isExp ? 'Hide Details' : 'Review & Grade'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {isExp && (
+                        <div className="space-y-2.5 border-t border-slate-200 pt-3">
+                          {(selectedQuiz.questions || []).map((qq, idx) => {
+                            const ans = sub.answers.find((a) => a.question_id === qq.id);
+                            const ptsVal =
+                              overridePoints[sub.id]?.[qq.id] !== undefined
+                                ? overridePoints[sub.id][qq.id]
+                                : String(ans?.points_awarded ?? 0);
+                            return (
+                              <div key={qq.id} className="rounded-lg border border-slate-200 bg-white p-3 text-xs space-y-1.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-bold text-slate-800">
+                                    Q{idx + 1}: {qq.prompt}
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-slate-500">Points:</span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={qq.points}
+                                      step={0.5}
+                                      disabled={!canEditQuiz}
+                                      value={ptsVal}
+                                      onChange={(e) =>
+                                        setOverridePoints((prev) => ({
+                                          ...prev,
+                                          [sub.id]: {
+                                            ...(prev[sub.id] || {}),
+                                            [qq.id]: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                      className="w-16 rounded border border-slate-300 px-2 py-0.5 text-center font-mono-num"
+                                    />
+                                    <span className="text-slate-500">/ {qq.points}</span>
+                                  </div>
+                                </div>
+                                <p>
+                                  <strong>Student Answer:</strong>{' '}
+                                  <span className={ans?.is_correct ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold'}>
+                                    {ans?.answer || 'No answer'}
+                                  </span>
+                                </p>
+                                <p>
+                                  <strong>Correct / Model Answer:</strong> {qq.correct_answer}
+                                </p>
+                                {ans?.ai_feedback && (
+                                  <p className="text-teal-800">
+                                    <strong>AI Feedback:</strong> {ans.ai_feedback}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+
+                          {canEditQuiz && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => handleResetSubmission(sub)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                Reset Attempt (Allow Retake)
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingOverrideSubId === sub.id}
+                                onClick={() => handleSaveSubmissionOverride(sub)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                              >
+                                <Save className="h-3.5 w-3.5" />
+                                {savingOverrideSubId === sub.id ? 'Saving…' : 'Save Grade Adjustments'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : (
+            <form onSubmit={handleSaveQuiz} className="space-y-5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Quiz Title</label>
+                  <input
+                    type="text"
+                    required
+                    disabled={!canEditQuiz}
+                    placeholder="e.g. Unit 3 English Listening & Grammar Quiz"
+                    value={qTitle}
+                    onChange={(e) => setQTitle(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Instructions for Students (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!canEditQuiz}
+                    placeholder="e.g. Listen carefully to audio tracks and choose the best answer."
+                    value={qDesc}
+                    onChange={(e) => setQDesc(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Quiz Date</label>
+                  <input
+                    type="date"
+                    required
+                    disabled={!canEditQuiz}
+                    value={qDate}
+                    onChange={(e) => setQDate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Time Limit in Minutes (Optional)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={180}
+                    disabled={!canEditQuiz}
+                    placeholder="No time limit"
+                    value={qTimeLimit}
+                    onChange={(e) => setQTimeLimit(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Target Class</label>
+                  <select
+                    disabled={!canEditQuiz}
+                    value={qClassId}
+                    onChange={(e) => setQClassId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+                  >
+                    <option value="">All My Students</option>
+                    {classes.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Subject &amp; Topic</label>
+                  <select
+                    disabled={!canEditQuiz}
+                    value={qTopicId}
+                    onChange={(e) => setQTopicId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+                  >
+                    <option value="">General / All Topics</option>
+                    {editableTopics.map((t) => {
+                      const sub = subjects.find((s) => s.id === t.subject_id);
+                      return (
+                        <option key={t.id} value={t.id}>
+                          {sub ? `${sub.name} — ${t.name}` : t.name}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
+                <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={!canEditQuiz}
+                    checked={qPublished}
+                    onChange={(e) => setQPublished(e.target.checked)}
+                    className="h-4 w-4 accent-teal-600"
+                  />
+                  <span>Published (visible for students to take online)</span>
+                </label>
+                <span className="font-mono-num font-bold text-teal-800">
+                  {draftQuestions.length} Question{draftQuestions.length === 1 ? '' : 's'} · Total {totalDraftPoints} pts
+                </span>
+              </div>
+
+              {/* Quiz Questions List */}
+              <div className="space-y-4">
+                {draftQuestions.map((dq, idx) => (
+                  <div
+                    key={dq.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex h-6 items-center rounded-md bg-slate-900 px-2 text-xs font-bold text-white">
+                          Q{idx + 1}
+                        </span>
+                        <select
+                          disabled={!canEditQuiz}
+                          value={dq.answer_mode}
+                          onChange={(e) => {
+                            const nextMode = e.target.value as 'mcq' | 'short' | 'explanation';
+                            setDraftQuestions((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, answer_mode: nextMode } : item,
+                              ),
+                            );
+                          }}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800"
+                        >
+                          <option value="mcq">Multiple Choice (MCQ)</option>
+                          <option value="short">Short Answer / Number</option>
+                          <option value="explanation">Explanation (AI Meaning Check)</option>
+                        </select>
+                        <label className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700">
+                          <span>Pts:</span>
+                          <input
+                            type="number"
+                            min={0.5}
+                            step={0.5}
+                            disabled={!canEditQuiz}
+                            value={dq.points}
+                            onChange={(e) =>
+                              setDraftQuestions((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, points: Number(e.target.value) || 1 } : item,
+                                ),
+                              )
+                            }
+                            className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center font-mono-num text-xs"
+                          />
+                        </label>
+                      </div>
+
+                      {canEditQuiz && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() =>
+                              setDraftQuestions((prev) => {
+                                const copy = [...prev];
+                                [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                                return copy;
+                              })
+                            }
+                            className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                            title="Move up"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === draftQuestions.length - 1}
+                            onClick={() =>
+                              setDraftQuestions((prev) => {
+                                const copy = [...prev];
+                                [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
+                                return copy;
+                              })
+                            }
+                            className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                            title="Move down"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                          {draftQuestions.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftQuestions((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <textarea
+                      rows={2}
+                      required
+                      disabled={!canEditQuiz}
+                      placeholder={`Write question #${idx + 1} prompt…`}
+                      value={dq.prompt}
+                      onChange={(e) =>
+                        setDraftQuestions((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, prompt: e.target.value } : item)),
+                        )
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                    />
+
+                    {/* Optional Image & English Listening Audio Attachments */}
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                      {canEditQuiz && (
+                        <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
+                          <ImageIcon className="h-3.5 w-3.5 text-blue-600" />
+                          <span>{uploadingKey === `${idx}-image` ? 'Uploading…' : dq.image_url ? 'Change Image' : 'Add Image'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => handleQuestionUpload(idx, 'image', e.target.files?.[0] || null)}
+                          />
+                        </label>
+                      )}
+                      {canEditQuiz && canAttachAudio && (
+                        <label className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1.5 font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer">
+                          <Headphones className="h-3.5 w-3.5" />
+                          <span>{uploadingKey === `${idx}-audio` ? 'Uploading…' : dq.audio_url ? 'Change Audio' : 'Add Listening Audio'}</span>
+                          <input
+                            type="file"
+                            accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.webm,.opus"
+                            className="hidden"
+                            onChange={(e) => handleQuestionUpload(idx, 'audio', e.target.files?.[0] || null)}
+                          />
+                        </label>
+                      )}
+                    </div>
+
+                    {(dq.image_url || dq.audio_url) && (
+                      <div className="flex flex-wrap items-center gap-3">
+                        {dq.image_url && (
+                          <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-1.5">
+                            <img
+                              src={dq.image_url}
+                              alt="Question attachment"
+                              onClick={() => onOpenZoom(dq.image_url!)}
+                              className="h-14 w-14 cursor-zoom-in rounded object-contain bg-slate-50"
+                            />
+                            {canEditQuiz && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraftQuestions((prev) =>
+                                    prev.map((item, i) => (i === idx ? { ...item, image_url: null } : item)),
+                                  )
+                                }
+                                className="text-[11px] font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {dq.audio_url && (
+                          <div className="flex flex-1 min-w-[220px] items-center gap-2 rounded-lg border border-teal-200 bg-white p-2">
+                            <audio controls preload="metadata" src={dq.audio_url} className="h-8 w-full" />
+                            {canEditQuiz && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraftQuestions((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, audio_url: null, audio_name: null } : item,
+                                    ),
+                                  )
+                                }
+                                className="text-[11px] font-semibold text-rose-600 hover:underline shrink-0 cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Answer Editor by Question Type */}
+                    {dq.answer_mode === 'mcq' ? (
+                      <div className="space-y-2 rounded-xl border border-indigo-200 bg-white p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-indigo-950">
+                            Choices (select circle for the correct answer)
+                          </span>
+                          {canEditQuiz && dq.mcq_options.length < 6 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftQuestions((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, mcq_options: [...item.mcq_options, ''] } : item,
+                                  ),
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                            >
+                              <Plus className="h-3 w-3" /> Add Choice
+                            </button>
+                          )}
+                        </div>
+                        <div className="space-y-1.5">
+                          {dq.mcq_options.map((opt, oIdx) => {
+                            const isCorrect = dq.correct_idx === oIdx;
+                            return (
+                              <div key={oIdx} className="flex items-center gap-2">
+                                <input
+                                  type="radio"
+                                  name={`quiz-mcq-${dq.id}`}
+                                  disabled={!canEditQuiz}
+                                  checked={isCorrect}
+                                  onChange={() =>
+                                    setDraftQuestions((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, correct_idx: oIdx } : item,
+                                      ),
+                                    )
+                                  }
+                                  className="h-4 w-4 accent-indigo-600 cursor-pointer shrink-0"
+                                />
+                                <span className="w-5 text-xs font-bold text-slate-500">
+                                  {String.fromCharCode(65 + oIdx)}.
+                                </span>
+                                <input
+                                  type="text"
+                                  disabled={!canEditQuiz}
+                                  placeholder={`Choice ${String.fromCharCode(65 + oIdx)}`}
+                                  value={opt}
+                                  onChange={(e) =>
+                                    setDraftQuestions((prev) =>
+                                      prev.map((item, i) => {
+                                        if (i !== idx) return item;
+                                        const nextOpts = [...item.mcq_options];
+                                        nextOpts[oIdx] = e.target.value;
+                                        return { ...item, mcq_options: nextOpts };
+                                      }),
+                                    )
+                                  }
+                                  className={`flex-1 rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none ${
+                                    isCorrect ? 'border-indigo-500 bg-indigo-50/40' : 'border-slate-300'
+                                  }`}
+                                />
+                                {canEditQuiz && dq.mcq_options.length > 2 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDraftQuestions((prev) =>
+                                        prev.map((item, i) => {
+                                          if (i !== idx) return item;
+                                          const nextOpts = item.mcq_options.filter((_, oi) => oi !== oIdx);
+                                          const nextCorrect =
+                                            item.correct_idx === oIdx
+                                              ? 0
+                                              : item.correct_idx > oIdx
+                                                ? item.correct_idx - 1
+                                                : item.correct_idx;
+                                          return {
+                                            ...item,
+                                            mcq_options: nextOpts,
+                                            correct_idx: nextCorrect,
+                                          };
+                                        }),
+                                      )
+                                    }
+                                    className="text-xs font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : dq.answer_mode === 'explanation' ? (
+                      <div className="space-y-1.5 rounded-xl border border-teal-200 bg-white p-3">
+                        <label className="block text-xs font-semibold text-teal-950">
+                          Model Explanation / Key Meaning (AI grades by meaning)
+                        </label>
+                        <textarea
+                          rows={2}
+                          disabled={!canEditQuiz}
+                          placeholder="e.g. Plants convert sunlight, water, and carbon dioxide into sugar and oxygen."
+                          value={dq.correct_answer}
+                          onChange={(e) =>
+                            setDraftQuestions((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, correct_answer: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-teal-600 focus:outline-none"
+                        />
+                      </div>
+                    ) : (
+                      <div className="space-y-1 rounded-xl border border-blue-200 bg-white p-3">
+                        <label className="block text-xs font-semibold text-blue-950">
+                          Accepted Answer(s) (comma-separated aliases, e.g. 9, nine)
+                        </label>
+                        <input
+                          type="text"
+                          disabled={!canEditQuiz}
+                          placeholder="e.g. 60, 60°, sixty"
+                          value={dq.correct_answer}
+                          onChange={(e) =>
+                            setDraftQuestions((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, correct_answer: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {canEditQuiz && (
+                <div className="space-y-3 border-t border-slate-200 pt-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDraftQuestions((prev) => [...prev, makeEmptyQuestion('mcq')])}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add MCQ Question
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDraftQuestions((prev) => [...prev, makeEmptyQuestion('short')])}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-100 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Short Answer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraftQuestions((prev) => [...prev, makeEmptyQuestion('explanation')])
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Explanation (AI)
+                    </button>
+                    {bankQuestions.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setBankPickerOpen((v) => !v)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Layers className="h-3.5 w-3.5 text-slate-600" />
+                        Add from Question Bank
+                      </button>
+                    )}
+                  </div>
+
+                  {bankPickerOpen && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <input
+                          type="search"
+                          placeholder="Search question bank…"
+                          value={bankSearch}
+                          onChange={(e) => setBankSearch(e.target.value)}
+                          className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setBankPickerOpen(false)}
+                          className="text-xs font-semibold text-slate-600 hover:underline cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                      <div className="max-h-48 space-y-1.5 overflow-y-auto">
+                        {filteredBankQuestions.slice(0, 25).map((bq) => (
+                          <button
+                            key={bq.id}
+                            type="button"
+                            onClick={() => handleImportFromBank(bq)}
+                            className="w-full flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs hover:border-teal-400 cursor-pointer"
+                          >
+                            <span className="truncate font-semibold text-slate-900">{bq.title}</span>
+                            <span className="shrink-0 text-[11px] font-semibold text-teal-700">
+                              {bq.answer_mode === 'mcq'
+                                ? 'MCQ'
+                                : bq.answer_mode === 'explanation'
+                                  ? 'Explanation'
+                                  : 'Short'}{' '}
+                              · +{bq.points} pts
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="submit"
+                      disabled={savingQuiz}
+                      className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-6 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Save className="h-4 w-4" />
+                      {savingQuiz
+                        ? 'Saving Quiz…'
+                        : selectedQuiz
+                          ? 'Save Quiz Changes'
+                          : qPublished
+                            ? 'Create & Publish Quiz'
+                            : 'Save Quiz Draft'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

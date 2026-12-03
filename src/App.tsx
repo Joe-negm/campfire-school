@@ -6,6 +6,7 @@ import {
   BookOpen,
   Building2,
   Calendar,
+  CheckSquare,
   ClipboardCheck,
   Eye,
   FileSpreadsheet,
@@ -33,6 +34,7 @@ import { GamesGalleryView } from './components/GamesGalleryView';
 import { MaterialsLessonsView } from './components/MaterialsLessonsView';
 import { MeasuringToolsModal } from './components/MeasuringToolsModal';
 import { MessagesModal } from './components/MessagesModal';
+import { QuizMakerView } from './components/QuizMakerView';
 import { QuizMarksAndReportsView } from './components/QuizMarksAndReportsView';
 import { ScheduleView } from './components/ScheduleView';
 import { SchoolAdminOwnerView } from './components/SchoolAdminOwnerView';
@@ -60,6 +62,7 @@ import type {
 
 type AppTab =
   | 'practice'
+  | 'quiz-maker'
   | 'challenges'
   | 'games'
   | 'materials'
@@ -109,6 +112,7 @@ function getTabsForRole(
       return [
         { id: 'schools', label: 'Schools', icon: <Building2 className="h-4 w-4" /> },
         { id: 'questions', label: 'Subjects & Bank', icon: <Layers className="h-4 w-4" /> },
+        { id: 'quiz-maker', label: 'Quiz Maker', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'teachers', label: 'Leadership & Staff', icon: <ShieldCheck className="h-4 w-4" /> },
         { id: 'classroom', label: 'Classes & Roster', icon: <Users className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
@@ -126,6 +130,7 @@ function getTabsForRole(
         { id: 'classroom', label: 'School Roster', icon: <Users className="h-4 w-4" /> },
         { id: 'teachers', label: 'Leadership & Staff', icon: <ShieldCheck className="h-4 w-4" /> },
         { id: 'questions', label: 'Subjects & Bank', icon: <Layers className="h-4 w-4" /> },
+        { id: 'quiz-maker', label: 'Quiz Maker', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
@@ -148,6 +153,7 @@ function getTabsForRole(
             ]
           : []),
         { id: 'questions', label: 'Topics & Bank', icon: <Layers className="h-4 w-4" /> },
+        { id: 'quiz-maker', label: 'Quiz Maker', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
@@ -160,6 +166,7 @@ function getTabsForRole(
     case 'student':
       return [
         { id: 'practice', label: 'Practice Arena', icon: <BookOpen className="h-4 w-4" /> },
+        { id: 'quiz-maker', label: 'Quizzes', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'challenges', label: '1v1 & Crossword', icon: <Swords className="h-4 w-4" /> },
         { id: 'games', label: 'Game Arcade', icon: <Gamepad2 className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
@@ -374,6 +381,10 @@ export default function App() {
         notify(`New course material added: ${ev.payload?.title || 'Material'}`, 'info');
       } else if (ev.type === 'games:updated' && ev.payload?.game?.title) {
         notify(`New HTML game deployed: ${ev.payload.game.title}`, 'info');
+      } else if (ev.type === 'quizzes:updated') {
+        if (currentUser.role === 'student') {
+          notify('Quizzes updated by your teacher.', 'info');
+        }
       }
     });
     return () => disconnect();
@@ -571,6 +582,22 @@ export default function App() {
               setActiveTab('challenges');
               setSoloCwTrigger((n) => n + 1);
             }}
+            onNotify={notify}
+          />
+        );
+      case 'quiz-maker':
+        return (
+          <QuizMakerView
+            currentUser={effectiveUser}
+            classes={classes}
+            departments={departments}
+            subjects={subjects}
+            topics={topics}
+            users={users}
+            bankQuestions={questions}
+            realtimeTick={realtimeTick}
+            readOnly={isReadOnlyStaffView}
+            onOpenZoom={(url) => setZoomImageUrl(url)}
             onNotify={notify}
           />
         );
