@@ -52,6 +52,7 @@ interface DraftQuizQuestion {
   mcq_options: string[];
   correct_idx: number;
   correct_answer: string;
+  standardsText: string;
   image_url: string | null;
   audio_url: string | null;
   audio_name: string | null;
@@ -66,6 +67,7 @@ function makeEmptyQuestion(mode: 'mcq' | 'short' | 'explanation'): DraftQuizQues
     mcq_options: ['', '', '', ''],
     correct_idx: 0,
     correct_answer: '',
+    standardsText: '',
     image_url: null,
     audio_url: null,
     audio_name: null,
@@ -73,6 +75,7 @@ function makeEmptyQuestion(mode: 'mcq' | 'short' | 'explanation'): DraftQuizQues
 }
 
 function quizQuestionToDraft(q: QuizQuestion): DraftQuizQuestion {
+  const standardsText = Array.isArray(q.standards) ? q.standards.join(', ') : '';
   if (q.answer_mode === 'mcq') {
     const opts = q.mcq_options && q.mcq_options.length >= 2 ? [...q.mcq_options] : ['', '', '', ''];
     const foundIdx = opts.findIndex(
@@ -86,6 +89,7 @@ function quizQuestionToDraft(q: QuizQuestion): DraftQuizQuestion {
       mcq_options: opts,
       correct_idx: foundIdx >= 0 ? foundIdx : 0,
       correct_answer: q.correct_answer || '',
+      standardsText,
       image_url: q.image_url ?? null,
       audio_url: q.audio_url ?? null,
       audio_name: q.audio_name ?? null,
@@ -99,6 +103,7 @@ function quizQuestionToDraft(q: QuizQuestion): DraftQuizQuestion {
     mcq_options: ['', '', '', ''],
     correct_idx: 0,
     correct_answer: q.correct_answer || '',
+    standardsText,
     image_url: q.image_url ?? null,
     audio_url: q.audio_url ?? null,
     audio_name: q.audio_name ?? null,
@@ -763,6 +768,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         mcq_options: opts,
         correct_idx: cIdx,
         correct_answer: mode === 'mcq' ? opts[cIdx] || '' : shortVal,
+        standardsText: Array.isArray(bq.standards) ? bq.standards.join(', ') : '',
         image_url: bq.image_url || null,
         audio_url: bq.audio_url || null,
         audio_name: bq.audio_name || null,
@@ -790,6 +796,14 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         onNotify(`Question #${i + 1} needs question text.`, 'error');
         return;
       }
+      const parsedStandards = Array.from(
+        new Set(
+          (dq.standardsText || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        ),
+      );
       if (dq.answer_mode === 'mcq') {
         const cleanOpts = Array.from(new Set(dq.mcq_options.map((o) => o.trim()).filter(Boolean)));
         const chosen = (dq.mcq_options[dq.correct_idx] || '').trim();
@@ -808,6 +822,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
           points: Math.max(0.5, Number(dq.points) || 1),
           mcq_options: cleanOpts,
           correct_answer: chosen,
+          ...(parsedStandards.length > 0 ? { standards: parsedStandards } : {}),
           image_url: dq.image_url,
           audio_url: dq.audio_url,
           audio_name: dq.audio_name,
@@ -828,6 +843,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
           answer_mode: dq.answer_mode,
           points: Math.max(0.5, Number(dq.points) || 1),
           correct_answer: dq.correct_answer.trim(),
+          ...(parsedStandards.length > 0 ? { standards: parsedStandards } : {}),
           image_url: dq.image_url,
           audio_url: dq.audio_url,
           audio_name: dq.audio_name,
@@ -1616,6 +1632,26 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         />
                       </div>
                     )}
+
+                    <div className="pt-1">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        Standards (Optional — 1 or more, comma-separated, e.g. 5.NF.A.1, RL.5.2)
+                      </label>
+                      <input
+                        type="text"
+                        disabled={!canEditQuiz}
+                        placeholder="e.g. 5.NF.A.1, MP.2"
+                        value={dq.standardsText}
+                        onChange={(e) =>
+                          setDraftQuestions((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, standardsText: e.target.value } : item,
+                            ),
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
                   </div>
                 ))}
               </div>

@@ -44,7 +44,8 @@ export function drawCertificatePDF(cert: WeeklyCertificate, allCerts: WeeklyCert
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
-  const tied = allCerts.some((x) => x.id !== cert.id && x.week_start === cert.week_start && x.rank === cert.rank);
+  const isCustom = cert.certificate_type === 'custom' || cert.rank <= 0;
+  const tied = !isCustom && allCerts.some((x) => x.id !== cert.id && x.week_start === cert.week_start && x.rank === cert.rank);
 
   doc.setDrawColor(15, 41, 66);
   doc.setLineWidth(3);
@@ -61,7 +62,9 @@ export function drawCertificatePDF(cert: WeeklyCertificate, allCerts: WeeklyCert
 
   doc.setFontSize(26);
   doc.setTextColor(15, 41, 66);
-  doc.text('Certificate of Achievement', W / 2, 48, { align: 'center' });
+  doc.text(isCustom ? cert.title || 'Certificate of Achievement' : 'Certificate of Achievement', W / 2, 48, {
+    align: 'center',
+  });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(12);
@@ -70,57 +73,81 @@ export function drawCertificatePDF(cert: WeeklyCertificate, allCerts: WeeklyCert
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(28);
-  doc.setTextColor(29, 78, 216);
+  doc.setTextColor(13, 148, 136);
   doc.text(cert.student_name, W / 2, 92, { align: 'center' });
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(12);
-  doc.setTextColor(30, 41, 59);
-  doc.text(
-    `For earning ${tied ? 'shared ' : ''}${placeWord(cert.rank)} place in the weekly math challenge`,
-    W / 2,
-    112,
-    { align: 'center' },
-  );
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(15);
-  doc.setTextColor(217, 119, 6);
-  doc.text(`${cert.questions_solved} questions solved`, W / 2, 128, { align: 'center' });
-
-  if (cert.school_name) {
+  if (isCustom) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(11);
-    doc.setTextColor(100, 116, 139);
-    doc.text(cert.school_name, W / 2, 142, { align: 'center' });
+    doc.setFontSize(13);
+    doc.setTextColor(30, 41, 59);
+    const reasonText = cert.reason || 'For outstanding dedication, effort, and academic progress.';
+    const wrapped = doc.splitTextToSize(reasonText, W - 80);
+    doc.text(wrapped, W / 2, 112, { align: 'center' });
+
+    if (cert.school_name) {
+      doc.setFontSize(11);
+      doc.setTextColor(100, 116, 139);
+      doc.text(cert.school_name, W / 2, 142, { align: 'center' });
+    }
+
+    doc.setFontSize(10);
+    doc.text(`Awarded on ${new Date(cert.week_start).toLocaleDateString()}`, W / 2, 158, {
+      align: 'center',
+    });
+  } else {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(12);
+    doc.setTextColor(30, 41, 59);
+    doc.text(
+      `For earning ${tied ? 'shared ' : ''}${placeWord(cert.rank)} place in the weekly challenge`,
+      W / 2,
+      112,
+      { align: 'center' },
+    );
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(15);
+    doc.setTextColor(217, 119, 6);
+    doc.text(`${cert.questions_solved} questions solved`, W / 2, 128, { align: 'center' });
+
+    if (cert.school_name) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(11);
+      doc.setTextColor(100, 116, 139);
+      doc.text(cert.school_name, W / 2, 142, { align: 'center' });
+    }
+
+    doc.setFontSize(10);
+    doc.text(
+      `Week of ${new Date(cert.week_start).toLocaleDateString()} – ${new Date(cert.week_end).toLocaleDateString()}`,
+      W / 2,
+      158,
+      { align: 'center' },
+    );
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(48);
+    doc.setTextColor(245, 158, 11);
+    doc.text(`#${cert.rank}`, 32, 128);
   }
-
-  doc.setFontSize(10);
-  doc.text(
-    `Week of ${new Date(cert.week_start).toLocaleDateString()} – ${new Date(cert.week_end).toLocaleDateString()}`,
-    W / 2,
-    158,
-    { align: 'center' },
-  );
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(48);
-  doc.setTextColor(245, 158, 11);
-  doc.text(`#${cert.rank}`, 32, 128);
 
   doc.setDrawColor(30, 41, 59);
   doc.setLineWidth(0.3);
-  doc.line(W - 80, H - 32, W - 20, H - 32);
+  doc.line(W - 85, H - 32, W - 20, H - 32);
 
   doc.setFont('helvetica', 'italic');
   doc.setFontSize(10);
   doc.setTextColor(100, 116, 139);
-  doc.text('Platform Owner', W - 50, H - 27, { align: 'center' });
+  doc.text(cert.awarded_by_name || 'Platform Owner', W - 52.5, H - 27, { align: 'center' });
   doc.setFont('helvetica', 'normal');
-  doc.text(new Date(cert.generated_at).toLocaleDateString(), W - 50, H - 22, { align: 'center' });
+  doc.text(new Date(cert.generated_at).toLocaleDateString(), W - 52.5, H - 22, { align: 'center' });
 
   const safe = cert.student_name.replace(/[^a-zA-Z0-9]/g, '-');
-  doc.save(`certificate-${safe}-rank${cert.rank}-${cert.week_start}.pdf`);
+  doc.save(
+    isCustom
+      ? `certificate-${safe}-${cert.week_start}.pdf`
+      : `certificate-${safe}-rank${cert.rank}-${cert.week_start}.pdf`,
+  );
 }
 
 export function exportClassDashboardExcel(students: UserProfile[], schoolName?: string): void {

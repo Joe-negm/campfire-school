@@ -1,33 +1,57 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Award, Download, RefreshCw, Search, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Award, Download, Film, Image as ImageIcon, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { apiRequest, uploadFile } from '../lib/api';
 import { assignPlaces, drawCertificatePDF, placeWord } from '../lib/ranking';
-import type { FeedPost, UserProfile, WeeklyCertificate } from '../types';
+import type { FeedMediaItem, FeedPost, SchoolClass, UserProfile, WeeklyCertificate } from '../types';
 
 interface CommunityViewsProps {
   tab: 'feed' | 'certificates' | 'leaderboard' | 'class-leaderboard';
   currentUser: UserProfile;
   users: UserProfile[];
+  classes?: SchoolClass[];
+  realtimeTick?: number;
   readOnly?: boolean;
   onOpenZoom: (url: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
+const CERTIFICATE_PRESETS = [
+  'Certificate of Achievement',
+  'Academic Excellence Award',
+  'Most Improved Student',
+  'Problem Solving Champion',
+  'Reading & Listening Star',
+  'Outstanding Classroom Effort',
+];
+
 export const CommunityViews: React.FC<CommunityViewsProps> = ({
   tab,
   currentUser,
   users,
+  classes = [],
+  realtimeTick = 0,
   readOnly = false,
   onOpenZoom,
   onNotify,
 }) => {
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [postContent, setPostContent] = useState('');
-  const [postFile, setPostFile] = useState<File | null>(null);
+  const [pendingMedia, setPendingMedia] = useState<FeedMediaItem[]>([]);
+  const [uploadingFeedMedia, setUploadingFeedMedia] = useState(false);
   const [posting, setPosting] = useState(false);
+  const feedMediaInputRef = useRef<HTMLInputElement>(null);
 
   const [certs, setCerts] = useState<WeeklyCertificate[]>([]);
   const [search, setSearch] = useState('');
+
+  // Teacher / Admin / Owner Custom Certificate Builder State
+  const [certClassFilter, setCertClassFilter] = useState('all');
+  const [certStudentIds, setCertStudentIds] = useState<string[]>([]);
+  const [certTitle, setCertTitle] = useState('Certificate of Achievement');
+  const [certReason, setCertReason] = useState('');
+  const [certDate, setCertDate] = useState(new Date().toISOString().slice(0, 10));
+  const [issuingCert, setIssuingCert] = useState(false);
+  const [confirmDeleteCertId, setConfirmDeleteCertId] = useState<string | null>(null);
 
   const loadFeed = useCallback(async () => {
     try {
@@ -50,35 +74,70 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   useEffect(() => {
     if (tab === 'feed') loadFeed();
     if (tab === 'certificates') loadCerts();
-  }, [loadCerts, loadFeed, tab]);
+  }, [loadCerts, loadFeed, tab, realtimeTick]);
+
+  const accessibleStudents = useMemo(() => {
+    return users
+      .filter((u) => {
+        if (u.role !== 'student') return false;
+        if (currentUser.role === 'owner') return true;
+        if (currentUser.school_id && u.school_id && u.school_id !== currentUser.school_id) return false;
+        return true;
+      })
+      .sort((a, b) => a.full_name.localeCompare(b.full_name));
+  }, [currentUser, users]);
+
+  const filteredCertStudents = useMemo(() => {
+    return accessibleStudents.filter((s) => certClassFilter === 'all' || s.class_id === certClassFilter);
+  }, [accessibleStudents, certClassFilter]);
 
   if (tab === 'feed') {
-    const myPostsCount = posts.filter((p) => p.author_id === currentUser.id).length;
-    const credits =
-      currentUser.role === 'student'
-        ? Math.floor((currentUser.questions_solved || 0) / 10) - myPostsCount
-        : 1;
-    const canPost = currentUser.role !== 'student' || credits > 0;
+    const handleFeedFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = Array.from(e.target.files || []);
+      if (files.length === 0) return;
+      setUploadingFeedMedia(true);
+      try {
+        const added: FeedMediaItem[] = [];
+        for (const file of files) {
+          const uploaded = await uploadFile(file);
+          const isVideo =
+            file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name);
+          added.push({
+            kind: isVideo ? 'video' : 'image',
+            url: uploaded.url,
+            name: file.name,
+          });
+        }
+        setPendingMedia((prev) => [...prev, ...added].slice(0, 8));
+      } catch (err: any) {
+        onNotify(err.message || 'Could not upload media.', 'error');
+      } finally {
+        setUploadingFeedMedia(false);
+        if (feedMediaInputRef.current) feedMediaInputRef.current.value = '';
+      }
+    };
 
     const handleCreatePost = async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!postContent.trim() && !postFile) {
-        onNotify('Add text or an image.', 'error');
+      if (!postContent.trim() && pendingMedia.length === 0) {
+        onNotify('Add text, an image, or a video.', 'error');
         return;
       }
       setPosting(true);
       try {
-        let imageUrl: string | null = null;
-        if (postFile) {
-          const uploaded = await uploadFile(postFile);
-          imageUrl = uploaded.url;
-        }
+        const firstImage = pendingMedia.find((m) => m.kind === 'image')?.url || null;
+        const firstVideo = pendingMedia.find((m) => m.kind === 'video')?.url || null;
         await apiRequest('/api/posts', {
           method: 'POST',
-          body: JSON.stringify({ content: postContent.trim() || null, image_url: imageUrl }),
+          body: JSON.stringify({
+            content: postContent.trim() || null,
+            image_url: firstImage,
+            video_url: firstVideo,
+            media: pendingMedia,
+          }),
         });
         setPostContent('');
-        setPostFile(null);
+        setPendingMedia([]);
         onNotify('Posted to Campfire Feed!', 'success');
         await loadFeed();
       } catch (err: any) {
@@ -93,45 +152,87 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         <div>
           <h2 className="text-2xl font-bold text-slate-900">Campfire Feed</h2>
           <p className="mt-0.5 text-sm text-slate-600">
-            Celebrate classroom milestones! Students earn 1 post for every 10 questions solved.
+            Share classroom updates, photos, and videos with your school community.
           </p>
         </div>
 
         {!readOnly && (
-        <form onSubmit={handleCreatePost} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <form onSubmit={handleCreatePost} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
             <h3 className="text-base font-bold text-slate-900">Share an Update</h3>
-            {currentUser.role === 'student' && (
-              <span className="text-xs font-semibold text-blue-700">
-                {credits > 0
-                  ? `${credits} post(s) available`
-                  : `Solve ${10 - ((currentUser.questions_solved || 0) % 10)} more question(s) to unlock a post`}
-              </span>
-            )}
-          </div>
-          <textarea
-            rows={3}
-            placeholder="Share a math insight or milestone…"
-            value={postContent}
-            onChange={(e) => setPostContent(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-          />
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => setPostFile(e.target.files?.[0] || null)}
-              className="text-xs text-slate-600"
+            <textarea
+              rows={3}
+              placeholder="Write an update, share a project, or celebrate a class win…"
+              value={postContent}
+              onChange={(e) => setPostContent(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
             />
-            <button
-              type="submit"
-              disabled={!canPost || posting}
-              className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
-            >
-              {posting ? 'Posting…' : 'Publish Post'}
-            </button>
-          </div>
-        </form>
+
+            {pendingMedia.length > 0 && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {pendingMedia.map((m, idx) => (
+                  <div key={idx} className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2">
+                    <button
+                      type="button"
+                      onClick={() => setPendingMedia((prev) => prev.filter((_, i) => i !== idx))}
+                      className="absolute right-3 top-3 z-10 rounded-full bg-slate-900/75 p-1 text-white hover:bg-rose-600 cursor-pointer"
+                      aria-label="Remove media"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                    {m.kind === 'video' ? (
+                      <video
+                        controls
+                        playsInline
+                        preload="metadata"
+                        src={m.url}
+                        className="max-h-52 w-full rounded-lg bg-slate-950"
+                      />
+                    ) : (
+                      <img
+                        src={m.url}
+                        alt={m.name || 'Preview'}
+                        referrerPolicy="no-referrer"
+                        className="max-h-52 w-full rounded-lg object-contain"
+                      />
+                    )}
+                    {m.name && (
+                      <p className="mt-1 truncate text-[11px] font-medium text-slate-600">{m.name}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={feedMediaInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*,video/*,.mp4,.webm,.mov,.m4v"
+                  onChange={handleFeedFiles}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingFeedMedia}
+                  onClick={() => feedMediaInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <ImageIcon className="h-3.5 w-3.5 text-teal-600" />
+                  <Film className="h-3.5 w-3.5 text-indigo-600" />
+                  {uploadingFeedMedia ? 'Uploading media…' : 'Add Images / Videos'}
+                </button>
+              </div>
+              <button
+                type="submit"
+                disabled={posting || uploadingFeedMedia || (!postContent.trim() && pendingMedia.length === 0)}
+                className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+              >
+                {posting ? 'Posting…' : 'Publish Post'}
+              </button>
+            </div>
+          </form>
         )}
 
         <div className="space-y-4">
@@ -144,6 +245,13 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
               const canDelete =
                 !readOnly &&
                 (['owner', 'admin', 'teacher'].includes(currentUser.role) || p.author_id === currentUser.id);
+              const mediaList: FeedMediaItem[] =
+                p.media && p.media.length > 0
+                  ? p.media
+                  : [
+                      ...(p.image_url ? [{ kind: 'image' as const, url: p.image_url }] : []),
+                      ...(p.video_url ? [{ kind: 'video' as const, url: p.video_url }] : []),
+                    ];
               return (
                 <article key={p.id} className="rounded-xl border border-slate-200 bg-white p-5">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -161,7 +269,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                           await apiRequest(`/api/posts/${p.id}`, { method: 'DELETE' });
                           await loadFeed();
                         }}
-                        className="text-slate-400 hover:text-rose-600"
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
                         aria-label="Delete post"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -169,14 +277,34 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                     )}
                   </div>
                   {p.content && <p className="mt-3 whitespace-pre-wrap text-sm text-slate-800">{p.content}</p>}
-                  {p.image_url && (
-                    <img
-                      src={p.image_url}
-                      alt="Feed attachment"
-                      referrerPolicy="no-referrer"
-                      onClick={() => onOpenZoom(p.image_url!)}
-                      className="mt-3 max-h-80 cursor-zoom-in rounded-lg object-contain"
-                    />
+                  {mediaList.length > 0 && (
+                    <div
+                      className={`mt-3 grid gap-3 ${
+                        mediaList.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1'
+                      }`}
+                    >
+                      {mediaList.map((m, idx) =>
+                        m.kind === 'video' ? (
+                          <video
+                            key={idx}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            src={m.url}
+                            className="max-h-96 w-full rounded-lg bg-slate-950"
+                          />
+                        ) : (
+                          <img
+                            key={idx}
+                            src={m.url}
+                            alt={m.name || 'Feed attachment'}
+                            referrerPolicy="no-referrer"
+                            onClick={() => onOpenZoom(m.url)}
+                            className="max-h-80 w-full cursor-zoom-in rounded-lg bg-slate-50 object-contain"
+                          />
+                        ),
+                      )}
+                    </div>
                   )}
                 </article>
               );
@@ -188,74 +316,312 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   }
 
   if (tab === 'certificates') {
-    const canGenerate = !readOnly && (currentUser.role === 'owner' || currentUser.role === 'admin');
+    const canGenerateWeekly = !readOnly && (currentUser.role === 'owner' || currentUser.role === 'admin');
+    const canIssueCustom =
+      !readOnly && (currentUser.role === 'owner' || currentUser.role === 'admin' || currentUser.role === 'teacher');
+
+    const handleIssueCertificate = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (certStudentIds.length === 0) {
+        onNotify('Select at least one student first.', 'error');
+        return;
+      }
+      setIssuingCert(true);
+      try {
+        const res = await apiRequest<{ created: number; certificates: WeeklyCertificate[] }>(
+          '/api/certificates/issue',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              student_ids: certStudentIds,
+              title: certTitle.trim() || 'Certificate of Achievement',
+              reason: certReason.trim(),
+              award_date: certDate,
+            }),
+          },
+        );
+        onNotify(
+          `Generated ${res.created} certificate(s)! You can download the PDF right below.`,
+          'success',
+        );
+        setCertStudentIds([]);
+        setCertReason('');
+        await loadCerts();
+      } catch (err: any) {
+        onNotify(err.message || 'Could not generate certificate.', 'error');
+      } finally {
+        setIssuingCert(false);
+      }
+    };
+
+    const toggleStudentForCert = (sid: string) => {
+      setCertStudentIds((prev) => (prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]));
+    };
+
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-2xl font-bold text-slate-900">Weekly Achievement Certificates</h2>
+            <h2 className="text-2xl font-bold text-slate-900">Student Certificates</h2>
             <p className="mt-0.5 text-sm text-slate-600">
-              Celebrating the top 3 students by questions solved with downloadable PDF certificates.
+              Teachers, Admins, and Owners can generate custom PDF certificates for any student at any time.
             </p>
           </div>
-          {canGenerate && (
+          {canGenerateWeekly && (
             <button
               type="button"
               onClick={async () => {
                 const res = await apiRequest<{ created: number }>('/api/certificates/generate', {
                   method: 'POST',
                 });
-                onNotify(`Generated ${res.created} certificate(s).`, 'success');
+                onNotify(`Generated ${res.created} weekly top-3 certificate(s).`, 'success');
                 await loadCerts();
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              Generate Weekly Batch
+              Generate Weekly Top-3 Batch
             </button>
           )}
         </div>
+
+        {canIssueCustom && (
+          <form onSubmit={handleIssueCertificate} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Generate Student Certificate</h3>
+                <p className="text-xs text-slate-500">
+                  Award a downloadable PDF certificate to one or multiple students right away.
+                </p>
+              </div>
+              {filteredCertStudents.length > 0 && (
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setCertStudentIds(filteredCertStudents.map((s) => s.id))}
+                    className="font-semibold text-teal-700 hover:underline cursor-pointer"
+                  >
+                    Select All ({filteredCertStudents.length})
+                  </button>
+                  {certStudentIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCertStudentIds([])}
+                      className="font-semibold text-slate-500 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Filter Class</label>
+                <select
+                  value={certClassFilter}
+                  onChange={(e) => setCertClassFilter(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="all">All My Students ({accessibleStudents.length})</option>
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Certificate Title</label>
+                <input
+                  type="text"
+                  list="certificate-title-presets"
+                  value={certTitle}
+                  onChange={(e) => setCertTitle(e.target.value)}
+                  placeholder="Certificate of Achievement"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <datalist id="certificate-title-presets">
+                  {CERTIFICATE_PRESETS.map((preset) => (
+                    <option key={preset} value={preset} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Award Date</label>
+                <input
+                  type="date"
+                  value={certDate}
+                  onChange={(e) => setCertDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Select Student(s) ({certStudentIds.length} selected)
+              </label>
+              {filteredCertStudents.length === 0 ? (
+                <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                  No students found in this filter.
+                </p>
+              ) : (
+                <div className="grid max-h-40 gap-2 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {filteredCertStudents.map((st) => {
+                    const checked = certStudentIds.includes(st.id);
+                    const clsName = classes.find((c) => c.id === st.class_id)?.name;
+                    return (
+                      <label
+                        key={st.id}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs cursor-pointer transition ${
+                          checked
+                            ? 'border-teal-500 bg-teal-50 font-semibold text-teal-950'
+                            : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleStudentForCert(st.id)}
+                          className="accent-teal-600"
+                        />
+                        <span className="truncate">
+                          {st.full_name}
+                          {clsName ? ` (${clsName})` : ''}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="flex-1">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Achievement Note / Reason
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. For mastering fractions and showing great teamwork in class"
+                  value={certReason}
+                  onChange={(e) => setCertReason(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={issuingCert || certStudentIds.length === 0}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {issuingCert ? 'Generating…' : 'Generate Certificate'}
+              </button>
+            </div>
+          </form>
+        )}
 
         {certs.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
             <Award className="mx-auto h-10 w-10 text-amber-500" />
             <p className="mt-3 text-sm font-semibold text-slate-800">No certificates issued yet</p>
             <p className="mt-1 text-xs text-slate-500">
-              Platform Owners and School Admins can generate weekly certificates once students start solving questions.
+              Use the generator above to award certificates to any student anytime.
             </p>
           </div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {certs.map((c) => (
-              <div
-                key={c.id}
-                className={`flex flex-col justify-between rounded-xl border bg-white p-5 ${
-                  c.rank === 1 ? 'border-amber-300' : 'border-slate-200'
-                }`}
-              >
-                <div>
-                  <p className="text-xs font-semibold text-amber-700">
-                    Rank #{c.rank} · {placeWord(c.rank)} Place
-                  </p>
-                  <h3 className="mt-1 text-lg font-bold text-slate-900">{c.student_name}</h3>
-                  <p className="text-xs text-slate-500">{c.school_name}</p>
-                  <p className="mt-2 font-mono-num text-sm font-bold text-blue-700">
-                    {c.questions_solved} questions solved
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Week of {c.week_start} – {c.week_end}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => drawCertificatePDF(c, certs)}
-                  className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+            {certs.map((c) => {
+              const isCustom = c.certificate_type === 'custom' || c.rank <= 0;
+              const canDeleteCert =
+                !readOnly &&
+                (currentUser.role === 'owner' ||
+                  currentUser.role === 'admin' ||
+                  (currentUser.role === 'teacher' && c.awarded_by === currentUser.id));
+              return (
+                <div
+                  key={c.id}
+                  className={`flex flex-col justify-between rounded-xl border bg-white p-5 ${
+                    c.rank === 1 || isCustom ? 'border-amber-300' : 'border-slate-200'
+                  }`}
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  Download PDF Certificate
-                </button>
-              </div>
-            ))}
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs font-semibold text-amber-700">
+                        {isCustom
+                          ? c.title || 'Certificate of Achievement'
+                          : `Rank #${c.rank} · ${placeWord(c.rank)} Place`}
+                      </p>
+                      {canDeleteCert && (
+                        confirmDeleteCertId === c.id ? (
+                          <div className="flex items-center gap-1.5 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await apiRequest(`/api/certificates/${c.id}`, { method: 'DELETE' });
+                                setConfirmDeleteCertId(null);
+                                onNotify('Certificate removed.', 'info');
+                                await loadCerts();
+                              }}
+                              className="font-bold text-rose-600 hover:underline cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteCertId(null)}
+                              className="text-slate-500 hover:underline cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteCertId(c.id)}
+                            className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                            aria-label="Delete certificate"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )
+                      )}
+                    </div>
+                    <h3 className="mt-1 text-lg font-bold text-slate-900">{c.student_name}</h3>
+                    <p className="text-xs text-slate-500">{c.school_name}</p>
+                    {isCustom ? (
+                      <>
+                        <p className="mt-2 text-xs text-slate-700">
+                          {c.reason || 'For outstanding dedication and academic progress.'}
+                        </p>
+                        <p className="mt-2 text-[11px] text-slate-500">
+                          Awarded by {c.awarded_by_name || 'Teacher'} · {c.week_start}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="mt-2 tabular-nums text-sm font-bold text-teal-700">
+                          {c.questions_solved} questions solved
+                        </p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Week of {c.week_start} – {c.week_end}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => drawCertificatePDF(c, certs)}
+                    className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download PDF Certificate
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -318,7 +684,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
               </p>
               <h3 className="mt-1 text-lg font-bold text-slate-900">{s.full_name}</h3>
               <p className="text-xs text-slate-500">{s.school_name || 'School'}</p>
-              <p className="mt-3 font-mono-num text-2xl font-bold text-blue-700">{s.score} pts</p>
+              <p className="mt-3 tabular-nums text-2xl font-bold text-teal-700">{s.score} pts</p>
               <p className="text-xs text-slate-500 tabular-nums">{s.questions_solved} solved</p>
             </div>
           ))}
@@ -348,18 +714,18 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                 filtered.map((s) => {
                   const isMe = s.id === currentUser.id;
                   return (
-                    <tr key={s.id} className={isMe ? 'bg-blue-50/70' : 'hover:bg-slate-50'}>
-                      <td className="px-3 py-2.5 font-mono-num font-bold">
+                    <tr key={s.id} className={isMe ? 'bg-teal-50/70' : 'hover:bg-slate-50'}>
+                      <td className="px-3 py-2.5 tabular-nums font-bold">
                         #{s.rank}
                         {s.tied && <span className="ml-1 text-xs font-normal text-amber-700">(tied)</span>}
                       </td>
                       <td className="px-3 py-2.5 font-medium text-slate-900">
                         {s.full_name}
-                        {isMe && <span className="ml-2 text-xs font-semibold text-blue-700">(You)</span>}
+                        {isMe && <span className="ml-2 text-xs font-semibold text-teal-700">(You)</span>}
                       </td>
                       <td className="px-3 py-2.5 text-xs text-slate-600">{s.school_name || '—'}</td>
-                      <td className="px-3 py-2.5 font-mono-num">{s.questions_solved}</td>
-                      <td className="px-3 py-2.5 font-mono-num font-bold text-blue-700">{s.score} pts</td>
+                      <td className="px-3 py-2.5 tabular-nums">{s.questions_solved}</td>
+                      <td className="px-3 py-2.5 tabular-nums font-bold text-teal-700">{s.score} pts</td>
                     </tr>
                   );
                 })

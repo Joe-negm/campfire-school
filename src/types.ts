@@ -85,6 +85,7 @@ export interface MathQuestion {
   require_multi?: boolean;
   answer_mode?: 'short' | 'explanation' | 'mcq';
   mcq_options?: string[];
+  standards?: string[];
   answer_groups?: AnswerGroup[];
   created_by?: string | null;
   created_by_name?: string | null;
@@ -210,6 +211,7 @@ export interface QuizQuestion {
   points: number;
   mcq_options?: string[];
   correct_answer?: string;
+  standards?: string[];
   image_url?: string | null;
   audio_url?: string | null;
   audio_name?: string | null;
@@ -262,6 +264,12 @@ export interface QuizMark {
   ai_feedback?: string | null;
 }
 
+export interface FeedMediaItem {
+  kind: 'image' | 'video';
+  url: string;
+  name?: string;
+}
+
 export interface FeedPost {
   id: string;
   author_id: string;
@@ -269,7 +277,15 @@ export interface FeedPost {
   author_role: UserRole;
   content: string | null;
   image_url: string | null;
+  video_url?: string | null;
+  media?: FeedMediaItem[];
   created_at: string;
+}
+
+export interface MessageAttachment {
+  kind: 'image' | 'pdf' | 'ppt' | 'file' | 'link';
+  url: string;
+  name?: string;
 }
 
 export interface DirectMessage {
@@ -279,6 +295,7 @@ export interface DirectMessage {
   sender_role: UserRole;
   recipient_id: string;
   body: string;
+  attachments?: MessageAttachment[];
   read: boolean;
   created_at: string;
 }
@@ -322,6 +339,11 @@ export interface CrosswordChallenge {
 
 export interface WeeklyCertificate {
   id: string;
+  certificate_type?: 'weekly' | 'custom';
+  title?: string;
+  reason?: string;
+  awarded_by?: string | null;
+  awarded_by_name?: string | null;
   week_start: string;
   week_end: string;
   student_id: string;
@@ -330,6 +352,31 @@ export interface WeeklyCertificate {
   rank: number;
   questions_solved: number;
   generated_at: string;
+}
+
+export interface StandardsAssessmentQuestion {
+  id: string;
+  label: string;
+  prompt?: string;
+  max_mark: number;
+  standards: string[];
+}
+
+export interface StandardsAssessment {
+  id: string;
+  teacher_id: string;
+  teacher_name?: string;
+  title: string;
+  subject_id?: string | null;
+  subject_name?: string;
+  class_id?: string | null;
+  class_name?: string;
+  assessment_date: string;
+  source_quiz_id?: string | null;
+  questions: StandardsAssessmentQuestion[];
+  scores: Record<string, Record<string, number | null>>;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface StudentNote {

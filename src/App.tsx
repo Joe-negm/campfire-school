@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Sparkles,
   Swords,
+  TrendingUp,
   Trophy,
   UserPlus,
   Users,
@@ -30,6 +31,7 @@ import { AttendanceView } from './components/AttendanceView';
 import { AuthScreen } from './components/AuthScreen';
 import { ChallengesView } from './components/ChallengesView';
 import { CommunityViews } from './components/CommunityViews';
+import { DataAnalysisView } from './components/DataAnalysisView';
 import { GamesGalleryView } from './components/GamesGalleryView';
 import { MaterialsLessonsView } from './components/MaterialsLessonsView';
 import { MeasuringToolsModal } from './components/MeasuringToolsModal';
@@ -69,6 +71,7 @@ type AppTab =
   | 'attendance'
   | 'marks'
   | 'reports'
+  | 'data-analysis'
   | 'parent-progress'
   | 'classroom'
   | 'schedule'
@@ -120,6 +123,7 @@ function getTabsForRole(
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
         { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
         { id: 'reports', label: 'Reports & AI', icon: <BarChart3 className="h-4 w-4" /> },
+        { id: 'data-analysis', label: 'Data Analysis', icon: <TrendingUp className="h-4 w-4" /> },
         { id: 'games', label: 'HTML Games', icon: <Gamepad2 className="h-4 w-4" /> },
         { id: 'feed', label: 'Campfire Feed', icon: <Sparkles className="h-4 w-4" /> },
         { id: 'certificates', label: 'Certificates', icon: <Award className="h-4 w-4" /> },
@@ -136,6 +140,7 @@ function getTabsForRole(
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
         { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
         { id: 'reports', label: 'Reports & AI', icon: <BarChart3 className="h-4 w-4" /> },
+        { id: 'data-analysis', label: 'Data Analysis', icon: <TrendingUp className="h-4 w-4" /> },
         { id: 'feed', label: 'Campfire Feed', icon: <Sparkles className="h-4 w-4" /> },
         { id: 'certificates', label: 'Certificates', icon: <Award className="h-4 w-4" /> },
         { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-4 w-4" /> },
@@ -159,6 +164,7 @@ function getTabsForRole(
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
         { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
         { id: 'reports', label: 'Reports & AI', icon: <BarChart3 className="h-4 w-4" /> },
+        { id: 'data-analysis', label: 'Data Analysis', icon: <TrendingUp className="h-4 w-4" /> },
         { id: 'feed', label: 'Campfire Feed', icon: <Sparkles className="h-4 w-4" /> },
         { id: 'certificates', label: 'Certificates', icon: <Award className="h-4 w-4" /> },
         { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-4 w-4" /> },
@@ -667,6 +673,20 @@ export default function App() {
             />
           </div>
         );
+      case 'data-analysis':
+        return (
+          <DataAnalysisView
+            currentUser={effectiveUser}
+            classes={classes}
+            departments={departments}
+            subjects={subjects}
+            users={users}
+            bankQuestions={questions}
+            realtimeTick={realtimeTick}
+            readOnly={isReadOnlyStaffView}
+            onNotify={notify}
+          />
+        );
       case 'feed':
       case 'certificates':
       case 'leaderboard':
@@ -675,7 +695,9 @@ export default function App() {
           <CommunityViews
             tab={resolvedActiveTab}
             currentUser={effectiveUser}
+            classes={classes}
             users={users}
+            realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
             onOpenZoom={(url) => setZoomImageUrl(url)}
             onNotify={notify}
@@ -1006,6 +1028,7 @@ export default function App() {
           initialContactId={messagesContactId}
           realtimeTick={realtimeTick}
           readOnly={isReadOnlyStaffView}
+          onOpenZoom={(url) => setZoomImageUrl(url)}
           onClose={() => {
             setMessagesOpen(false);
             refreshUnread();

@@ -141,12 +141,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [mcqOptions, setMcqOptions] = useState<string[]>(['', '', '', '']);
   const [mcqCorrectIdx, setMcqCorrectIdx] = useState<number>(0);
   const [explanationModelText, setExplanationModelText] = useState('');
+  const [qStandardsRaw, setQStandardsRaw] = useState('');
   const [newGroupRaw, setNewGroupRaw] = useState('');
   const [answerGroups, setAnswerGroups] = useState<AnswerGroup[]>([]);
   const [qFilterSubject, setQFilterSubject] = useState('all');
   const [qFilterTopic, setQFilterTopic] = useState('all');
   const [qFilterOrigin, setQFilterOrigin] = useState<'all' | 'owner' | 'mine'>('all');
   const [publishingQ, setPublishingQ] = useState(false);
+  const [editingStdQId, setEditingStdQId] = useState<string | null>(null);
+  const [draftStdInput, setDraftStdInput] = useState('');
+  const [savingStd, setSavingStd] = useState(false);
 
   // Teacher question assignment state
   const [expandedAssignQId, setExpandedAssignQId] = useState<string | null>(null);
@@ -451,6 +455,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     try {
       const uploadedImage = qFile ? await uploadFile(qFile) : null;
       const uploadedAudio = qAudioFile ? await uploadFile(qAudioFile) : null;
+      const parsedStandards = Array.from(
+        new Set(
+          qStandardsRaw
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        ),
+      );
       await apiRequest('/api/questions', {
         method: 'POST',
         body: JSON.stringify({
@@ -464,6 +476,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           image_width_cm: qWidthCm ? Number(qWidthCm) : null,
           answer_mode: qAnswerMode,
           ...(resolvedMcqOptions ? { mcq_options: resolvedMcqOptions } : {}),
+          ...(parsedStandards.length > 0 ? { standards: parsedStandards } : {}),
           answer_groups: resolvedGroups,
         }),
       });
@@ -472,6 +485,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       setQFile(null);
       setQAudioFile(null);
       setExplanationModelText('');
+      setQStandardsRaw('');
       setMcqOptions(['', '', '', '']);
       setMcqCorrectIdx(0);
       setNewGroupRaw('');
@@ -2204,6 +2218,19 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               )}
             </div>
 
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Standards (Optional — 1 or more, comma-separated, e.g. 5.NF.A.1, MP.2)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. 5.NF.A.1, CCSS.MATH.5.G.A.1"
+                value={qStandardsRaw}
+                onChange={(e) => setQStandardsRaw(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
             <button
               type="submit"
               disabled={publishingQ || editableTopics.length === 0}
@@ -2304,6 +2331,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         {q.created_by_name ? ` · By ${q.created_by_name}` : ''}
                       </p>
                       <h4 className="mt-1 text-sm font-bold text-slate-900">{q.title}</h4>
+                      {q.standards && q.standards.length > 0 && (
+                        <p className="mt-1 text-[11px] font-medium text-teal-800">
+                          Standards: {q.standards.join(' · ')}
+                        </p>
+                      )}
                       {q.answer_mode === 'mcq' && q.mcq_options && q.mcq_options.length > 0 && (
                         <div className="mt-2 grid grid-cols-1 gap-1.5">
                           {q.mcq_options.map((opt, idx) => {
@@ -2383,6 +2415,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               {assignment ? 'Edit Assignment' : 'Assign Students'}
                             </button>
                           )}
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (editingStdQId === q.id) {
+                                  setEditingStdQId(null);
+                                } else {
+                                  setEditingStdQId(q.id);
+                                  setDraftStdInput((q.standards || []).join(', '));
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                            >
+                              Standards
+                            </button>
+                          )}
                         </div>
                         {canDeleteQuestion && (
                           <button
@@ -2402,6 +2450,50 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           </button>
                         )}
                       </div>
+
+                      {editingStdQId === q.id && !readOnly && (
+                        <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3 space-y-2 text-xs">
+                          <label className="block font-semibold text-teal-950">
+                            Edit Standards (comma-separated, 1 or more)
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="text"
+                              value={draftStdInput}
+                              onChange={(e) => setDraftStdInput(e.target.value)}
+                              placeholder="e.g. 5.NF.A.1, MP.2"
+                              className="flex-1 min-w-[160px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                            />
+                            <button
+                              type="button"
+                              disabled={savingStd}
+                              onClick={async () => {
+                                setSavingStd(true);
+                                try {
+                                  const standards = draftStdInput
+                                    .split(',')
+                                    .map((s) => s.trim())
+                                    .filter(Boolean);
+                                  await apiRequest(`/api/questions/${q.id}/standards`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ standards }),
+                                  });
+                                  setEditingStdQId(null);
+                                  onNotify('Question standards updated!', 'success');
+                                  await onRefresh();
+                                } catch (err: any) {
+                                  onNotify(err.message || 'Could not update standards.', 'error');
+                                } finally {
+                                  setSavingStd(false);
+                                }
+                              }}
+                              className="rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              {savingStd ? 'Saving…' : 'Save'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {isAssigningThis && !readOnly && currentUser.role === 'teacher' && (
                         <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 space-y-2.5 text-xs">

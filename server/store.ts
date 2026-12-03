@@ -104,6 +104,7 @@ export interface StoredDatabase {
     audio_name?: string | null;
     answer_mode?: 'short' | 'explanation' | 'mcq';
     mcq_options?: string[];
+    standards?: string[];
     answer_groups: Array<{ values: string[] }>;
     created_by?: string | null;
     created_by_name?: string | null;
@@ -199,6 +200,7 @@ export interface StoredDatabase {
       points: number;
       mcq_options?: string[];
       correct_answer: string;
+      standards?: string[];
       image_url?: string | null;
       audio_url?: string | null;
       audio_name?: string | null;
@@ -235,6 +237,8 @@ export interface StoredDatabase {
     author_id: string;
     content: string | null;
     image_url: string | null;
+    video_url?: string | null;
+    media?: Array<{ kind: 'image' | 'video'; url: string; name?: string }>;
     created_at: string;
   }>;
   messages: Array<{
@@ -242,6 +246,11 @@ export interface StoredDatabase {
     sender_id: string;
     recipient_id: string;
     body: string;
+    attachments?: Array<{
+      kind: 'image' | 'pdf' | 'ppt' | 'file' | 'link';
+      url: string;
+      name?: string;
+    }>;
     read: boolean;
     created_at: string;
   }>;
@@ -279,6 +288,11 @@ export interface StoredDatabase {
   }>;
   certificates: Array<{
     id: string;
+    certificate_type?: 'weekly' | 'custom';
+    title?: string;
+    reason?: string;
+    awarded_by?: string | null;
+    awarded_by_name?: string | null;
     week_start: string;
     week_end: string;
     student_id: string;
@@ -325,6 +339,25 @@ export interface StoredDatabase {
     scope: 'all' | 'selected';
     student_ids: string[];
     assigned_at: string;
+    updated_at: string;
+  }>;
+  standard_assessments: Array<{
+    id: string;
+    teacher_id: string;
+    title: string;
+    subject_id?: string | null;
+    class_id?: string | null;
+    assessment_date: string;
+    source_quiz_id?: string | null;
+    questions: Array<{
+      id: string;
+      label: string;
+      prompt?: string;
+      max_mark: number;
+      standards: string[];
+    }>;
+    scores: Record<string, Record<string, number | null>>;
+    created_at: string;
     updated_at: string;
   }>;
 }
@@ -748,6 +781,7 @@ function createInitialSeed(): StoredDatabase {
     student_evaluations: [],
     deployed_games: [],
     question_assignments: [],
+    standard_assessments: [],
   };
 }
 
@@ -874,6 +908,10 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.quiz_submissions)) {
     db.quiz_submissions = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.standard_assessments)) {
+    db.standard_assessments = [];
     dirty = true;
   }
   return dirty;
