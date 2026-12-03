@@ -279,6 +279,7 @@ export interface FeedPost {
   image_url: string | null;
   video_url?: string | null;
   media?: FeedMediaItem[];
+  reactions?: Record<string, string[]>;
   created_at: string;
 }
 

@@ -3920,7 +3920,9 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // --- CAMPFIRE FEED (TEXT, IMAGES & VIDEOS FOR EVERYONE) ---
+  // --- CAMPFIRE FEED (TEXT, IMAGES, VIDEOS & EMOJI REACTIONS FOR EVERYONE, NO COMMENTS) ---
+  const ALLOWED_FEED_EMOJIS = new Set(['👍', '❤️', '🎉', '👏', '🔥', '🤩', '💡']);
+
   app.get('/api/posts', requireAuth, (_req, res) => {
     const db = getDb();
     const posts = db.posts
@@ -3928,6 +3930,7 @@ async function startServer(): Promise<void> {
         const author = db.users.find((u) => u.id === p.author_id);
         return {
           ...p,
+          reactions: p.reactions || {},
           author_name: author?.full_name || 'Member',
           author_role: author?.role || 'student',
         };
@@ -3976,12 +3979,54 @@ async function startServer(): Promise<void> {
       image_url: firstImg,
       ...(firstVid ? { video_url: firstVid } : {}),
       ...(media.length > 0 ? { media } : {}),
+      reactions: {} as Record<string, string[]>,
       created_at: new Date().toISOString(),
     };
     db.posts.unshift(post);
     saveDb();
     broadcastEvent('feed:updated', { post_id: post.id });
     res.json({ post });
+  });
+
+  app.post('/api/posts/:id/react', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const emoji = String(req.body?.emoji || '').trim();
+    if (!ALLOWED_FEED_EMOJIS.has(emoji)) {
+      res.status(400).json({ error: 'Unsupported emoji reaction.' });
+      return;
+    }
+    const post = db.posts.find((p) => p.id === req.params.id);
+    if (!post) {
+      res.status(404).json({ error: 'Post not found.' });
+      return;
+    }
+    const nextReactions: Record<string, string[]> = { ...(post.reactions || {}) };
+    const existingList = Array.isArray(nextReactions[emoji]) ? [...nextReactions[emoji]] : [];
+    const idx = existingList.indexOf(actor.id);
+    if (idx >= 0) {
+      existingList.splice(idx, 1);
+    } else {
+      existingList.push(actor.id);
+    }
+    if (existingList.length === 0) {
+      delete nextReactions[emoji];
+    } else {
+      nextReactions[emoji] = existingList;
+    }
+    post.reactions = nextReactions;
+    saveDb();
+    broadcastEvent('feed:updated', { post_id: post.id });
+
+    const author = db.users.find((u) => u.id === post.author_id);
+    res.json({
+      post: {
+        ...post,
+        reactions: post.reactions,
+        author_name: author?.full_name || 'Member',
+        author_role: author?.role || 'student',
+      },
+    });
   });
 
   app.delete('/api/posts/:id', requireAuth, (req: AuthedRequest, res: Response) => {

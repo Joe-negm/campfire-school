@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Award, Download, Film, Image as ImageIcon, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { Award, Download, Film, Image as ImageIcon, Plus, RefreshCw, Search, SmilePlus, Trash2, X } from 'lucide-react';
 import { apiRequest, uploadFile } from '../lib/api';
 import { assignPlaces, drawCertificatePDF, placeWord } from '../lib/ranking';
 import type { FeedMediaItem, FeedPost, SchoolClass, UserProfile, WeeklyCertificate } from '../types';
+
+const FEED_EMOJI_OPTIONS = ['👍', '❤️', '🎉', '👏', '🔥', '🤩', '💡'] as const;
 
 interface CommunityViewsProps {
   tab: 'feed' | 'certificates' | 'leaderboard' | 'class-leaderboard';
@@ -39,6 +41,8 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   const [pendingMedia, setPendingMedia] = useState<FeedMediaItem[]>([]);
   const [uploadingFeedMedia, setUploadingFeedMedia] = useState(false);
   const [posting, setPosting] = useState(false);
+  const [openEmojiPickerPostId, setOpenEmojiPickerPostId] = useState<string | null>(null);
+  const [reactingKey, setReactingKey] = useState<string | null>(null);
   const feedMediaInputRef = useRef<HTMLInputElement>(null);
 
   const [certs, setCerts] = useState<WeeklyCertificate[]>([]);
@@ -144,6 +148,24 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         onNotify(err.message, 'error');
       } finally {
         setPosting(false);
+      }
+    };
+
+    const handleToggleReaction = async (postId: string, emoji: string) => {
+      if (readOnly) return;
+      const key = `${postId}:${emoji}`;
+      setReactingKey(key);
+      setOpenEmojiPickerPostId(null);
+      try {
+        const res = await apiRequest<{ post: FeedPost }>(`/api/posts/${postId}/react`, {
+          method: 'POST',
+          body: JSON.stringify({ emoji }),
+        });
+        setPosts((prev) => prev.map((item) => (item.id === postId ? res.post : item)));
+      } catch (err: any) {
+        onNotify(err.message || 'Could not update reaction.', 'error');
+      } finally {
+        setReactingKey(null);
       }
     };
 
@@ -306,6 +328,82 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                       )}
                     </div>
                   )}
+
+                  {/* Emoji Reactions Bar (No Comments) */}
+                  <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                    {!readOnly && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenEmojiPickerPostId((prev) => (prev === p.id ? null : p.id))
+                          }
+                          aria-label="Add emoji reaction"
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                            openEmojiPickerPostId === p.id
+                              ? 'border-teal-600 bg-teal-50 text-teal-800'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <SmilePlus className="h-3.5 w-3.5 text-teal-600" />
+                          <span>React</span>
+                        </button>
+
+                        {openEmojiPickerPostId === p.id && (
+                          <div className="absolute left-0 bottom-full mb-2 z-20 flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+                            {FEED_EMOJI_OPTIONS.map((emoji) => {
+                              const userIds = p.reactions?.[emoji] || [];
+                              const iReacted = userIds.includes(currentUser.id);
+                              return (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  disabled={reactingKey === `${p.id}:${emoji}`}
+                                  onClick={() => handleToggleReaction(p.id, emoji)}
+                                  className={`flex h-8 w-8 items-center justify-center rounded-lg text-base transition cursor-pointer ${
+                                    iReacted
+                                      ? 'bg-teal-100 ring-1 ring-teal-500'
+                                      : 'hover:bg-slate-100'
+                                  }`}
+                                  title={`React with ${emoji}`}
+                                >
+                                  {emoji}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {FEED_EMOJI_OPTIONS.map((emoji) => {
+                      const reactorIds = p.reactions?.[emoji] || [];
+                      if (reactorIds.length === 0) return null;
+                      const iReacted = reactorIds.includes(currentUser.id);
+                      const reactorNames = reactorIds
+                        .map((uid) => users.find((u) => u.id === uid)?.full_name || 'Member')
+                        .join(', ');
+                      return (
+                        <button
+                          key={emoji}
+                          type="button"
+                          disabled={readOnly || reactingKey === `${p.id}:${emoji}`}
+                          onClick={() => handleToggleReaction(p.id, emoji)}
+                          title={reactorNames}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold tabular-nums transition ${
+                            readOnly ? 'cursor-default' : 'cursor-pointer'
+                          } ${
+                            iReacted
+                              ? 'border-teal-600 bg-teal-50 text-teal-900'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="text-sm leading-none">{emoji}</span>
+                          <span>{reactorIds.length}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </article>
               );
             })

@@ -239,6 +239,7 @@ export interface StoredDatabase {
     image_url: string | null;
     video_url?: string | null;
     media?: Array<{ kind: 'image' | 'video'; url: string; name?: string }>;
+    reactions?: Record<string, string[]>;
     created_at: string;
   }>;
   messages: Array<{
