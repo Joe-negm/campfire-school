@@ -3,11 +3,14 @@ import {
   ArrowLeft,
   Award,
   BarChart3,
+  Bell,
   BookOpen,
   Building2,
   Calendar,
+  Camera,
   CheckSquare,
   ClipboardCheck,
+  ClipboardList,
   Eye,
   FileSpreadsheet,
   FolderOpen,
@@ -41,25 +44,31 @@ import { QuizMarksAndReportsView } from './components/QuizMarksAndReportsView';
 import { ScheduleView } from './components/ScheduleView';
 import { SchoolAdminOwnerView } from './components/SchoolAdminOwnerView';
 import { StudentPracticeView } from './components/StudentPracticeView';
+import { TasksView } from './components/TasksView';
+import { UserAvatar } from './components/UserAvatar';
 import {
   apiRequest,
   connectRealtimeSocket,
   getAuthToken,
   setAuthToken,
   setViewAsUserId,
+  uploadFile,
 } from './lib/api';
 import { getHierarchyLabel, isHeadOfDepartment, isHeadOfSubject } from './lib/hierarchy';
 import type {
   AttemptResult,
   Department,
   MathQuestion,
+  OnlinePresenceUser,
   QuestionAssignment,
   School,
   SchoolClass,
   Subject,
+  TeacherTask,
   Topic,
   UserProfile,
   UserRole,
+  YearGroupConfig,
 } from './types';
 
 type AppTab =
@@ -75,6 +84,7 @@ type AppTab =
   | 'parent-progress'
   | 'classroom'
   | 'schedule'
+  | 'tasks'
   | 'schools'
   | 'questions'
   | 'teachers'
@@ -119,6 +129,7 @@ function getTabsForRole(
         { id: 'teachers', label: 'Leadership & Staff', icon: <ShieldCheck className="h-4 w-4" /> },
         { id: 'classroom', label: 'Classes & Roster', icon: <Users className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
+        { id: 'tasks', label: 'Task Requests', icon: <ClipboardList className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
         { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
@@ -136,6 +147,7 @@ function getTabsForRole(
         { id: 'questions', label: 'Subjects & Bank', icon: <Layers className="h-4 w-4" /> },
         { id: 'quiz-maker', label: 'Quiz Maker', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
+        { id: 'tasks', label: 'Task Requests', icon: <ClipboardList className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
         { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
@@ -160,6 +172,7 @@ function getTabsForRole(
         { id: 'questions', label: 'Topics & Bank', icon: <Layers className="h-4 w-4" /> },
         { id: 'quiz-maker', label: 'Quiz Maker', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
+        { id: 'tasks', label: 'My Tasks', icon: <ClipboardList className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
         { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
@@ -208,12 +221,15 @@ export default function App() {
 
   const [schools, setSchools] = useState<School[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
+  const [yearGroups, setYearGroups] = useState<YearGroupConfig[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [questions, setQuestions] = useState<MathQuestion[]>([]);
   const [questionAssignments, setQuestionAssignments] = useState<QuestionAssignment[]>([]);
+  const [tasks, setTasks] = useState<TeacherTask[]>([]);
+  const [onlineUsers, setOnlineUsers] = useState<OnlinePresenceUser[]>([]);
   const [solvedIds, setSolvedIds] = useState<Set<string>>(new Set());
   const [unreadCount, setUnreadCount] = useState(0);
   const [realtimeTick, setRealtimeTick] = useState(0);
@@ -233,6 +249,16 @@ export default function App() {
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const [messagesOpen, setMessagesOpen] = useState(false);
   const [messagesContactId, setMessagesContactId] = useState<string | null>(null);
+  const [presenceOpen, setPresenceOpen] = useState(false);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [activeReminder, setActiveReminder] = useState<{
+    key: string;
+    title: string;
+    detail: string;
+    minutesUntil: number;
+  } | null>(null);
+  const shownReminderKeysRef = useRef<Set<string>>(new Set());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastIdRef = useRef(1);
 
@@ -270,30 +296,61 @@ export default function App() {
     }
   }, []);
 
+  const loadPresence = useCallback(async () => {
+    if (!getAuthToken()) return;
+    try {
+      const res = await apiRequest<{ users: OnlinePresenceUser[] }>('/api/presence');
+      setOnlineUsers(res.users || []);
+    } catch {
+      // Ignore transient presence fetch failure
+    }
+  }, []);
+
   const loadWorkspaceData = useCallback(
     async (userObj?: UserProfile | null) => {
       const targetUser = userObj || effectiveUser;
       if (!targetUser || !getAuthToken()) return;
       try {
-        const [schRes, clsRes, deptRes, usrRes, subRes, topRes, qRes, unreadRes, assignRes, supRes] =
-          await Promise.all([
-            apiRequest<{ schools: School[] }>('/api/schools'),
-            apiRequest<{ classes: SchoolClass[] }>('/api/classes'),
-            apiRequest<{ departments: Department[] }>('/api/departments'),
-            apiRequest<{ users: UserProfile[] }>('/api/users'),
-            apiRequest<{ subjects: Subject[] }>('/api/subjects'),
-            apiRequest<{ topics: Topic[] }>('/api/topics'),
-            apiRequest<{ questions: MathQuestion[] }>('/api/questions'),
-            apiRequest<{ count: number }>('/api/messages/unread'),
-            targetUser.role === 'teacher'
-              ? apiRequest<{ assignments: QuestionAssignment[] }>('/api/question-assignments')
-              : Promise.resolve({ assignments: [] as QuestionAssignment[] }),
-            apiRequest<{ staff: UserProfile[] }>('/api/hierarchy/staff').catch(() => ({
-              staff: [] as UserProfile[],
-            })),
-          ]);
+        const [
+          schRes,
+          clsRes,
+          ygRes,
+          deptRes,
+          usrRes,
+          subRes,
+          topRes,
+          qRes,
+          unreadRes,
+          assignRes,
+          supRes,
+          tasksRes,
+        ] = await Promise.all([
+          apiRequest<{ schools: School[] }>('/api/schools'),
+          apiRequest<{ classes: SchoolClass[] }>('/api/classes'),
+          apiRequest<{ year_groups: YearGroupConfig[] }>('/api/year-groups').catch(() => ({
+            year_groups: [] as YearGroupConfig[],
+          })),
+          apiRequest<{ departments: Department[] }>('/api/departments'),
+          apiRequest<{ users: UserProfile[] }>('/api/users'),
+          apiRequest<{ subjects: Subject[] }>('/api/subjects'),
+          apiRequest<{ topics: Topic[] }>('/api/topics'),
+          apiRequest<{ questions: MathQuestion[] }>('/api/questions'),
+          apiRequest<{ count: number }>('/api/messages/unread'),
+          targetUser.role === 'teacher'
+            ? apiRequest<{ assignments: QuestionAssignment[] }>('/api/question-assignments')
+            : Promise.resolve({ assignments: [] as QuestionAssignment[] }),
+          apiRequest<{ staff: UserProfile[] }>('/api/hierarchy/staff').catch(() => ({
+            staff: [] as UserProfile[],
+          })),
+          targetUser.role !== 'student' && targetUser.role !== 'parent'
+            ? apiRequest<{ tasks: TeacherTask[] }>('/api/tasks').catch(() => ({
+                tasks: [] as TeacherTask[],
+              }))
+            : Promise.resolve({ tasks: [] as TeacherTask[] }),
+        ]);
         setSchools(schRes.schools || []);
         setClasses(clsRes.classes || []);
+        setYearGroups(ygRes.year_groups || []);
         setDepartments(deptRes.departments || []);
         setUsers(usrRes.users || []);
         setSubjects(subRes.subjects || []);
@@ -302,6 +359,8 @@ export default function App() {
         setUnreadCount(unreadRes.count || 0);
         setQuestionAssignments(assignRes.assignments || []);
         setSupervisedStaff(supRes.staff || []);
+        setTasks(tasksRes.tasks || []);
+        void loadPresence();
 
         if (targetUser.role === 'student') {
           const attRes = await apiRequest<{ solvedQuestionIds: string[] }>('/api/attempts/mine');
@@ -311,7 +370,7 @@ export default function App() {
         notify(err.message || 'Could not refresh workspace data.', 'error');
       }
     },
-    [effectiveUser, notify],
+    [effectiveUser, loadPresence, notify],
   );
 
   const handleAuthenticated = useCallback(
@@ -365,6 +424,21 @@ export default function App() {
 
   useEffect(() => {
     if (!currentUser || !getAuthToken()) return;
+    const pingAndRefresh = async () => {
+      try {
+        await apiRequest('/api/presence/ping', { method: 'POST' });
+        await loadPresence();
+      } catch {
+        // Ignore transient network ping failure
+      }
+    };
+    void pingAndRefresh();
+    const timer = setInterval(() => void pingAndRefresh(), 15_000);
+    return () => clearInterval(timer);
+  }, [currentUser, loadPresence]);
+
+  useEffect(() => {
+    if (!currentUser || !getAuthToken()) return;
     const disconnect = connectRealtimeSocket((ev) => {
       setRealtimeTick((n) => n + 1);
       if (ev.type === 'questions:updated') {
@@ -372,10 +446,71 @@ export default function App() {
         if (currentUser.role === 'student') {
           notify('Practice questions updated by your teacher.', 'info');
         }
+      } else if (ev.type === 'schedule:reminder') {
+        const entry = ev.payload?.entry;
+        const mins = Number(ev.payload?.minutes_until ?? 5);
+        if (entry) {
+          const key = `${entry.id}:${entry.start_time}`;
+          if (!shownReminderKeysRef.current.has(key)) {
+            shownReminderKeysRef.current.add(key);
+            const isDuty = entry.entry_type === 'duty';
+            const title = isDuty
+              ? `Upcoming Duty in ${mins} min`
+              : `Upcoming Lesson in ${mins} min: ${entry.subject_name || 'Class'}`;
+            const detail = [
+              `${entry.start_time}–${entry.end_time}`,
+              isDuty ? null : entry.class_name,
+              entry.room ? `Room ${entry.room}` : null,
+              entry.notes || null,
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            setActiveReminder({ key, title, detail, minutesUntil: mins });
+            notify(`${title} — ${detail}`, 'info');
+            try {
+              const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+              if (AudioCtx) {
+                const ctx = new AudioCtx();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.value = 660;
+                gain.gain.setValueAtTime(0.08, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.36);
+              }
+            } catch {
+              // Audio playback ignored if blocked by browser
+            }
+          }
+        }
+      } else if (ev.type === 'tasks:updated') {
+        loadWorkspaceDataRef.current();
+        if (ev.payload?.task?.assigned_to === currentUser.id) {
+          notify(`Task update: ${ev.payload.task.title}`, 'info');
+        }
+      } else if (
+        ev.type === 'schools:updated' ||
+        ev.type === 'year_groups:updated' ||
+        ev.type === 'users:updated'
+      ) {
+        loadWorkspaceDataRef.current();
+      } else if (ev.type === 'group_message:new') {
+        if (ev.payload?.message?.sender_id && ev.payload.message.sender_id !== currentUser.id) {
+          notify(`New message in private subject group from ${ev.payload.message.sender_name || 'Member'}`, 'info');
+        }
       } else if (ev.type === 'message:new') {
         refreshUnread();
-        if (ev.payload?.recipient_id === currentUser.id) {
-          notify(`New message from ${ev.payload.sender_name || 'school contact'}`, 'info');
+        if (ev.payload?.recipient_id === currentUser.id || ev.payload?.broadcast) {
+          notify(
+            ev.payload?.broadcast_label
+              ? `Announcement (${ev.payload.broadcast_label})`
+              : `New message from ${ev.payload.sender_name || 'school contact'}`,
+            'info',
+          );
         }
       } else if (ev.type === 'attendance:updated') {
         if (currentUser.role === 'parent' || currentUser.role === 'student') {
@@ -403,16 +538,23 @@ export default function App() {
     setAuthToken(null);
     setCurrentUser(null);
     setClasses([]);
+    setYearGroups([]);
     setDepartments([]);
     setUsers([]);
     setSubjects([]);
     setTopics([]);
     setQuestions([]);
     setQuestionAssignments([]);
+    setTasks([]);
+    setOnlineUsers([]);
     setSolvedIds(new Set());
     setUnreadCount(0);
     setMessagesOpen(false);
     setMobileNavOpen(false);
+    setPresenceOpen(false);
+    setAvatarModalOpen(false);
+    setActiveReminder(null);
+    shownReminderKeysRef.current.clear();
     loadAuthStatus();
   };
 
@@ -457,6 +599,45 @@ export default function App() {
     }
   };
 
+  const handleUpdateMyAvatar = async (file: File | null) => {
+    if (!file || !currentUser || isReadOnlyStaffView) return;
+    setUploadingAvatar(true);
+    try {
+      const uploaded = await uploadFile(file);
+      const res = await apiRequest<{ user: UserProfile }>('/api/profile/avatar', {
+        method: 'PATCH',
+        body: JSON.stringify({ avatar_url: uploaded.url }),
+      });
+      setCurrentUser(res.user);
+      setAvatarModalOpen(false);
+      notify('Profile picture updated!', 'success');
+      await loadWorkspaceData(res.user);
+    } catch (err: any) {
+      notify(err.message || 'Could not update profile picture.', 'error');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleRemoveMyAvatar = async () => {
+    if (!currentUser || isReadOnlyStaffView) return;
+    setUploadingAvatar(true);
+    try {
+      const res = await apiRequest<{ user: UserProfile }>('/api/profile/avatar', {
+        method: 'PATCH',
+        body: JSON.stringify({ avatar_url: null }),
+      });
+      setCurrentUser(res.user);
+      setAvatarModalOpen(false);
+      notify('Profile picture removed.', 'info');
+      await loadWorkspaceData(res.user);
+    } catch (err: any) {
+      notify(err.message || 'Could not remove profile picture.', 'error');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
   const navItems = useMemo(
     () => (effectiveUser ? getTabsForRole(effectiveUser, departments, subjects) : []),
     [effectiveUser, departments, subjects],
@@ -465,6 +646,24 @@ export default function App() {
   const currentHierarchyLabel = useMemo(
     () => (effectiveUser ? getHierarchyLabel(effectiveUser, departments, subjects) : ''),
     [effectiveUser, departments, subjects],
+  );
+
+  const pendingMyTasksCount = useMemo(
+    () =>
+      effectiveUser
+        ? tasks.filter((t) => t.assigned_to === effectiveUser.id && t.status !== 'completed').length
+        : 0,
+    [effectiveUser, tasks],
+  );
+
+  const onlineNowCount = useMemo(
+    () => onlineUsers.filter((u) => u.online).length,
+    [onlineUsers],
+  );
+
+  const activeSchool = useMemo(
+    () => (effectiveUser?.school_id ? schools.find((s) => s.id === effectiveUser.school_id) : null),
+    [effectiveUser, schools],
   );
 
   const activeNavMeta = navItems.find((n) => n.id === activeTab) || navItems[0];
@@ -508,6 +707,7 @@ export default function App() {
             currentUser={effectiveUser}
             schools={schools}
             classes={classes}
+            yearGroups={yearGroups}
             departments={departments}
             users={users}
             subjects={subjects}
@@ -548,6 +748,19 @@ export default function App() {
             onNotify={notify}
           />
         );
+      case 'tasks':
+        return (
+          <TasksView
+            currentUser={effectiveUser}
+            tasks={tasks}
+            users={users}
+            departments={departments}
+            subjects={subjects}
+            readOnly={isReadOnlyStaffView}
+            onRefresh={() => loadWorkspaceData(effectiveUser)}
+            onNotify={notify}
+          />
+        );
       case 'attendance':
         return (
           <AttendanceView
@@ -564,6 +777,7 @@ export default function App() {
           <MaterialsLessonsView
             currentUser={effectiveUser}
             classes={classes}
+            yearGroups={yearGroups}
             departments={departments}
             subjects={subjects}
             topics={topics}
@@ -596,6 +810,7 @@ export default function App() {
           <QuizMakerView
             currentUser={effectiveUser}
             classes={classes}
+            yearGroups={yearGroups}
             departments={departments}
             subjects={subjects}
             topics={topics}
@@ -696,6 +911,7 @@ export default function App() {
             tab={resolvedActiveTab}
             currentUser={effectiveUser}
             classes={classes}
+            yearGroups={yearGroups}
             users={users}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
@@ -711,9 +927,18 @@ export default function App() {
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
         <div className="px-5 py-5 border-b border-slate-200 flex items-center gap-3">
-          <div className="h-9 w-9 rounded-xl bg-teal-600 text-white flex items-center justify-center shrink-0">
-            <GraduationCap className="h-5 w-5" />
-          </div>
+          {activeSchool?.logo_url ? (
+            <img
+              src={activeSchool.logo_url}
+              alt={`${activeSchool.name} logo`}
+              referrerPolicy="no-referrer"
+              className="h-9 w-9 rounded-xl border border-slate-200 bg-white object-contain p-0.5 shrink-0"
+            />
+          ) : (
+            <div className="h-9 w-9 rounded-xl bg-teal-600 text-white flex items-center justify-center shrink-0">
+              <GraduationCap className="h-5 w-5" />
+            </div>
+          )}
           <div className="min-w-0">
             <p className="text-sm font-extrabold text-slate-900 truncate font-['Outfit']">
               Campfire
@@ -732,14 +957,25 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
                   active
                     ? 'bg-teal-600 text-white shadow-sm'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                {item.icon}
-                <span className="truncate">{item.label}</span>
+                <span className="flex items-center gap-3 min-w-0">
+                  {item.icon}
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.id === 'tasks' && pendingMyTasksCount > 0 && (
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                      active ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {pendingMyTasksCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -774,13 +1010,34 @@ export default function App() {
           </div>
         )}
 
-        <div className="p-4 border-t border-slate-200 bg-slate-50/70">
-          <p className="text-xs font-bold text-slate-900 truncate">{effectiveUser.full_name}</p>
-          <p className="text-[11px] text-slate-600 mt-0.5 truncate">
-            {currentHierarchyLabel}
-            {effectiveUser.role === 'student' ? ` · ${effectiveUser.score} pts` : ''}
-            {isReadOnlyStaffView ? ' · Read-Only' : ''}
-          </p>
+        <div className="p-4 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <UserAvatar
+              name={effectiveUser.full_name}
+              avatarUrl={effectiveUser.avatar_url}
+              size="sm"
+              online={!isReadOnlyStaffView}
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 truncate">{effectiveUser.full_name}</p>
+              <p className="text-[11px] text-slate-600 mt-0.5 truncate">
+                {currentHierarchyLabel}
+                {effectiveUser.role === 'student' ? ` · ${effectiveUser.score} pts` : ''}
+                {isReadOnlyStaffView ? ' · Read-Only' : ''}
+              </p>
+            </div>
+          </div>
+          {!isReadOnlyStaffView && (
+            <button
+              type="button"
+              onClick={() => setAvatarModalOpen(true)}
+              title="Change profile picture"
+              aria-label="Change profile picture"
+              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
+            >
+              <Camera className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </aside>
 
@@ -794,9 +1051,18 @@ export default function App() {
           <aside className="relative w-72 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col z-10">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="h-8 w-8 rounded-lg bg-teal-600 text-white flex items-center justify-center">
-                  <GraduationCap className="h-4 w-4" />
-                </div>
+                {activeSchool?.logo_url ? (
+                  <img
+                    src={activeSchool.logo_url}
+                    alt={`${activeSchool.name} logo`}
+                    referrerPolicy="no-referrer"
+                    className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                  />
+                ) : (
+                  <div className="h-8 w-8 rounded-lg bg-teal-600 text-white flex items-center justify-center">
+                    <GraduationCap className="h-4 w-4" />
+                  </div>
+                )}
                 <span className="text-sm font-extrabold text-slate-900 font-['Outfit']">
                   Campfire
                 </span>
@@ -905,8 +1171,98 @@ export default function App() {
             )}
           </div>
 
-          {/* Zone 3: Real-time Inbox + Sign Out */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Online Presence + Real-time Inbox + Profile Photo + Sign Out */}
+          <div className="flex items-center gap-2 shrink-0 relative">
+            {effectiveUser.role !== 'parent' && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPresenceOpen((v) => !v);
+                    void loadPresence();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                >
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                  <span className="hidden sm:inline">Online</span>
+                  <span className="tabular-nums font-bold text-teal-700">{onlineNowCount}</span>
+                </button>
+
+                {presenceOpen && (
+                  <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl z-40">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          Active &amp; Online Now ({onlineNowCount})
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {effectiveUser.role === 'student'
+                            ? 'Students in your Year Group'
+                            : effectiveUser.role === 'teacher' && getHierarchyLabel(effectiveUser, departments, subjects) === 'Subject Teacher'
+                              ? 'Your students online status'
+                              : 'Teachers, admins & students online'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPresenceOpen(false)}
+                        className="rounded p-1 text-slate-400 hover:bg-slate-100"
+                        aria-label="Close online list"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="max-h-64 space-y-1.5 overflow-y-auto">
+                      {onlineUsers.length === 0 ? (
+                        <p className="py-4 text-center text-xs text-slate-500">
+                          No active users in your visibility scope yet.
+                        </p>
+                      ) : (
+                        onlineUsers.map((u) => (
+                          <div
+                            key={u.id}
+                            className="flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 hover:bg-slate-50"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <UserAvatar
+                                name={u.full_name}
+                                avatarUrl={u.avatar_url}
+                                size="xs"
+                                online={u.online}
+                              />
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold text-slate-900">
+                                  {u.full_name}
+                                </p>
+                                <p className="truncate text-[10px] text-slate-500 capitalize">
+                                  {u.staff_title || u.role}
+                                  {u.year_group ? ` · ${u.year_group}` : u.class_name ? ` · ${u.class_name}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 text-[10px] font-semibold ${
+                                u.online ? 'text-emerald-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {u.online
+                                ? 'Online now'
+                                : u.last_seen_at
+                                  ? `Seen ${new Date(u.last_seen_at).toLocaleTimeString([], {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}`
+                                  : 'Offline'}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -925,6 +1281,18 @@ export default function App() {
                 </span>
               )}
             </button>
+
+            {!isReadOnlyStaffView && (
+              <button
+                type="button"
+                onClick={() => setAvatarModalOpen(true)}
+                className="lg:hidden inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-slate-700 cursor-pointer"
+                aria-label="Profile picture"
+              >
+                <UserAvatar name={effectiveUser.full_name} avatarUrl={effectiveUser.avatar_url} size="xs" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleSignOut}
@@ -938,6 +1306,25 @@ export default function App() {
 
         {/* Main Workspace Canvas */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
+          {activeReminder && (
+            <div className="rounded-2xl border border-teal-300 bg-teal-50 px-4 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Bell className="h-4 w-4 text-teal-700 mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold text-teal-950">{activeReminder.title}</p>
+                  <p className="text-xs text-teal-800 truncate">{activeReminder.detail}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveReminder(null)}
+                className="rounded-lg bg-white border border-teal-200 px-3 py-1 text-xs font-semibold text-teal-900 hover:bg-teal-100 cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {inspectedStaff && (
             <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 min-w-0">
@@ -1028,6 +1415,12 @@ export default function App() {
           initialContactId={messagesContactId}
           realtimeTick={realtimeTick}
           readOnly={isReadOnlyStaffView}
+          classes={classes}
+          yearGroups={yearGroups}
+          subjects={subjects}
+          schools={schools}
+          users={users}
+          onlineUsers={onlineUsers}
           onOpenZoom={(url) => setZoomImageUrl(url)}
           onClose={() => {
             setMessagesOpen(false);
@@ -1036,6 +1429,71 @@ export default function App() {
           onUnreadRefresh={refreshUnread}
           onNotify={notify}
         />
+      )}
+
+      {/* Profile Picture Personalisation Modal (All Roles) */}
+      {avatarModalOpen && !isReadOnlyStaffView && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onClick={() => setAvatarModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Profile Picture</h3>
+                <p className="text-xs text-slate-500">Personalise your Campfire account</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAvatarModalOpen(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                aria-label="Close profile picture dialog"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center gap-3 py-2">
+              <UserAvatar
+                name={effectiveUser.full_name}
+                avatarUrl={effectiveUser.avatar_url}
+                size="xl"
+              />
+              <p className="text-sm font-bold text-slate-900">{effectiveUser.full_name}</p>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <label className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer">
+                <Camera className="h-4 w-4" />
+                {uploadingAvatar ? 'Uploading Photo…' : 'Upload Profile Photo (PNG/JPG/WEBP)'}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  className="hidden"
+                  disabled={uploadingAvatar}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] || null;
+                    e.target.value = '';
+                    void handleUpdateMyAvatar(file);
+                  }}
+                />
+              </label>
+              {effectiveUser.avatar_url && (
+                <button
+                  type="button"
+                  disabled={uploadingAvatar}
+                  onClick={() => void handleRemoveMyAvatar()}
+                  className="w-full rounded-xl border border-rose-200 px-4 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                >
+                  Remove Profile Picture
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       <ToastStack toasts={toasts} />

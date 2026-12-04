@@ -236,36 +236,37 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
             </button>
           </div>
 
-          {/* Subject Switcher */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setSelectedSubjectId('all')}
-              className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                selectedSubjectId === 'all'
-                  ? 'border-teal-600 bg-teal-600 text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              All Subjects ({topics.length})
-            </button>
-            {subjects.map((sub) => {
-              const subTopicCount = topics.filter((t) => t.subject_id === sub.id).length;
-              return (
-                <button
-                  key={sub.id}
-                  type="button"
-                  onClick={() => setSelectedSubjectId(sub.id)}
-                  className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                    selectedSubjectId === sub.id
-                      ? 'border-teal-600 bg-teal-600 text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {sub.icon} {sub.name} ({subTopicCount})
-                </button>
-              );
-            })}
+          {/* Subject Dropdown for Students */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <label
+                htmlFor="practice-subject-select"
+                className="text-xs font-bold text-slate-700 whitespace-nowrap"
+              >
+                Choose Subject:
+              </label>
+              <select
+                id="practice-subject-select"
+                value={selectedSubjectId}
+                onChange={(e) => setSelectedSubjectId(e.target.value)}
+                className="min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+              >
+                <option value="all">All Subjects ({topics.length} topics)</option>
+                {subjects.map((sub) => {
+                  const subTopicCount = topics.filter((t) => t.subject_id === sub.id).length;
+                  return (
+                    <option key={sub.id} value={sub.id}>
+                      {sub.icon} {sub.name} ({subTopicCount} topics)
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+            <p className="text-xs text-slate-500">
+              {selectedSubjectId === 'all'
+                ? 'Showing topics across all subjects'
+                : `Showing only ${subjects.find((s) => s.id === selectedSubjectId)?.name || 'selected subject'} topics`}
+            </p>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

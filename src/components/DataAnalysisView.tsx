@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  BookOpen,
+  Check,
   Download,
   FileSpreadsheet,
   Filter,
@@ -17,6 +19,11 @@ import autoTable from 'jspdf-autotable';
 import { apiRequest } from '../lib/api';
 import { getAccessibleSubjectIds } from '../lib/hierarchy';
 import { exportJsonToExcel } from '../lib/ranking';
+import {
+  CURRICULUM_STANDARDS_CATALOG,
+  type CurriculumBoard,
+  findCatalogStandard,
+} from '../lib/standardsCatalog';
 import type {
   Department,
   MathQuestion,
@@ -24,6 +31,8 @@ import type {
   QuizSubmission,
   SchoolClass,
   StandardsAssessment,
+  StandardsAssessmentCatalogItem,
+  StandardsAssessmentPaper,
   StandardsAssessmentQuestion,
   Subject,
   UserProfile,
@@ -46,18 +55,20 @@ interface DraftQuestionRow {
   label: string;
   prompt: string;
   max_mark: number;
+  paper_id: string;
   standards: string[];
-  pendingStandard: string;
+  dropdownChoice: string;
 }
 
-function makeEmptyAnalysisQuestion(index: number): DraftQuestionRow {
+function makeEmptyAnalysisQuestion(index: number, defaultPaperId = 'paper-1'): DraftQuestionRow {
   return {
     id: `saq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     label: `Q${index + 1}`,
     prompt: '',
     max_mark: 5,
+    paper_id: defaultPaperId,
     standards: [],
-    pendingStandard: '',
+    dropdownChoice: '',
   };
 }
 
@@ -96,17 +107,33 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   const [classId, setClassId] = useState('');
   const [assessmentDate, setAssessmentDate] = useState(new Date().toISOString().slice(0, 10));
   const [sourceQuizId, setSourceQuizId] = useState<string | null>(null);
+
+  // Papers & Separate Standards Pool
+  const [papers, setPapers] = useState<StandardsAssessmentPaper[]>([{ id: 'paper-1', name: 'Paper 1' }]);
+  const [newPaperTitle, setNewPaperTitle] = useState('');
+  const [standardsPool, setStandardsPool] = useState<StandardsAssessmentCatalogItem[]>([]);
+  const [customStdCode, setCustomStdCode] = useState('');
+  const [customStdBoard, setCustomStdBoard] = useState<'Cambridge' | 'Edexcel' | 'Custom'>('Cambridge');
+  const [customStdMeaning, setCustomStdMeaning] = useState('');
+
   const [questions, setQuestions] = useState<DraftQuestionRow[]>([
-    makeEmptyAnalysisQuestion(0),
-    makeEmptyAnalysisQuestion(1),
+    makeEmptyAnalysisQuestion(0, 'paper-1'),
+    makeEmptyAnalysisQuestion(1, 'paper-1'),
   ]);
   const [scores, setScores] = useState<Record<string, Record<string, string>>>({});
   const [saving, setSaving] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [quizImportOpen, setQuizImportOpen] = useState(false);
 
+  // Cambridge & Edexcel Standards Reference Modal
+  const [referenceOpen, setReferenceOpen] = useState(false);
+  const [refBoardFilter, setRefBoardFilter] = useState<'all' | CurriculumBoard>('all');
+  const [refSubjectFilter, setRefSubjectFilter] = useState<string>('all');
+  const [refSearch, setRefSearch] = useState('');
+
   // Filters & sorting in Analytics + Entry
   const [selectedStandards, setSelectedStandards] = useState<string[]>([]);
+  const [filterPaperId, setFilterPaperId] = useState<string>('all');
   const [filterClassId, setFilterClassId] = useState('all');
   const [studentSearch, setStudentSearch] = useState('');
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc' | 'name'>('desc');
@@ -152,6 +179,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   const populateFromAssessment = useCallback((a: StandardsAssessment | null) => {
     setConfirmDeleteId(null);
     setSelectedStandards([]);
+    setFilterPaperId('all');
     if (!a) {
       setSelectedId(null);
       setTitle('');
@@ -159,7 +187,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       setClassId('');
       setAssessmentDate(new Date().toISOString().slice(0, 10));
       setSourceQuizId(null);
-      setQuestions([makeEmptyAnalysisQuestion(0), makeEmptyAnalysisQuestion(1)]);
+      setPapers([{ id: 'paper-1', name: 'Paper 1' }]);
+      setStandardsPool([]);
+      setQuestions([makeEmptyAnalysisQuestion(0, 'paper-1'), makeEmptyAnalysisQuestion(1, 'paper-1')]);
       setScores({});
       setSubView('entry');
       return;
@@ -171,14 +201,52 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
     setAssessmentDate(a.assessment_date || new Date().toISOString().slice(0, 10));
     setSourceQuizId(a.source_quiz_id || null);
     setFilterClassId(a.class_id || 'all');
+
+    const loadedPapers: StandardsAssessmentPaper[] =
+      a.papers && a.papers.length > 0
+        ? a.papers.map((p, idx) => ({ id: p.id, name: p.name || `Paper ${idx + 1}` }))
+        : [{ id: 'paper-1', name: 'Paper 1' }];
+    setPapers(loadedPapers);
+    const defaultPaper = loadedPapers[0].id;
+
+    // Build standardsPool from saved standards_catalog + any standards referenced in questions
+    const poolMap = new Map<string, StandardsAssessmentCatalogItem>();
+    for (const item of a.standards_catalog || []) {
+      const key = item.code.trim().toLowerCase();
+      if (key) {
+        poolMap.set(key, {
+          code: item.code.trim(),
+          board: item.board,
+          meaning: item.meaning,
+        });
+      }
+    }
+    for (const q of a.questions || []) {
+      for (const s of q.standards || []) {
+        const clean = s.trim();
+        if (!clean) continue;
+        const key = clean.toLowerCase();
+        if (!poolMap.has(key)) {
+          const cat = findCatalogStandard(clean);
+          poolMap.set(key, {
+            code: clean,
+            board: cat?.board,
+            meaning: cat?.meaning,
+          });
+        }
+      }
+    }
+    setStandardsPool(Array.from(poolMap.values()));
+
     setQuestions(
       a.questions.map((q) => ({
         id: q.id,
         label: q.label,
         prompt: q.prompt || '',
         max_mark: q.max_mark,
+        paper_id: q.paper_id && loadedPapers.some((p) => p.id === q.paper_id) ? q.paper_id : defaultPaper,
         standards: [...(q.standards || [])],
-        pendingStandard: '',
+        dropdownChoice: '',
       })),
     );
     const stringScores: Record<string, Record<string, string>> = {};
@@ -209,12 +277,98 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   const canEdit =
     !readOnly && (!selectedAssessment || isLeader || selectedAssessment.teacher_id === currentUser.id);
 
-  // Suggested standard tags collected from existing assessments + question bank
-  const suggestedStandards = useMemo(() => {
-    const set = new Set<string>();
-    for (const q of questions) {
-      for (const s of q.standards) set.add(s);
+  // Quick lookup for a standard's board & meaning (checks saved pool first, then built-in Cambridge/Edexcel catalog)
+  const getStandardMeta = useCallback(
+    (code: string): StandardsAssessmentCatalogItem => {
+      const clean = code.trim();
+      const inPool = standardsPool.find((s) => s.code.toLowerCase() === clean.toLowerCase());
+      const inCat = findCatalogStandard(clean);
+      return {
+        code: clean,
+        board: inPool?.board || inCat?.board,
+        meaning: inPool?.meaning || inCat?.meaning,
+      };
+    },
+    [standardsPool],
+  );
+
+  // Add a standard to the assessment's separate Standards Pool
+  const addStandardToPool = useCallback(
+    (codeRaw: string, board?: 'Cambridge' | 'Edexcel' | 'Custom', meaning?: string) => {
+      const clean = codeRaw.trim();
+      if (!clean) return;
+      const cat = findCatalogStandard(clean);
+      setStandardsPool((prev) => {
+        const existingIdx = prev.findIndex((x) => x.code.toLowerCase() === clean.toLowerCase());
+        const nextEntry: StandardsAssessmentCatalogItem = {
+          code: existingIdx >= 0 ? prev[existingIdx].code : clean,
+          board: board || prev[existingIdx]?.board || cat?.board,
+          meaning: meaning?.trim() || prev[existingIdx]?.meaning || cat?.meaning,
+        };
+        if (existingIdx >= 0) {
+          return prev.map((x, idx) => (idx === existingIdx ? nextEntry : x));
+        }
+        return [...prev, nextEntry];
+      });
+    },
+    [],
+  );
+
+  const removeStandardFromPool = (code: string) => {
+    setStandardsPool((prev) => prev.filter((s) => s.code.toLowerCase() !== code.toLowerCase()));
+    setQuestions((prev) =>
+      prev.map((q) => ({
+        ...q,
+        standards: q.standards.filter((s) => s.toLowerCase() !== code.toLowerCase()),
+      })),
+    );
+  };
+
+  const handleAddCustomStandardToPool = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const parts = customStdCode
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) {
+      onNotify('Enter a standard code (e.g. CAM-M-6Nf.03 or EDX-MA-N2).', 'error');
+      return;
     }
+    for (const part of parts) {
+      addStandardToPool(part, customStdBoard, customStdMeaning);
+    }
+    setCustomStdCode('');
+    setCustomStdMeaning('');
+    onNotify(`Added ${parts.length} standard(s) to the dropdown list.`, 'success');
+  };
+
+  // Papers management
+  const handleAddPaper = () => {
+    const label = newPaperTitle.trim() || `Paper ${papers.length + 1}`;
+    const id = `paper-${papers.length + 1}-${Date.now().toString(36).slice(-4)}`;
+    setPapers((prev) => [...prev, { id, name: label }]);
+    setNewPaperTitle('');
+    onNotify(`Added ${label}. Assign any question to ${label} using its paper dropdown.`, 'success');
+  };
+
+  const handleRenamePaper = (paperId: string, nextTitle: string) => {
+    setPapers((prev) => prev.map((p) => (p.id === paperId ? { ...p, name: nextTitle } : p)));
+  };
+
+  const handleRemovePaper = (paperId: string) => {
+    if (papers.length <= 1) return;
+    const remaining = papers.filter((p) => p.id !== paperId);
+    const fallbackId = remaining[0].id;
+    setPapers(remaining);
+    setQuestions((prev) =>
+      prev.map((q) => (q.paper_id === paperId ? { ...q, paper_id: fallbackId } : q)),
+    );
+    if (filterPaperId === paperId) setFilterPaperId('all');
+  };
+
+  // Existing standards from bank / other assessments
+  const schoolExistingStandards = useMemo(() => {
+    const set = new Set<string>();
     for (const a of assessments) {
       for (const q of a.questions) {
         for (const s of q.standards || []) set.add(s);
@@ -224,13 +378,14 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       for (const s of bq.standards || []) set.add(s);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [assessments, bankQuestions, questions]);
+  }, [assessments, bankQuestions]);
 
-  // All unique standards in the currently open assessment
+  // All unique standards across active questions & pool
   const activeAssessmentStandards = useMemo(() => {
     const ordered: string[] = [];
     const seen = new Set<string>();
     for (const q of questions) {
+      if (filterPaperId !== 'all' && q.paper_id !== filterPaperId) continue;
       for (const s of q.standards) {
         const clean = s.trim();
         if (clean && !seen.has(clean)) {
@@ -240,14 +395,14 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       }
     }
     return ordered;
-  }, [questions]);
+  }, [filterPaperId, questions]);
 
   const effectiveSelectedStandards = useMemo(
     () => selectedStandards.filter((s) => activeAssessmentStandards.includes(s)),
     [activeAssessmentStandards, selectedStandards],
   );
 
-  // Students shown in mark entry and analytics (scoped by class filter & search)
+  // Students shown in mark entry and analytics
   const visibleStudents = useMemo(() => {
     const needle = studentSearch.trim().toLowerCase();
     return accessibleStudents.filter((st) => {
@@ -260,26 +415,19 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
     });
   }, [accessibleStudents, classId, filterClassId, studentSearch]);
 
-  const handleAddStandardToQuestion = (qIdx: number, rawInput?: string) => {
+  const attachStandardFromDropdown = (qIdx: number, stdCode: string) => {
+    const clean = stdCode.trim();
+    if (!clean) return;
     setQuestions((prev) =>
       prev.map((q, idx) => {
         if (idx !== qIdx) return q;
-        const source = rawInput !== undefined ? rawInput : q.pendingStandard;
-        const additions = source
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        if (additions.length === 0) return q;
-        const nextStds = [...q.standards];
-        for (const add of additions) {
-          if (!nextStds.some((existing) => existing.toLowerCase() === add.toLowerCase())) {
-            nextStds.push(add);
-          }
+        if (q.standards.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+          return { ...q, dropdownChoice: '' };
         }
         return {
           ...q,
-          standards: nextStds,
-          pendingStandard: rawInput !== undefined ? q.pendingStandard : '',
+          standards: [...q.standards, clean],
+          dropdownChoice: '',
         };
       }),
     );
@@ -297,18 +445,30 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
     setClassId(quiz.class_id || '');
     setFilterClassId(quiz.class_id || 'all');
     setAssessmentDate(quiz.quiz_date || new Date().toISOString().slice(0, 10));
+    setPapers([{ id: 'paper-1', name: 'Paper 1' }]);
 
-    const importedQuestions: DraftQuestionRow[] = qList.map((qq, idx) => ({
-      id: qq.id,
-      label: `Q${idx + 1}`,
-      prompt: qq.prompt,
-      max_mark: qq.points || 1,
-      standards: qq.standards && qq.standards.length > 0 ? [...qq.standards] : ['Standard 1'],
-      pendingStandard: '',
-    }));
+    const poolMap = new Map<string, StandardsAssessmentCatalogItem>();
+    const importedQuestions: DraftQuestionRow[] = qList.map((qq, idx) => {
+      const stds = qq.standards && qq.standards.length > 0 ? [...qq.standards] : ['Standard 1'];
+      for (const s of stds) {
+        if (!poolMap.has(s.toLowerCase())) {
+          const cat = findCatalogStandard(s);
+          poolMap.set(s.toLowerCase(), { code: s, board: cat?.board, meaning: cat?.meaning });
+        }
+      }
+      return {
+        id: qq.id,
+        label: `Q${idx + 1}`,
+        prompt: qq.prompt,
+        max_mark: qq.points || 1,
+        paper_id: 'paper-1',
+        standards: stds,
+        dropdownChoice: '',
+      };
+    });
+    setStandardsPool(Array.from(poolMap.values()));
     setQuestions(importedQuestions);
 
-    // Pre-fill student marks from quiz submissions
     const importedScores: Record<string, Record<string, string>> = {};
     for (const sub of submissions.filter((s) => s.quiz_id === quiz.id)) {
       const row: Record<string, string> = {};
@@ -337,17 +497,16 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       return;
     }
 
+    const cleanPapers: StandardsAssessmentPaper[] = papers.map((p, idx) => ({
+      id: p.id,
+      name: p.name.trim() || `Paper ${idx + 1}`,
+    }));
+
     const cleanQuestions: StandardsAssessmentQuestion[] = [];
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];
-      // Flush any typed but not-yet-submitted pendingStandard text
-      const pending = q.pendingStandard
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const mergedStandards = Array.from(new Set([...q.standards, ...pending]));
-      if (mergedStandards.length === 0) {
-        onNotify(`${q.label || `Q${i + 1}`} needs at least 1 standard.`, 'error');
+      if (q.standards.length === 0) {
+        onNotify(`${q.label || `Q${i + 1}`} needs at least 1 standard selected from the dropdown.`, 'error');
         return;
       }
       cleanQuestions.push({
@@ -355,7 +514,8 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         label: q.label.trim() || `Q${i + 1}`,
         ...(q.prompt.trim() ? { prompt: q.prompt.trim() } : {}),
         max_mark: Math.max(0.5, Number(q.max_mark) || 1),
-        standards: mergedStandards,
+        paper_id: cleanPapers.some((p) => p.id === q.paper_id) ? q.paper_id : cleanPapers[0].id,
+        standards: q.standards,
       });
     }
 
@@ -386,6 +546,8 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         class_id: classId || null,
         assessment_date: assessmentDate,
         source_quiz_id: sourceQuizId,
+        papers: cleanPapers,
+        standards_catalog: standardsPool,
         questions: cleanQuestions,
         scores: numericScores,
       };
@@ -399,7 +561,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         );
         await loadData();
         populateFromAssessment(res.assessment);
-        onNotify('Data analysis marks and standards saved!', 'success');
+        onNotify('Assessment papers, standards, and marks saved!', 'success');
       } else {
         const res = await apiRequest<{ assessment: StandardsAssessment }>('/api/standards-assessments', {
           method: 'POST',
@@ -407,7 +569,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         });
         await loadData();
         populateFromAssessment(res.assessment);
-        onNotify('Assessment created! Switch to Charts & Analysis anytime.', 'success');
+        onNotify('Assessment saved! View averages & bar charts anytime.', 'success');
       }
     } catch (err: any) {
       onNotify(err.message || 'Could not save assessment.', 'error');
@@ -417,11 +579,65 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   };
 
   // ==========================================
-  // COMPUTED STANDARDS ANALYTICS
+  // ANALYTICS COMPUTATIONS (PER PAPER, PER STANDARD, PER STUDENT, AVERAGES)
   // ==========================================
+  const paperFilteredQuestions = useMemo(() => {
+    if (filterPaperId === 'all') return questions;
+    return questions.filter((q) => q.paper_id === filterPaperId);
+  }, [filterPaperId, questions]);
+
+  const filteredQuestions = useMemo(() => {
+    if (effectiveSelectedStandards.length === 0) return paperFilteredQuestions;
+    return paperFilteredQuestions.filter((q) => q.standards.some((s) => effectiveSelectedStandards.includes(s)));
+  }, [effectiveSelectedStandards, paperFilteredQuestions]);
+
+  // Per-Paper Averages
+  const perPaperAnalytics = useMemo(() => {
+    return papers.map((paper) => {
+      const pQs = questions.filter((q) => q.paper_id === paper.id);
+      const maxMark = pQs.reduce((s, q) => s + (Number(q.max_mark) || 0), 0);
+      let assessedCount = 0;
+      let earnedSum = 0;
+      let possibleSum = 0;
+
+      for (const st of visibleStudents) {
+        const row = scores[st.id] || {};
+        let hasAny = false;
+        let stEarned = 0;
+        let stPossible = 0;
+        for (const q of pQs) {
+          const raw = (row[q.id] ?? '').trim();
+          if (raw !== '') {
+            const num = Number(raw);
+            if (Number.isFinite(num)) {
+              hasAny = true;
+              stEarned += Math.max(0, Math.min(q.max_mark, num));
+              stPossible += q.max_mark;
+            }
+          }
+        }
+        if (hasAny && stPossible > 0) {
+          assessedCount += 1;
+          earnedSum += stEarned;
+          possibleSum += stPossible;
+        }
+      }
+
+      return {
+        paper,
+        questionCount: pQs.length,
+        maxMark: Math.round(maxMark * 10) / 10,
+        assessedCount,
+        avgMark: assessedCount > 0 ? Math.round((earnedSum / assessedCount) * 10) / 10 : null,
+        avgPct: possibleSum > 0 ? Math.round((earnedSum / possibleSum) * 1000) / 10 : null,
+      };
+    });
+  }, [papers, questions, scores, visibleStudents]);
+
+  // Per-Standard Analytics (respecting Paper filter)
   const perStandardAnalytics = useMemo(() => {
     return activeAssessmentStandards.map((std) => {
-      const matchingQs = questions.filter((q) => q.standards.includes(std));
+      const matchingQs = paperFilteredQuestions.filter((q) => q.standards.includes(std));
       const totalPossible = matchingQs.reduce((sum, q) => sum + (Number(q.max_mark) || 0), 0);
 
       let assessedCount = 0;
@@ -459,6 +675,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       const avgMark = assessedCount > 0 ? Math.round((earnedSum / assessedCount) * 10) / 10 : null;
       return {
         standard: std,
+        meta: getStandardMeta(std),
         questionCount: matchingQs.length,
         totalPossible: Math.round(totalPossible * 10) / 10,
         assessedCount,
@@ -467,15 +684,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         masteredCount,
       };
     });
-  }, [activeAssessmentStandards, questions, scores, visibleStudents]);
+  }, [activeAssessmentStandards, getStandardMeta, paperFilteredQuestions, scores, visibleStudents]);
 
-  // Filtered questions based on selected standard(s)
-  const filteredQuestions = useMemo(() => {
-    if (effectiveSelectedStandards.length === 0) return questions;
-    return questions.filter((q) => q.standards.some((s) => effectiveSelectedStandards.includes(s)));
-  }, [effectiveSelectedStandards, questions]);
-
-  // Per-student breakdown for both filtered standard(s) AND every individual standard
+  // Per-Student Analytics (including Filtered %, Overall %, Per-Paper %, & Per-Standard %)
   const studentAnalysisRows = useMemo(() => {
     const rows = visibleStudents.map((st) => {
       const row = scores[st.id] || {};
@@ -495,9 +706,33 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         }
       }
 
+      const byPaper: Record<string, { earned: number; possible: number; pct: number | null }> = {};
+      for (const paper of papers) {
+        const pQs = questions.filter((q) => q.paper_id === paper.id);
+        let pe = 0;
+        let pp = 0;
+        let hasP = false;
+        for (const q of pQs) {
+          const raw = (row[q.id] ?? '').trim();
+          if (raw !== '') {
+            const num = Number(raw);
+            if (Number.isFinite(num)) {
+              hasP = true;
+              pe += Math.max(0, Math.min(q.max_mark, num));
+              pp += q.max_mark;
+            }
+          }
+        }
+        byPaper[paper.id] = {
+          earned: Math.round(pe * 100) / 100,
+          possible: Math.round(pp * 100) / 100,
+          pct: hasP && pp > 0 ? Math.round((pe / pp) * 1000) / 10 : null,
+        };
+      }
+
       const byStandard: Record<string, { earned: number; possible: number; pct: number | null }> = {};
       for (const std of activeAssessmentStandards) {
-        const qsForStd = questions.filter((q) => q.standards.includes(std));
+        const qsForStd = paperFilteredQuestions.filter((q) => q.standards.includes(std));
         let e = 0;
         let p = 0;
         let hasStd = false;
@@ -530,6 +765,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         filteredEarned: Math.round(filteredEarned * 100) / 100,
         filteredPossible: Math.round(filteredPossible * 100) / 100,
         filteredPct,
+        byPaper,
         byStandard,
       };
     });
@@ -542,13 +778,30 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       const bp = b.filteredPct ?? -1;
       return sortOrder === 'desc' ? bp - ap : ap - bp;
     });
-  }, [activeAssessmentStandards, filteredQuestions, questions, scores, sortOrder, visibleStudents]);
+  }, [
+    activeAssessmentStandards,
+    filteredQuestions,
+    paperFilteredQuestions,
+    papers,
+    questions,
+    scores,
+    sortOrder,
+    visibleStudents,
+  ]);
 
   const summaryKpis = useMemo(() => {
     const scoredRows = studentAnalysisRows.filter((r) => r.hasFilteredData && r.filteredPct !== null);
     const avgPct =
       scoredRows.length > 0
         ? Math.round((scoredRows.reduce((s, r) => s + (r.filteredPct || 0), 0) / scoredRows.length) * 10) / 10
+        : null;
+    const avgMark =
+      scoredRows.length > 0
+        ? Math.round((scoredRows.reduce((s, r) => s + r.filteredEarned, 0) / scoredRows.length) * 10) / 10
+        : null;
+    const avgPossible =
+      scoredRows.length > 0
+        ? Math.round((scoredRows.reduce((s, r) => s + r.filteredPossible, 0) / scoredRows.length) * 10) / 10
         : null;
     const mastered = scoredRows.filter((r) => (r.filteredPct || 0) >= 80).length;
     const masteryRate = scoredRows.length > 0 ? Math.round((mastered / scoredRows.length) * 100) : null;
@@ -557,9 +810,34 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       totalStudents: visibleStudents.length,
       standardsCount: activeAssessmentStandards.length,
       avgPct,
+      avgMark,
+      avgPossible,
       masteryRate,
     };
   }, [activeAssessmentStandards.length, studentAnalysisRows, visibleStudents.length]);
+
+  const catalogSubjects = useMemo(() => {
+    const set = new Set<string>();
+    CURRICULUM_STANDARDS_CATALOG.forEach((s) => set.add(s.subject));
+    return Array.from(set).sort();
+  }, []);
+
+  const filteredCatalog = useMemo(() => {
+    const q = refSearch.trim().toLowerCase();
+    return CURRICULUM_STANDARDS_CATALOG.filter((entry) => {
+      if (refBoardFilter !== 'all' && entry.board !== refBoardFilter) return false;
+      if (refSubjectFilter !== 'all' && entry.subject !== refSubjectFilter) return false;
+      if (
+        q &&
+        !entry.code.toLowerCase().includes(q) &&
+        !entry.meaning.toLowerCase().includes(q) &&
+        !entry.stage.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [refBoardFilter, refSearch, refSubjectFilter]);
 
   const toggleStandardFilter = (std: string) => {
     setSelectedStandards((prev) =>
@@ -576,10 +854,16 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       const obj: Record<string, unknown> = {
         Student: r.student.full_name,
         Class: classes.find((c) => c.id === r.student.class_id)?.name || '—',
-        'Filtered Standards Earned': r.hasFilteredData ? r.filteredEarned : '—',
-        'Filtered Standards Max': r.hasFilteredData ? r.filteredPossible : '—',
-        'Filtered Standards %': r.filteredPct !== null ? `${r.filteredPct}%` : '—',
+        'Filtered Earned': r.hasFilteredData ? r.filteredEarned : '—',
+        'Filtered Max': r.hasFilteredData ? r.filteredPossible : '—',
+        'Filtered Average %': r.filteredPct !== null ? `${r.filteredPct}%` : '—',
       };
+      if (papers.length > 1) {
+        for (const p of papers) {
+          const pd = r.byPaper[p.id];
+          obj[`${p.name} (%)`] = pd && pd.pct !== null ? `${pd.earned}/${pd.possible} (${pd.pct}%)` : '—';
+        }
+      }
       for (const std of activeAssessmentStandards) {
         const d = r.byStandard[std];
         obj[`${std} (Mark)`] = d && d.pct !== null ? `${d.earned}/${d.possible}` : '—';
@@ -613,18 +897,26 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       effectiveSelectedStandards.length > 0
         ? effectiveSelectedStandards.join(', ')
         : 'All Standards';
-    doc.text(`Date: ${assessmentDate} · Filter: ${filterLabel}`, 14, 25);
+    const avgSummary = summaryKpis.avgPct !== null ? ` · Overall Class Avg: ${summaryKpis.avgPct}%` : '';
+    doc.text(`Date: ${assessmentDate} · Filter: ${filterLabel}${avgSummary}`, 14, 25);
 
     const head = [
       'Student',
-      'Filtered Mark',
-      'Filtered %',
+      'Total Mark',
+      'Average %',
+      ...(papers.length > 1 ? papers.map((p) => p.name) : []),
       ...activeAssessmentStandards.map((s) => `${s}`),
     ];
     const body = studentAnalysisRows.map((r) => [
       r.student.full_name,
       r.hasFilteredData ? `${r.filteredEarned} / ${r.filteredPossible}` : '—',
       r.filteredPct !== null ? `${r.filteredPct}%` : '—',
+      ...(papers.length > 1
+        ? papers.map((p) => {
+            const pd = r.byPaper[p.id];
+            return pd && pd.pct !== null ? `${pd.earned}/${pd.possible} (${pd.pct}%)` : '—';
+          })
+        : []),
       ...activeAssessmentStandards.map((std) => {
         const d = r.byStandard[std];
         return d && d.pct !== null ? `${d.earned}/${d.possible} (${d.pct}%)` : '—';
@@ -656,34 +948,45 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900">Data Analysis &amp; Standards Mastery</h2>
+          <h2 className="text-2xl font-bold text-slate-900 font-['Outfit']">Data Analysis &amp; Standards Mastery</h2>
           <p className="mt-0.5 text-sm text-slate-600">
-            Tag 1 or more standards to each question, enter student marks per question, filter by standards, and inspect bar charts.
+            Build separate curriculum standards (Cambridge, Edexcel, or custom), support multi-paper exams, calculate averages, and inspect bar charts.
           </p>
         </div>
 
-        {!readOnly && (
-          <div className="flex flex-wrap items-center gap-2">
-            {quizzes.some((q) => (q.questions?.length || 0) > 0) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setReferenceOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-amber-600" />
+            Cambridge &amp; Edexcel Standards Reference
+          </button>
+
+          {!readOnly && (
+            <>
+              {quizzes.some((q) => (q.questions?.length || 0) > 0) && (
+                <button
+                  type="button"
+                  onClick={() => setQuizImportOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                >
+                  <Layers className="h-3.5 w-3.5 text-teal-600" />
+                  Import from Quiz
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setQuizImportOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                onClick={() => populateFromAssessment(null)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer whitespace-nowrap"
               >
-                <Layers className="h-3.5 w-3.5 text-teal-600" />
-                Import from Quiz
+                <Plus className="h-3.5 w-3.5" />
+                New Analysis Assessment
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => populateFromAssessment(null)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              New Analysis Assessment
-            </button>
-          </div>
-        )}
+            </>
+          )}
+        </div>
       </div>
 
       {/* Optional Import Quiz Picker */}
@@ -737,6 +1040,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               {assessments.map((a) => {
                 const active = a.id === selectedId;
                 const stdSet = new Set(a.questions.flatMap((q) => q.standards || []));
+                const paperCount = a.papers?.length || 1;
                 return (
                   <div
                     key={a.id}
@@ -751,7 +1055,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     >
                       <p className="text-xs font-bold text-slate-900 truncate">{a.title}</p>
                       <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                        {a.questions.length} Qs · {stdSet.size} Std{stdSet.size === 1 ? '' : 's'} · {a.assessment_date}
+                        {paperCount} Paper{paperCount === 1 ? '' : 's'} · {a.questions.length} Qs · {stdSet.size} Std{stdSet.size === 1 ? '' : 's'} · {a.assessment_date}
                       </p>
                       {a.class_name && (
                         <p className="mt-0.5 text-[11px] text-slate-400 truncate">{a.class_name}</p>
@@ -819,7 +1123,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 }`}
               >
                 <BarChart3 className="h-3.5 w-3.5 text-teal-600" />
-                Charts &amp; Standards Filter
+                Charts, Averages &amp; Filter
               </button>
               <button
                 type="button"
@@ -831,7 +1135,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 }`}
               >
                 <Table2 className="h-3.5 w-3.5 text-teal-600" />
-                Questions, Standards &amp; Marks
+                Papers, Standards &amp; Marks
               </button>
             </div>
 
@@ -872,19 +1176,19 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
 
           {subView === 'entry' ? (
             /* ==========================================
-               SUB-VIEW 1: QUESTIONS, STANDARDS & MARK MATRIX
+               SUB-VIEW 1: DETAILS, PAPERS, SEPARATE STANDARDS POOL, QUESTIONS & MARKS
                ========================================== */
             <div className="space-y-5">
-              {/* Assessment Details */}
+              {/* 1. Assessment Details + Papers */}
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-                <h3 className="text-base font-bold text-slate-900">1. Assessment Details</h3>
+                <h3 className="text-base font-bold text-slate-900">1. Assessment Details &amp; Papers</h3>
                 <div className="grid gap-3 sm:grid-cols-4">
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-xs font-semibold text-slate-700">Assessment Title</label>
                     <input
                       type="text"
                       disabled={!canEdit}
-                      placeholder="e.g. Unit 4 Fractions & Geometry Test"
+                      placeholder="e.g. Cambridge Checkpoint Mock — Term 2"
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
@@ -917,42 +1221,250 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     />
                   </div>
                 </div>
-                <div className="sm:max-w-xs">
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Target Class</label>
-                  <select
-                    disabled={!canEdit}
-                    value={classId}
-                    onChange={(e) => {
-                      setClassId(e.target.value);
-                      setFilterClassId(e.target.value || 'all');
-                    }}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
-                  >
-                    <option value="">All My Students</option>
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+
+                <div className="grid gap-4 sm:grid-cols-12 items-end">
+                  <div className="sm:col-span-4">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Target Class</label>
+                    <select
+                      disabled={!canEdit}
+                      value={classId}
+                      onChange={(e) => {
+                        setClassId(e.target.value);
+                        setFilterClassId(e.target.value || 'all');
+                      }}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+                    >
+                      <option value="">All My Students</option>
+                      {classes.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Multi-Paper Manager */}
+                  <div className="sm:col-span-8 space-y-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Assessment Papers ({papers.length}) — add Paper 1, Paper 2, etc.
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {papers.map((paper, idx) => (
+                        <div
+                          key={paper.id}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+                        >
+                          <input
+                            type="text"
+                            disabled={!canEdit}
+                            value={paper.name}
+                            onChange={(e) => handleRenamePaper(paper.id, e.target.value)}
+                            aria-label={`Paper ${idx + 1} title`}
+                            className="w-24 bg-transparent text-xs font-semibold text-slate-800 focus:outline-none"
+                          />
+                          {canEdit && papers.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemovePaper(paper.id)}
+                              className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                              aria-label={`Remove ${paper.name}`}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+
+                      {canEdit && (
+                        <div className="inline-flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            placeholder={`Paper ${papers.length + 1}`}
+                            value={newPaperTitle}
+                            onChange={(e) => setNewPaperTitle(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddPaper();
+                              }
+                            }}
+                            className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddPaper}
+                            className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer whitespace-nowrap"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Add Paper
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {/* Questions + Multiple Standards */}
+              {/* 2. Separate Standards Pool */}
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-base font-bold text-slate-900">
-                      2. Questions &amp; Learning Standards ({questions.length})
+                      2. Curriculum Standards List ({standardsPool.length})
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Attach 1 or more curriculum standards to each question (type a standard and press Enter or Add).
+                      Add all standards for this assessment here first — they appear in the dropdown beside every question below.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReferenceOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer whitespace-nowrap"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Browse Cambridge &amp; Edexcel Meanings
+                  </button>
+                </div>
+
+                {canEdit && (
+                  <div className="grid gap-2 sm:grid-cols-12 items-end rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="sm:col-span-3">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Standard Code</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. CAM-M-6Nf.03"
+                        value={customStdCode}
+                        onChange={(e) => setCustomStdCode(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Board</label>
+                      <select
+                        value={customStdBoard}
+                        onChange={(e) => setCustomStdBoard(e.target.value as 'Cambridge' | 'Edexcel' | 'Custom')}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="Cambridge">Cambridge</option>
+                        <option value="Edexcel">Edexcel</option>
+                        <option value="Custom">Custom</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-5">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        Meaning / Description (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Explain what this standard assesses"
+                        value={customStdMeaning}
+                        onChange={(e) => setCustomStdMeaning(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCustomStandardToPool();
+                          }
+                        }}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <button
+                        type="button"
+                        onClick={() => handleAddCustomStandardToPool()}
+                        className="w-full rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                      >
+                        + Add Standard
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {schoolExistingStandards.length > 0 && canEdit && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                    <span className="font-semibold text-slate-700 mr-1">Previously used in school:</span>
+                    {schoolExistingStandards.slice(0, 12).map((code) => {
+                      const inPool = standardsPool.some((x) => x.code.toLowerCase() === code.toLowerCase());
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => addStandardToPool(code)}
+                          disabled={inPool}
+                          className={`rounded-md border px-2 py-0.5 font-medium transition cursor-pointer ${
+                            inPool
+                              ? 'border-teal-200 bg-teal-50 text-teal-700'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-teal-400'
+                          }`}
+                        >
+                          {inPool ? `✓ ${code}` : `+ ${code}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {standardsPool.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                    No standards added yet. Use the form above or click &ldquo;Browse Cambridge &amp; Edexcel Meanings&rdquo;.
+                  </p>
+                ) : (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {standardsPool.map((item) => (
+                      <div
+                        key={item.code}
+                        className="flex items-start justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                            <span>{item.code}</span>
+                            {item.board && (
+                              <>
+                                <span aria-hidden="true" className="text-slate-300">·</span>
+                                <span className="font-medium text-teal-700">{item.board}</span>
+                              </>
+                            )}
+                          </div>
+                          {item.meaning && (
+                            <p className="mt-0.5 text-[11px] text-slate-600 leading-snug">{item.meaning}</p>
+                          )}
+                        </div>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => removeStandardFromPool(item.code)}
+                            className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                            aria-label={`Remove ${item.code}`}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Questions + Paper & Standards Dropdowns */}
+              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      3. Questions, Paper Assignment &amp; Standards Dropdown ({questions.length})
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Assign each question to a paper and pick 1 or more standards from the dropdown beside the question.
                     </p>
                   </div>
                   {canEdit && (
                     <button
                       type="button"
-                      onClick={() => setQuestions((prev) => [...prev, makeEmptyAnalysisQuestion(prev.length)])}
+                      onClick={() =>
+                        setQuestions((prev) => [
+                          ...prev,
+                          makeEmptyAnalysisQuestion(prev.length, papers[0]?.id || 'paper-1'),
+                        ])
+                      }
                       className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -960,13 +1472,6 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     </button>
                   )}
                 </div>
-
-                {suggestedStandards.length > 0 && canEdit && (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
-                    <span className="font-semibold text-slate-700">Existing standards in your school: </span>
-                    {suggestedStandards.slice(0, 14).join(' · ')}
-                  </div>
-                )}
 
                 <div className="space-y-3">
                   {questions.map((q, qIdx) => (
@@ -989,14 +1494,35 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold"
                           />
                         </div>
-                        <div className="sm:col-span-7">
+
+                        <div className="sm:col-span-2">
+                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">Paper</label>
+                          <select
+                            disabled={!canEdit}
+                            value={q.paper_id}
+                            onChange={(e) =>
+                              setQuestions((prev) =>
+                                prev.map((item, i) => (i === qIdx ? { ...item, paper_id: e.target.value } : item)),
+                              )
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                          >
+                            {papers.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="sm:col-span-5">
                           <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                             Question Topic / Note (Optional)
                           </label>
                           <input
                             type="text"
                             disabled={!canEdit}
-                            placeholder="e.g. Solve fraction word problem"
+                            placeholder="e.g. Solve multi-step fraction problem"
                             value={q.prompt}
                             onChange={(e) =>
                               setQuestions((prev) =>
@@ -1006,6 +1532,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                           />
                         </div>
+
                         <div className="sm:col-span-2">
                           <label className="mb-1 block text-[11px] font-semibold text-slate-600">Max Mark</label>
                           <input
@@ -1024,6 +1551,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums font-semibold"
                           />
                         </div>
+
                         <div className="sm:col-span-1 flex justify-end">
                           {canEdit && questions.length > 1 && (
                             <button
@@ -1038,95 +1566,88 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Standards for this question */}
-                      <div className="space-y-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] font-semibold text-slate-600">Standards:</span>
-                          {q.standards.length === 0 ? (
-                            <span className="text-[11px] font-semibold text-amber-700">
-                              Add at least 1 standard below
-                            </span>
-                          ) : (
-                            q.standards.map((std) => (
-                              <span
-                                key={std}
-                                className="inline-flex items-center gap-1 rounded-md border border-teal-300 bg-teal-50 px-2 py-0.5 text-xs font-semibold text-teal-900"
-                              >
-                                {std}
-                                {canEdit && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setQuestions((prev) =>
-                                        prev.map((item, i) =>
-                                          i === qIdx
-                                            ? { ...item, standards: item.standards.filter((s) => s !== std) }
-                                            : item,
-                                        ),
-                                      )
-                                    }
-                                    className="text-teal-700 hover:text-rose-600 cursor-pointer"
-                                    aria-label={`Remove ${std}`}
-                                  >
-                                    <X className="h-3 w-3" />
-                                  </button>
-                                )}
-                              </span>
-                            ))
-                          )}
-                        </div>
-
+                      {/* Standard Dropdown beside each question + Attached Standards */}
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
                         {canEdit && (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <input
-                              type="text"
-                              list={`std-suggest-${q.id}`}
-                              placeholder="Type standard (e.g. 5.NF.A.1 or MP.2) — comma-separated for multiple"
-                              value={q.pendingStandard}
-                              onChange={(e) =>
-                                setQuestions((prev) =>
-                                  prev.map((item, i) =>
-                                    i === qIdx ? { ...item, pendingStandard: e.target.value } : item,
-                                  ),
-                                )
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleAddStandardToQuestion(qIdx);
-                                }
-                              }}
-                              className="flex-1 min-w-[220px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
-                            />
-                            <datalist id={`std-suggest-${q.id}`}>
-                              {suggestedStandards.map((s) => (
-                                <option key={s} value={s} />
-                              ))}
-                            </datalist>
-                            <button
-                              type="button"
-                              onClick={() => handleAddStandardToQuestion(qIdx)}
-                              className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer whitespace-nowrap"
+                          <div className="min-w-[240px]">
+                            <select
+                              value={q.dropdownChoice}
+                              onChange={(e) => attachStandardFromDropdown(qIdx, e.target.value)}
+                              aria-label={`Select standard for ${q.label}`}
+                              className="w-full rounded-lg border border-teal-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:outline-none"
                             >
-                              + Add Standard
-                            </button>
+                              <option value="">
+                                {standardsPool.length === 0
+                                  ? 'Add standards in Section 2 first…'
+                                  : '+ Select standard from pool…'}
+                              </option>
+                              {standardsPool.map((sp) => (
+                                <option
+                                  key={sp.code}
+                                  value={sp.code}
+                                  disabled={q.standards.some((s) => s.toLowerCase() === sp.code.toLowerCase())}
+                                >
+                                  {sp.code}
+                                  {sp.meaning ? ` — ${sp.meaning.slice(0, 48)}${sp.meaning.length > 48 ? '…' : ''}` : ''}
+                                </option>
+                              ))}
+                            </select>
                           </div>
                         )}
+
+                        <div className="flex flex-wrap items-center gap-1.5 flex-1">
+                          {q.standards.length === 0 ? (
+                            <span className="text-xs font-medium text-amber-700">
+                              Select 1 or more standards from the dropdown
+                            </span>
+                          ) : (
+                            q.standards.map((std) => {
+                              const meta = getStandardMeta(std);
+                              return (
+                                <span
+                                  key={std}
+                                  title={meta.meaning || std}
+                                  className="inline-flex items-center gap-1.5 rounded-md border border-teal-300 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-900"
+                                >
+                                  {std}
+                                  {canEdit && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setQuestions((prev) =>
+                                          prev.map((item, i) =>
+                                            i === qIdx
+                                              ? { ...item, standards: item.standards.filter((s) => s !== std) }
+                                              : item,
+                                          ),
+                                        )
+                                      }
+                                      className="text-teal-700 hover:text-rose-600 cursor-pointer"
+                                      aria-label={`Remove ${std}`}
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </span>
+                              );
+                            })
+                          )}
+                        </div>
                       </div>
                     </div>
                   ))}
                 </div>
               </div>
 
-              {/* Student Marks Matrix */}
+              {/* 4. Student Marks Matrix */}
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-base font-bold text-slate-900">
-                      3. Student Marks per Question ({visibleStudents.length} students)
+                      4. Student Marks per Question ({visibleStudents.length} students)
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Enter each student’s score for every question. Leave blank if a student was absent.
+                      Enter each student’s mark per question across all papers. Totals and averages are calculated automatically.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1164,17 +1685,23 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                           <th className="px-3 py-2.5 font-bold sticky left-0 bg-slate-50 z-10 min-w-[160px]">
                             Student
                           </th>
-                          {questions.map((q) => (
-                            <th key={q.id} className="px-3 py-2.5 font-bold min-w-[110px]">
-                              <div>
-                                {q.label} <span className="font-normal text-slate-500">(/{q.max_mark})</span>
-                              </div>
-                              <div className="text-[10px] font-medium text-teal-700 truncate max-w-[120px]">
-                                {q.standards.join(', ') || 'No standard'}
-                              </div>
-                            </th>
-                          ))}
-                          <th className="px-3 py-2.5 font-bold text-right">Total</th>
+                          {questions.map((q) => {
+                            const pTitle = papers.find((p) => p.id === q.paper_id)?.name;
+                            return (
+                              <th key={q.id} className="px-3 py-2.5 font-bold min-w-[115px]">
+                                <div>
+                                  {q.label} <span className="font-normal text-slate-500">(/{q.max_mark})</span>
+                                </div>
+                                {papers.length > 1 && pTitle && (
+                                  <div className="text-[10px] font-semibold text-amber-700 truncate">{pTitle}</div>
+                                )}
+                                <div className="text-[10px] font-medium text-teal-700 truncate max-w-[120px]">
+                                  {q.standards.join(', ') || 'No standard'}
+                                </div>
+                              </th>
+                            );
+                          })}
+                          <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap">Total &amp; Avg %</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -1189,6 +1716,8 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                               totalPossible += q.max_mark;
                             }
                           }
+                          const pct =
+                            totalPossible > 0 ? Math.round((totalEarned / totalPossible) * 1000) / 10 : null;
                           return (
                             <tr key={st.id} className="hover:bg-slate-50">
                               <td className="px-3 py-2 font-semibold text-slate-900 sticky left-0 bg-white">
@@ -1215,9 +1744,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                                   />
                                 </td>
                               ))}
-                              <td className="px-3 py-2 text-right tabular-nums font-bold text-teal-800">
-                                {totalPossible > 0
-                                  ? `${Math.round(totalEarned * 10) / 10} / ${Math.round(totalPossible * 10) / 10}`
+                              <td className="px-3 py-2 text-right tabular-nums font-bold text-teal-800 whitespace-nowrap">
+                                {pct !== null
+                                  ? `${Math.round(totalEarned * 10) / 10}/${Math.round(totalPossible * 10) / 10} (${pct}%)`
                                   : '—'}
                               </td>
                             </tr>
@@ -1237,7 +1766,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                     >
                       <Save className="h-3.5 w-3.5" />
-                      {saving ? 'Saving…' : 'Save & View Bar Charts'}
+                      {saving ? 'Saving…' : 'Save & Calculate Averages'}
                     </button>
                   </div>
                 )}
@@ -1245,7 +1774,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
             </div>
           ) : (
             /* ==========================================
-               SUB-VIEW 2: STANDARDS FILTER, BAR CHARTS & BREAKDOWN
+               SUB-VIEW 2: STANDARDS & PAPER FILTERS, AVERAGES, BAR CHARTS & BREAKDOWN
                ========================================== */
             <div className="space-y-5">
               {/* Filter Controls */}
@@ -1253,7 +1782,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
                     <Filter className="h-3.5 w-3.5 text-teal-600" />
-                    <span>Filter by Standard(s)</span>
+                    <span>Filter by Paper &amp; Standard(s)</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <select
@@ -1290,9 +1819,41 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   </div>
                 </div>
 
+                {/* Paper Filter Segmented Control */}
+                {papers.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
+                    <span className="text-[11px] font-semibold text-slate-500 mr-1">Paper:</span>
+                    <button
+                      type="button"
+                      onClick={() => setFilterPaperId('all')}
+                      className={`rounded-lg px-3 py-1 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                        filterPaperId === 'all'
+                          ? 'bg-amber-600 text-white'
+                          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      All Papers ({papers.length})
+                    </button>
+                    {papers.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setFilterPaperId(p.id)}
+                        className={`rounded-lg px-3 py-1 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                          filterPaperId === p.id
+                            ? 'bg-amber-600 text-white'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {p.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {activeAssessmentStandards.length === 0 ? (
                   <p className="text-xs text-slate-500">
-                    No standards tagged yet. Switch to &ldquo;Questions, Standards &amp; Marks&rdquo; to add standards.
+                    No standards tagged yet. Switch to &ldquo;Papers, Standards &amp; Marks&rdquo; to select standards.
                   </p>
                 ) : (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1309,10 +1870,12 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     </button>
                     {activeAssessmentStandards.map((std) => {
                       const active = effectiveSelectedStandards.includes(std);
+                      const meta = getStandardMeta(std);
                       return (
                         <button
                           key={std}
                           type="button"
+                          title={meta.meaning || std}
                           onClick={() => toggleStandardFilter(std)}
                           className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                             active
@@ -1328,7 +1891,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 )}
               </div>
 
-              {/* 4-Card Summary Strip */}
+              {/* 4-Card Summary & Calculated Averages Strip */}
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-slate-500">Assessed Students</p>
@@ -1338,14 +1901,16 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <p className="text-xs font-semibold text-slate-500">Matching Questions</p>
+                  <p className="text-xs font-semibold text-slate-500">Calculated Average Score</p>
                   <p className="mt-1 tabular-nums text-2xl font-bold text-slate-900">
-                    {filteredQuestions.length}
+                    {summaryKpis.avgMark !== null && summaryKpis.avgPossible !== null
+                      ? `${summaryKpis.avgMark} / ${summaryKpis.avgPossible}`
+                      : '—'}
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-slate-500">
-                    {effectiveSelectedStandards.length > 0 ? 'Filtered Standards Avg' : 'Overall Average'}
+                    {effectiveSelectedStandards.length > 0 ? 'Filtered Average %' : 'Overall Average %'}
                   </p>
                   <p className="mt-1 tabular-nums text-2xl font-bold text-teal-700">
                     {summaryKpis.avgPct !== null ? `${summaryKpis.avgPct}%` : '—'}
@@ -1359,6 +1924,36 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 </div>
               </div>
 
+              {/* Multi-Paper Averages Bar (whenever >= 2 papers exist) */}
+              {papers.length > 1 && (
+                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2">
+                  <h3 className="text-sm font-bold text-slate-900">Average by Assessment Paper</h3>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {perPaperAnalytics.map((pa) => (
+                      <div
+                        key={pa.paper.id}
+                        className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5"
+                      >
+                        <div>
+                          <p className="text-xs font-bold text-slate-900">{pa.paper.name}</p>
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            {pa.questionCount} Qs · max {pa.maxMark}
+                          </p>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          <p className="text-base font-bold text-teal-700">
+                            {pa.avgPct !== null ? `${pa.avgPct}%` : '—'}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {pa.avgMark !== null ? `avg ${pa.avgMark}/${pa.maxMark}` : 'No marks'}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Bar Chart 1: Class Average % by Standard */}
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1367,7 +1962,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       Bar Chart: Class Average by Standard (%)
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Click any standard bar to filter student marks below by that standard. Dashed line marks 80% mastery.
+                      Click any standard bar to filter student marks below. Dashed line marks 80% mastery.
                     </p>
                   </div>
                   {effectiveSelectedStandards.length > 0 && (
@@ -1387,9 +1982,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   </p>
                 ) : (
                   <div className="relative pt-4">
-                    {/* Chart Plot Area */}
                     <div className="relative h-64 border-b border-l border-slate-300 pl-10 pr-2 flex items-end gap-4 overflow-x-auto">
-                      {/* Horizontal percentage gridlines */}
                       {[25, 50, 75, 80, 100].map((mark) => (
                         <div
                           key={mark}
@@ -1418,7 +2011,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             type="button"
                             onClick={() => toggleStandardFilter(item.standard)}
                             className="group relative z-10 flex h-full min-w-[84px] flex-1 flex-col items-center justify-end cursor-pointer focus:outline-none"
-                            title={`${item.standard}: ${item.avgPct !== null ? `${item.avgPct}%` : 'No scores yet'}`}
+                            title={`${item.standard}${item.meta.meaning ? `: ${item.meta.meaning}` : ''} (${
+                              item.avgPct !== null ? `${item.avgPct}%` : 'No scores yet'
+                            })`}
                           >
                             <span className="mb-1 text-[11px] font-bold tabular-nums text-slate-800">
                               {item.avgPct !== null ? `${item.avgPct}%` : '—'}
@@ -1438,7 +2033,6 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       })}
                     </div>
 
-                    {/* X-Axis Standard Labels */}
                     <div className="pl-10 pr-2 pt-2 flex gap-4 overflow-x-auto">
                       {perStandardAnalytics.map((item) => {
                         const isSelected = effectiveSelectedStandards.includes(item.standard);
@@ -1448,7 +2042,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                               className={`truncate text-xs font-bold ${
                                 isSelected ? 'text-teal-700' : 'text-slate-800'
                               }`}
-                              title={item.standard}
+                              title={item.meta.meaning || item.standard}
                             >
                               {item.standard}
                             </p>
@@ -1474,7 +2068,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         : '(All Standards Combined)'}
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Displays each student’s mark and percentage mastery for the active standard filter.
+                      Displays each student’s mark and percentage mastery alongside the class average ({summaryKpis.avgPct !== null ? `${summaryKpis.avgPct}%` : '—'}).
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
@@ -1529,14 +2123,14 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 )}
               </div>
 
-              {/* Complete Student × Standard Breakdown Table */}
+              {/* Complete Student × Paper × Standard Breakdown Table with Calculated Averages Row */}
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
-                    Student Marks by Each Standard
+                    Student Marks &amp; Class Averages by Standard{papers.length > 1 ? ' and Paper' : ''}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Every student’s exact score in each standard side-by-side. Click any standard column to filter.
+                    Click any standard column header to filter charts and averages to that standard.
                   </p>
                 </div>
 
@@ -1548,12 +2142,20 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         <th className="px-3 py-2.5 font-bold">
                           {effectiveSelectedStandards.length > 0 ? 'Filtered Total' : 'Overall Total'}
                         </th>
+                        {papers.length > 1 &&
+                          papers.map((p) => (
+                            <th key={p.id} className="px-3 py-2.5 font-bold text-amber-800 whitespace-nowrap">
+                              {p.name}
+                            </th>
+                          ))}
                         {activeAssessmentStandards.map((std) => {
                           const active = effectiveSelectedStandards.includes(std);
+                          const meta = getStandardMeta(std);
                           return (
-                            <th key={std} className="px-3 py-2.5 font-bold">
+                            <th key={std} className="px-3 py-2.5 font-bold whitespace-nowrap">
                               <button
                                 type="button"
+                                title={meta.meaning || std}
                                 onClick={() => toggleStandardFilter(std)}
                                 className={`hover:underline cursor-pointer ${
                                   active ? 'text-teal-700 underline' : 'text-slate-700'
@@ -1567,10 +2169,35 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
+                      {/* Class Average Summary Row */}
+                      <tr className="bg-teal-50/70 font-bold text-teal-950 border-b border-teal-200">
+                        <td className="px-3 py-2.5">Class Average</td>
+                        <td className="px-3 py-2.5 tabular-nums">
+                          {summaryKpis.avgPct !== null
+                            ? `${summaryKpis.avgMark}/${summaryKpis.avgPossible} (${summaryKpis.avgPct}%)`
+                            : '—'}
+                        </td>
+                        {papers.length > 1 &&
+                          perPaperAnalytics.map((pa) => (
+                            <td key={pa.paper.id} className="px-3 py-2.5 tabular-nums text-amber-800">
+                              {pa.avgPct !== null ? `${pa.avgMark}/${pa.maxMark} (${pa.avgPct}%)` : '—'}
+                            </td>
+                          ))}
+                        {perStandardAnalytics.map((sa) => (
+                          <td key={sa.standard} className="px-3 py-2.5 tabular-nums">
+                            {sa.avgPct !== null ? `${sa.avgMark}/${sa.totalPossible} (${sa.avgPct}%)` : '—'}
+                          </td>
+                        ))}
+                      </tr>
+
                       {studentAnalysisRows.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={2 + activeAssessmentStandards.length}
+                            colSpan={
+                              2 +
+                              (papers.length > 1 ? papers.length : 0) +
+                              activeAssessmentStandards.length
+                            }
                             className="px-3 py-8 text-center text-slate-500"
                           >
                             No student marks recorded yet.
@@ -1587,6 +2214,15 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                                 ? `${row.filteredEarned}/${row.filteredPossible} (${row.filteredPct}%)`
                                 : '—'}
                             </td>
+                            {papers.length > 1 &&
+                              papers.map((p) => {
+                                const pd = row.byPaper[p.id];
+                                return (
+                                  <td key={p.id} className="px-3 py-2.5 tabular-nums text-slate-700 whitespace-nowrap">
+                                    {pd && pd.pct !== null ? `${pd.earned}/${pd.possible} (${pd.pct}%)` : '—'}
+                                  </td>
+                                );
+                              })}
                             {activeAssessmentStandards.map((std) => {
                               const cell = row.byStandard[std];
                               if (!cell || cell.pct === null) {
@@ -1598,7 +2234,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                               }
                               const tier = getMasteryLabel(cell.pct);
                               return (
-                                <td key={std} className={`px-3 py-2.5 tabular-nums font-semibold ${tier.textCls}`}>
+                                <td key={std} className={`px-3 py-2.5 tabular-nums font-semibold whitespace-nowrap ${tier.textCls}`}>
                                   {cell.earned}/{cell.possible} ({cell.pct}%)
                                 </td>
                               );
@@ -1614,6 +2250,159 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
           )}
         </section>
       </div>
+
+      {/* ==========================================
+          CAMBRIDGE & EDEXCEL STANDARDS REFERENCE MODAL
+          ========================================== */}
+      {referenceOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Cambridge and Edexcel Standards Reference"
+        >
+          <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 font-['Outfit']">
+                  Cambridge &amp; Edexcel Standards Reference
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Read what each curriculum standard assesses and add standards directly into this assessment’s dropdown list.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReferenceOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                aria-label="Close standards reference"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Filters */}
+            <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3">
+              <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1">
+                {(['all', 'Cambridge', 'Edexcel'] as const).map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => setRefBoardFilter(b)}
+                    className={`rounded-md px-3 py-1 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                      refBoardFilter === b
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {b === 'all' ? 'All Boards' : b}
+                  </button>
+                ))}
+              </div>
+
+              <select
+                value={refSubjectFilter}
+                onChange={(e) => setRefSubjectFilter(e.target.value)}
+                aria-label="Filter standards by subject"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+              >
+                <option value="all">All Subjects</option>
+                {catalogSubjects.map((sub) => (
+                  <option key={sub} value={sub}>
+                    {sub}
+                  </option>
+                ))}
+              </select>
+
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="search"
+                  placeholder="Search code, stage, or meaning…"
+                  value={refSearch}
+                  onChange={(e) => setRefSearch(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs"
+                />
+              </div>
+            </div>
+
+            {/* Catalog List */}
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-100 p-5 space-y-1">
+              {filteredCatalog.length === 0 ? (
+                <p className="py-10 text-center text-sm text-slate-500">
+                  No matching standards found for your search filter.
+                </p>
+              ) : (
+                filteredCatalog.map((item) => {
+                  const isAdded = standardsPool.some(
+                    (sp) => sp.code.toLowerCase() === item.code.toLowerCase(),
+                  );
+                  return (
+                    <div
+                      key={item.code}
+                      className="flex flex-wrap items-center justify-between gap-4 py-3 first:pt-0"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-bold text-slate-900">{item.code}</span>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
+                          <span className="font-semibold text-teal-700">{item.board}</span>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
+                          <span className="text-slate-600">{item.subject}</span>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
+                          <span className="text-slate-500">{item.stage}</span>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-700 leading-relaxed">{item.meaning}</p>
+                      </div>
+
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isAdded) {
+                              removeStandardFromPool(item.code);
+                            } else {
+                              addStandardToPool(item.code, item.board, item.meaning);
+                            }
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                            isAdded
+                              ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200'
+                              : 'bg-teal-600 text-white hover:bg-teal-700'
+                          }`}
+                        >
+                          {isAdded ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" />
+                              Added
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="h-3.5 w-3.5" />
+                              Add to Assessment
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-600">
+              <span>{standardsPool.length} standard(s) currently in your assessment dropdown</span>
+              <button
+                type="button"
+                onClick={() => setReferenceOpen(false)}
+                className="rounded-lg bg-slate-900 px-4 py-1.5 font-semibold text-white hover:bg-slate-800 cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

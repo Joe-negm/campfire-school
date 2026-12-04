@@ -6,13 +6,16 @@ import {
   FileSpreadsheet,
   FileText,
   Headphones,
+  Pencil,
   Plus,
   Ruler,
   Trash2,
+  Upload,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { apiRequest, uploadFile } from '../lib/api';
+import { UserAvatar } from './UserAvatar';
 import {
   getAccessibleSubjectIds,
   getDepartmentSubjectIds,
@@ -40,6 +43,7 @@ import type {
   Topic,
   UserProfile,
   UserRole,
+  YearGroupConfig,
 } from '../types';
 
 interface SchoolAdminOwnerViewProps {
@@ -47,6 +51,7 @@ interface SchoolAdminOwnerViewProps {
   currentUser: UserProfile;
   schools: School[];
   classes: SchoolClass[];
+  yearGroups?: YearGroupConfig[];
   departments: Department[];
   users: UserProfile[];
   subjects: Subject[];
@@ -67,6 +72,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   currentUser,
   schools,
   classes,
+  yearGroups = [],
   departments,
   users,
   subjects,
@@ -84,10 +90,15 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   // School form
   const [schoolName, setSchoolName] = useState('');
   const [schoolDistrict, setSchoolDistrict] = useState('');
+  const [uploadingLogoSchoolId, setUploadingLogoSchoolId] = useState<string | null>(null);
 
-  // Class form
+  // Class & Year Group customization state
   const [className, setClassName] = useState('');
   const [classStage, setClassStage] = useState('Primary Stage 5');
+  const [classYearGroup, setClassYearGroup] = useState('');
+  const [customYgName, setCustomYgName] = useState('');
+  const [editingYgId, setEditingYgId] = useState<string | null>(null);
+  const [editingYgName, setEditingYgName] = useState('');
 
   // Register user form (Student / Parent / Teacher / Admin)
   const [newRole, setNewRole] = useState<UserRole>('teacher');
@@ -99,6 +110,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [newPassword, setNewPassword] = useState('');
   const [newSchoolId, setNewSchoolId] = useState(currentUser.school_id || '');
   const [newClassId, setNewClassId] = useState('');
+  const [newYearGroup, setNewYearGroup] = useState('');
   const [newStudentTeacherId, setNewStudentTeacherId] = useState('');
   const [newTeacherSubjectIds, setNewTeacherSubjectIds] = useState<string[]>([]);
   const [subjectAssignmentMode, setSubjectAssignmentMode] = useState<'single' | 'multiple'>('single');
@@ -130,6 +142,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   // Question builder form
   const [qTopicId, setQTopicId] = useState(topics[0]?.id || '');
   const [qStage, setQStage] = useState('Primary Stage 5');
+  const [qTargetYearGroup, setQTargetYearGroup] = useState('');
   const [qTitle, setQTitle] = useState('');
   const [qPoints, setQPoints] = useState(10);
   const [qWidthCm, setQWidthCm] = useState('');
@@ -223,14 +236,48 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     }
   };
 
+  const yearGroupOptions = Array.from(
+    new Set([
+      ...yearGroups.map((yg) => yg.name),
+      ...classes.map((c) => c.year_group || c.stage || '').filter(Boolean),
+    ]),
+  );
+
+  const handleUploadSchoolLogo = async (schoolId: string, file: File | null) => {
+    if (!file) return;
+    if (file.type !== 'image/png' && !file.name.toLowerCase().endsWith('.png')) {
+      onNotify('School logo must be a PNG image (.png).', 'error');
+      return;
+    }
+    setUploadingLogoSchoolId(schoolId);
+    try {
+      const uploaded = await uploadFile(file);
+      await apiRequest(`/api/schools/${schoolId}/logo`, {
+        method: 'PATCH',
+        body: JSON.stringify({ logo_url: uploaded.url }),
+      });
+      onNotify('School PNG logo updated!', 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not update school logo.', 'error');
+    } finally {
+      setUploadingLogoSchoolId(null);
+    }
+  };
+
   const handleCreateClass = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       await apiRequest('/api/classes', {
         method: 'POST',
-        body: JSON.stringify({ name: className, stage: classStage }),
+        body: JSON.stringify({
+          name: className,
+          stage: classStage,
+          year_group: classYearGroup || classStage,
+        }),
       });
       setClassName('');
+      setClassYearGroup('');
       onNotify('Class created!', 'success');
       await onRefresh();
     } catch (err: any) {
@@ -257,6 +304,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           password: newPassword,
           school_id: newSchoolId || currentUser.school_id || null,
           class_id: targetRole === 'student' ? newClassId || null : null,
+          year_group: targetRole === 'student' ? newYearGroup || null : undefined,
           teacher_id: targetRole === 'student' && newStudentTeacherId ? newStudentTeacherId : undefined,
           staff_title: isStaffRole ? newStaffTitle : undefined,
           department_id: isStaffRole ? newDepartmentId || null : null,
@@ -269,6 +317,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       setNewUsername('');
       setNewEmail('');
       setNewPassword('');
+      setNewYearGroup('');
       setNewStudentTeacherId('');
       setNewDepartmentId('');
       setNewTeacherSubjectIds([]);
@@ -469,6 +518,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           topic_id: resolvedTopicId,
           title: qTitle,
           stage: qStage,
+          target_year_group: qTargetYearGroup || null,
           image_url: uploadedImage?.url || '',
           audio_url: uploadedAudio?.url || null,
           audio_name: uploadedAudio?.originalName || null,
@@ -482,6 +532,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       });
       setQTitle('');
       setQWidthCm('');
+      setQTargetYearGroup('');
       setQFile(null);
       setQAudioFile(null);
       setExplanationModelText('');
@@ -585,6 +636,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="px-3 py-2.5">Logo (PNG)</th>
                   <th className="px-3 py-2.5">School Name</th>
                   <th className="px-3 py-2.5">District</th>
                   <th className="px-3 py-2.5">Admins &amp; Teachers</th>
@@ -595,6 +647,57 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {schools.map((s) => (
                   <tr key={s.id}>
+                    <td className="px-3 py-3">
+                      <div className="flex items-center gap-2.5">
+                        {s.logo_url ? (
+                          <img
+                            src={s.logo_url}
+                            alt={`${s.name} logo`}
+                            referrerPolicy="no-referrer"
+                            className="h-9 w-9 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                          />
+                        ) : (
+                          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-400">
+                            <Building2 className="h-4 w-4" />
+                          </div>
+                        )}
+                        {!readOnly && (
+                          <div className="flex items-center gap-2">
+                            <label className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap">
+                              <Upload className="h-3 w-3 text-teal-600" />
+                              {uploadingLogoSchoolId === s.id ? 'Uploading…' : s.logo_url ? 'Change PNG' : 'Upload PNG'}
+                              <input
+                                type="file"
+                                accept="image/png,.png"
+                                className="hidden"
+                                disabled={uploadingLogoSchoolId === s.id}
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0] || null;
+                                  e.target.value = '';
+                                  void handleUploadSchoolLogo(s.id, file);
+                                }}
+                              />
+                            </label>
+                            {s.logo_url && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await apiRequest(`/api/schools/${s.id}/logo`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ logo_url: null }),
+                                  });
+                                  onNotify('School logo removed.', 'info');
+                                  await onRefresh();
+                                }}
+                                className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-3 py-3 font-bold text-slate-900">{s.name}</td>
                     <td className="px-3 py-3 text-xs text-slate-500">{s.district || '—'}</td>
                     <td className="px-3 py-3 font-mono-num">
@@ -612,7 +715,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             onNotify('School removed.', 'info');
                             await onRefresh();
                           }}
-                          className="text-xs font-semibold text-rose-600 hover:underline"
+                          className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
                         >
                           Delete
                         </button>
@@ -1384,15 +1487,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   return (
                     <tr key={u.id}>
                       <td className="px-3 py-3 font-medium text-slate-900">
-                        <div className="flex items-center gap-1.5">
-                          <span>{u.full_name}</span>
-                          {u.id === currentUser.id && (
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
-                              You
-                            </span>
-                          )}
+                        <div className="flex items-center gap-2.5">
+                          <UserAvatar name={u.full_name} avatarUrl={u.avatar_url} size="sm" />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span>{u.full_name}</span>
+                              {u.id === currentUser.id && (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                                  You
+                                </span>
+                              )}
+                            </div>
+                            <span className="block text-xs text-slate-400">{u.email}</span>
+                          </div>
                         </div>
-                        <span className="block text-xs text-slate-400">{u.email}</span>
                       </td>
                       <td className="px-3 py-3 text-xs">
                         {isStaffAccount && canManageRow ? (
@@ -1896,6 +2004,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 ))}
               </select>
             </div>
+            <select
+              value={qTargetYearGroup}
+              onChange={(e) => setQTargetYearGroup(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="">All Year Groups (No restriction)</option>
+              {yearGroupOptions.map((yg) => (
+                <option key={yg} value={yg}>
+                  Only {yg}
+                </option>
+              ))}
+            </select>
             <div className="grid grid-cols-3 gap-3">
               <input
                 type="text"
@@ -2321,7 +2441,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       <p className="mt-2 text-xs text-slate-500">
                         {subject ? `${subject.name} · ` : ''}
                         {topic?.name ? `${topic.name} · ` : ''}
-                        {q.stage} · {q.points} pts
+                        {q.stage}
+                        {q.target_year_group ? ` · ${q.target_year_group}` : ''} · {q.points} pts
                         {q.audio_url ? ' · Listening Audio' : ''}
                         {q.answer_mode === 'mcq'
                           ? ' · Multiple Choice'
@@ -2645,6 +2766,113 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         {/* Left: Classes & Register Student/Parent */}
         {!readOnly && (
         <div className="space-y-5 lg:col-span-4">
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Customize Year Groups</h3>
+              <p className="text-xs text-slate-500">
+                Rename or add custom Year Group names used across classes, students, posts, quizzes, and leaderboards.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="New Year Group (e.g. Grade 5, Year 7)"
+                value={customYgName}
+                onChange={(e) => setCustomYgName(e.target.value)}
+                className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              />
+              <button
+                type="button"
+                disabled={!customYgName.trim()}
+                onClick={async () => {
+                  try {
+                    await apiRequest('/api/year-groups', {
+                      method: 'POST',
+                      body: JSON.stringify({ name: customYgName.trim() }),
+                    });
+                    setCustomYgName('');
+                    onNotify('Year Group added!', 'success');
+                    await onRefresh();
+                  } catch (err: any) {
+                    onNotify(err.message, 'error');
+                  }
+                }}
+                className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                Add
+              </button>
+            </div>
+            <div className="max-h-48 space-y-1.5 overflow-y-auto">
+              {yearGroups.map((yg) => (
+                <div key={yg.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs">
+                  {editingYgId === yg.id ? (
+                    <div className="flex flex-1 items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={editingYgName}
+                        onChange={(e) => setEditingYgName(e.target.value)}
+                        className="flex-1 rounded border border-teal-400 bg-white px-2 py-1 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await apiRequest(`/api/year-groups/${yg.id}`, {
+                              method: 'PATCH',
+                              body: JSON.stringify({ name: editingYgName }),
+                            });
+                            setEditingYgId(null);
+                            onNotify('Year Group renamed across workspace.', 'success');
+                            await onRefresh();
+                          } catch (err: any) {
+                            onNotify(err.message, 'error');
+                          }
+                        }}
+                        className="font-semibold text-teal-700 hover:underline cursor-pointer"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingYgId(null)}
+                        className="text-slate-500 hover:underline cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="font-semibold text-slate-800 truncate">{yg.name}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingYgId(yg.id);
+                            setEditingYgName(yg.name);
+                          }}
+                          className="inline-flex items-center gap-1 text-slate-600 hover:text-teal-700 cursor-pointer"
+                        >
+                          <Pencil className="h-3 w-3" /> Rename
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiRequest(`/api/year-groups/${yg.id}`, { method: 'DELETE' });
+                            onNotify('Year Group removed.', 'info');
+                            await onRefresh();
+                          }}
+                          className="text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
           <form onSubmit={handleCreateClass} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
             <h3 className="text-base font-bold text-slate-900">Create Class</h3>
             <input
@@ -2655,6 +2883,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               onChange={(e) => setClassName(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
+            <select
+              value={classYearGroup}
+              onChange={(e) => setClassYearGroup(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="">Select Year Group (or use stage below)</option>
+              {yearGroupOptions.map((yg) => (
+                <option key={yg} value={yg}>
+                  {yg}
+                </option>
+              ))}
+            </select>
             <input
               type="text"
               placeholder="Stage"
@@ -2671,14 +2911,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             <div className="space-y-1.5 pt-2">
               {classes.map((c) => (
                 <div key={c.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5 text-xs">
-                  <span className="font-semibold text-slate-800">{c.name}</span>
+                  <span className="font-semibold text-slate-800 truncate">
+                    {c.name}
+                    {(c.year_group || c.stage) ? ` · ${c.year_group || c.stage}` : ''}
+                  </span>
                   <button
                     type="button"
                     onClick={async () => {
                       await apiRequest(`/api/classes/${c.id}`, { method: 'DELETE' });
                       await onRefresh();
                     }}
-                    className="text-rose-600 hover:underline"
+                    className="text-rose-600 hover:underline shrink-0"
                   >
                     Delete
                   </button>
@@ -2730,6 +2973,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   {classes.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={newYearGroup}
+                  onChange={(e) => setNewYearGroup(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">Assign Year Group (inherits class if empty)</option>
+                  {yearGroupOptions.map((yg) => (
+                    <option key={yg} value={yg}>
+                      {yg}
                     </option>
                   ))}
                 </select>
@@ -2883,6 +3138,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <th className="px-3 py-2">Rank</th>
                   <th className="px-3 py-2">Student</th>
                   <th className="px-3 py-2">Class</th>
+                  <th className="px-3 py-2">Year Group</th>
                   <th className="px-3 py-2">Teacher</th>
                   <th className="px-3 py-2">Solved</th>
                   <th className="px-3 py-2">Score</th>
@@ -2892,7 +3148,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {rankedStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-3 py-8 text-center text-sm text-slate-500">
+                    <td colSpan={8} className="px-3 py-8 text-center text-sm text-slate-500">
                       No students registered yet.
                     </td>
                   </tr>
@@ -2904,8 +3160,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         {s.tied && <span className="ml-1 text-xs font-normal text-amber-700">(tied)</span>}
                       </td>
                       <td className="px-3 py-2.5 font-medium text-slate-900">
-                        {s.full_name}
-                        <span className="block text-xs text-slate-400">{s.username}</span>
+                        <div className="flex items-center gap-2">
+                          <UserAvatar name={s.full_name} avatarUrl={s.avatar_url} size="sm" />
+                          <div>
+                            <span>{s.full_name}</span>
+                            <span className="block text-xs text-slate-400">{s.username}</span>
+                          </div>
+                        </div>
                       </td>
                       <td className="px-3 py-2.5">
                         {readOnly ? (
@@ -2929,6 +3190,31 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             {classes.map((c) => (
                               <option key={c.id} value={c.id}>
                                 {c.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {readOnly ? (
+                          <span className="text-xs text-slate-600">{s.year_group || '—'}</span>
+                        ) : (
+                          <select
+                            value={s.year_group || ''}
+                            onChange={async (e) => {
+                              await apiRequest(`/api/users/${s.id}/class`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ year_group: e.target.value || null }),
+                              });
+                              onNotify('Updated student Year Group.', 'success');
+                              await onRefresh();
+                            }}
+                            className="rounded border border-slate-200 px-2 py-1 text-xs"
+                          >
+                            <option value="">Unset</option>
+                            {yearGroupOptions.map((yg) => (
+                              <option key={yg} value={yg}>
+                                {yg}
                               </option>
                             ))}
                           </select>

@@ -26,11 +26,13 @@ import type {
   UserProfile,
   VirtualLesson,
   VirtualPlatform,
+  YearGroupConfig,
 } from '../types';
 
 interface MaterialsLessonsViewProps {
   currentUser: UserProfile;
   classes: SchoolClass[];
+  yearGroups?: YearGroupConfig[];
   departments: Department[];
   subjects: Subject[];
   topics: Topic[];
@@ -49,6 +51,7 @@ const PLATFORM_LABELS: Record<VirtualPlatform, string> = {
 export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   currentUser,
   classes,
+  yearGroups = [],
   departments,
   subjects,
   topics,
@@ -66,12 +69,21 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   const [materials, setMaterials] = useState<CourseMaterial[]>([]);
   const [lessons, setLessons] = useState<VirtualLesson[]>([]);
   const [filterType, setFilterType] = useState<'all' | MaterialType>('all');
+  const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<string>('all');
+
+  const yearGroupOptions = Array.from(
+    new Set([
+      ...yearGroups.map((yg) => yg.name),
+      ...classes.map((c) => c.year_group || c.stage || '').filter(Boolean),
+    ]),
+  );
 
   // Create Material Form
   const [matTitle, setMatTitle] = useState('');
   const [matDesc, setMatDesc] = useState('');
   const [matType, setMatType] = useState<MaterialType>('pdf');
   const [matClassId, setMatClassId] = useState('');
+  const [matYearGroup, setMatYearGroup] = useState('');
   const [matTopicId, setMatTopicId] = useState('');
   const [matFile, setMatFile] = useState<File | null>(null);
   const [matAudioFile, setMatAudioFile] = useState<File | null>(null);
@@ -97,6 +109,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   const [lesDateTime, setLesDateTime] = useState('');
   const [lesDuration, setLesDuration] = useState(45);
   const [lesClassId, setLesClassId] = useState('');
+  const [lesYearGroup, setLesYearGroup] = useState('');
   const [lesTopicId, setLesTopicId] = useState('');
   const [lesNotes, setLesNotes] = useState('');
   const [savingLesson, setSavingLesson] = useState(false);
@@ -225,6 +238,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
           description: matDesc,
           type: matType,
           class_id: matClassId || null,
+          target_year_group: matYearGroup || null,
           topic_id: matTopicId || null,
           file_url: fileUrl,
           file_name: fileName,
@@ -237,6 +251,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
       onNotify('Course material published!', 'success');
       setMatTitle('');
       setMatDesc('');
+      setMatYearGroup('');
       setMatFile(null);
       setMatAudioFile(null);
       setSlidesDraft([{ title: '', body: '', formula: '', checkQuestion: '', checkAnswer: '', hint: '', audioUrl: '', audioName: '' }]);
@@ -264,6 +279,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
           scheduled_at: lesDateTime || new Date().toISOString(),
           duration_min: lesDuration,
           class_id: lesClassId || null,
+          target_year_group: lesYearGroup || null,
           topic_id: lesTopicId || null,
           notes: lesNotes,
         }),
@@ -271,6 +287,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
       onNotify('Virtual lesson linked and scheduled!', 'success');
       setLesTitle('');
       setLesUrl('');
+      setLesYearGroup('');
       setLesNotes('');
       await loadData();
     } catch (err: any) {
@@ -300,8 +317,18 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
     }
   };
 
-  const filteredMaterials =
-    filterType === 'all' ? materials : materials.filter((m) => m.type === filterType);
+  const matchesSelectedSubject = (topicId?: string | null) => {
+    if (selectedSubjectFilter === 'all') return true;
+    const topic = topics.find((t) => t.id === topicId);
+    return topic?.subject_id === selectedSubjectFilter;
+  };
+
+  const filteredLessons = lessons.filter((l) => matchesSelectedSubject(l.topic_id));
+
+  const filteredMaterials = materials.filter((m) => {
+    if (filterType !== 'all' && m.type !== filterType) return false;
+    return matchesSelectedSubject(m.topic_id);
+  });
 
   const openInteractive = (m: CourseMaterial) => {
     setActiveInteractive(m);
@@ -323,11 +350,33 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
 
   return (
     <div className="space-y-8">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">Course Materials &amp; Virtual Lessons</h2>
-        <p className="mt-0.5 text-sm text-slate-600">
-          Access PDFs, PowerPoint decks, interactive lessons, and live Zoom, Microsoft Teams, or Google Classroom sessions.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">Course Materials &amp; Virtual Lessons</h2>
+          <p className="mt-0.5 text-sm text-slate-600">
+            Access PDFs, PowerPoint decks, interactive lessons, and live Zoom, Microsoft Teams, or Google Classroom sessions.
+          </p>
+        </div>
+        {subjects.length > 0 && (
+          <div className="flex items-center gap-2 shrink-0">
+            <label htmlFor="materials-subject-select" className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+              Subject:
+            </label>
+            <select
+              id="materials-subject-select"
+              value={selectedSubjectFilter}
+              onChange={(e) => setSelectedSubjectFilter(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 focus:border-teal-600 focus:outline-none"
+            >
+              <option value="all">All Subjects ({subjects.length})</option>
+              {subjects.map((sub) => (
+                <option key={sub.id} value={sub.id}>
+                  {sub.icon} {sub.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {isTeacher && subjects.length === 0 && (
@@ -340,7 +389,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-lg font-bold text-slate-900">Live Virtual Lessons</h3>
-          <span className="text-xs text-slate-500">{lessons.length} scheduled</span>
+          <span className="text-xs text-slate-500">{filteredLessons.length} scheduled</span>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-12">
@@ -409,23 +458,37 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                   ))}
                 </select>
               </div>
-              <select
-                value={lesTopicId}
-                onChange={(e) => setLesTopicId(e.target.value)}
-                required={isTeacher}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-              >
-                {!isTeacher && <option value="">Any Subject / Topic</option>}
-                {isTeacher && topics.length === 0 && <option value="">Add a topic in Topics &amp; Bank first</option>}
-                {topics.map((t) => {
-                  const subName = subjects.find((s) => s.id === t.subject_id)?.name;
-                  return (
-                    <option key={t.id} value={t.id}>
-                      {subName ? `${subName} — ${t.name}` : t.name}
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={lesTopicId}
+                  onChange={(e) => setLesTopicId(e.target.value)}
+                  required={isTeacher}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                >
+                  {!isTeacher && <option value="">Any Subject / Topic</option>}
+                  {isTeacher && topics.length === 0 && <option value="">Add a topic in Topics &amp; Bank first</option>}
+                  {topics.map((t) => {
+                    const subName = subjects.find((s) => s.id === t.subject_id)?.name;
+                    return (
+                      <option key={t.id} value={t.id}>
+                        {subName ? `${subName} — ${t.name}` : t.name}
+                      </option>
+                    );
+                  })}
+                </select>
+                <select
+                  value={lesYearGroup}
+                  onChange={(e) => setLesYearGroup(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="">All Year Groups</option>
+                  {yearGroupOptions.map((yg) => (
+                    <option key={yg} value={yg}>
+                      {yg}
                     </option>
-                  );
-                })}
-              </select>
+                  ))}
+                </select>
+              </div>
               <input
                 type="text"
                 placeholder="Notes or agenda (optional)"
@@ -444,13 +507,13 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
           )}
 
           <div className={`space-y-3 ${canEditStaff ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
-            {lessons.length === 0 ? (
+            {filteredLessons.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-                No virtual lessons scheduled yet.
+                No virtual lessons scheduled for this filter yet.
               </div>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
-                {lessons.map((l) => (
+                {filteredLessons.map((l) => (
                   <div
                     key={l.id}
                     className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4"
@@ -459,6 +522,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                       <div className="flex items-start justify-between gap-2">
                         <p className="text-xs font-semibold text-blue-700">
                           {PLATFORM_LABELS[l.platform]} · {l.duration_min} min
+                          {l.target_year_group ? ` · ${l.target_year_group}` : ''}
                         </p>
                         {canEditStaff && (isLeader || l.teacher_id === currentUser.id) && (
                           <button
@@ -578,18 +642,32 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                   })}
                 </select>
               </div>
-              <select
-                value={matClassId}
-                onChange={(e) => setMatClassId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-              >
-                <option value="">All Classes</option>
-                {classes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={matClassId}
+                  onChange={(e) => setMatClassId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="">All Classes</option>
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={matYearGroup}
+                  onChange={(e) => setMatYearGroup(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="">All Year Groups</option>
+                  {yearGroupOptions.map((yg) => (
+                    <option key={yg} value={yg}>
+                      {yg}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
               {matType !== 'interactive' ? (
                 <div className="space-y-3">
@@ -755,6 +833,12 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                         <span>{m.type === 'audio' ? 'LISTENING AUDIO' : m.type.toUpperCase()}</span>
                         <span>·</span>
                         <span>{m.teacher_name}</span>
+                        {m.target_year_group && (
+                          <>
+                            <span>·</span>
+                            <span>{m.target_year_group}</span>
+                          </>
+                        )}
                       </div>
                       {canEditStaff && m.teacher_id !== 'system' && (isLeader || m.teacher_id === currentUser.id) && (
                         <button

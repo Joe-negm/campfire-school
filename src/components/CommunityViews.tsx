@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Award, Download, Film, Image as ImageIcon, Plus, RefreshCw, Search, SmilePlus, Trash2, X } from 'lucide-react';
 import { apiRequest, uploadFile } from '../lib/api';
 import { assignPlaces, drawCertificatePDF, placeWord } from '../lib/ranking';
-import type { FeedMediaItem, FeedPost, SchoolClass, UserProfile, WeeklyCertificate } from '../types';
+import { UserAvatar } from './UserAvatar';
+import type { FeedMediaItem, FeedPost, SchoolClass, UserProfile, WeeklyCertificate, YearGroupConfig } from '../types';
 
 const FEED_EMOJI_OPTIONS = ['👍', '❤️', '🎉', '👏', '🔥', '🤩', '💡'] as const;
 
@@ -11,6 +12,7 @@ interface CommunityViewsProps {
   currentUser: UserProfile;
   users: UserProfile[];
   classes?: SchoolClass[];
+  yearGroups?: YearGroupConfig[];
   realtimeTick?: number;
   readOnly?: boolean;
   onOpenZoom: (url: string) => void;
@@ -31,6 +33,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   currentUser,
   users,
   classes = [],
+  yearGroups = [],
   realtimeTick = 0,
   readOnly = false,
   onOpenZoom,
@@ -38,6 +41,8 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
 }) => {
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [postContent, setPostContent] = useState('');
+  const [postYearGroup, setPostYearGroup] = useState('');
+  const [feedYearGroupFilter, setFeedYearGroupFilter] = useState('all');
   const [pendingMedia, setPendingMedia] = useState<FeedMediaItem[]>([]);
   const [uploadingFeedMedia, setUploadingFeedMedia] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -46,7 +51,11 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   const feedMediaInputRef = useRef<HTMLInputElement>(null);
 
   const [certs, setCerts] = useState<WeeklyCertificate[]>([]);
+  const [certYearGroupFilter, setCertYearGroupFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [lbYearGroupFilter, setLbYearGroupFilter] = useState<string>(
+    currentUser.role === 'student' && currentUser.year_group ? currentUser.year_group : 'all',
+  );
 
   // Teacher / Admin / Owner Custom Certificate Builder State
   const [certClassFilter, setCertClassFilter] = useState('all');
@@ -56,6 +65,21 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   const [certDate, setCertDate] = useState(new Date().toISOString().slice(0, 10));
   const [issuingCert, setIssuingCert] = useState(false);
   const [confirmDeleteCertId, setConfirmDeleteCertId] = useState<string | null>(null);
+
+  const yearGroupOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const yg of yearGroups) {
+      if (yg.name) names.add(yg.name);
+    }
+    for (const u of users) {
+      if (u.role === 'student' && u.year_group) names.add(u.year_group);
+    }
+    for (const c of classes) {
+      const yg = c.year_group || c.stage;
+      if (yg) names.add(yg);
+    }
+    return Array.from(names);
+  }, [classes, users, yearGroups]);
 
   const loadFeed = useCallback(async () => {
     try {
@@ -138,9 +162,14 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
             image_url: firstImage,
             video_url: firstVideo,
             media: pendingMedia,
+            target_year_group:
+              ['owner', 'admin', 'teacher'].includes(currentUser.role) && postYearGroup
+                ? postYearGroup
+                : null,
           }),
         });
         setPostContent('');
+        setPostYearGroup('');
         setPendingMedia([]);
         onNotify('Posted to Campfire Feed!', 'success');
         await loadFeed();
@@ -169,18 +198,62 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
       }
     };
 
+    const isStaffAuthor = ['owner', 'admin', 'teacher'].includes(currentUser.role);
+    const visiblePosts = posts.filter((p) => {
+      if (feedYearGroupFilter === 'all') return true;
+      return (p.target_year_group || '').toLowerCase() === feedYearGroupFilter.toLowerCase();
+    });
+
     return (
       <div className="space-y-6">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Campfire Feed</h2>
-          <p className="mt-0.5 text-sm text-slate-600">
-            Share classroom updates, photos, and videos with your school community.
-          </p>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900">Campfire Feed</h2>
+            <p className="mt-0.5 text-sm text-slate-600">
+              Share classroom updates, photos, and videos with your school community.
+            </p>
+          </div>
+          {isStaffAuthor && yearGroupOptions.length > 0 && (
+            <div className="flex items-center gap-2 shrink-0">
+              <label htmlFor="feed-yg-filter" className="text-xs font-semibold text-slate-600">
+                Year Group:
+              </label>
+              <select
+                id="feed-yg-filter"
+                value={feedYearGroupFilter}
+                onChange={(e) => setFeedYearGroupFilter(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+              >
+                <option value="all">All Posts</option>
+                {yearGroupOptions.map((yg) => (
+                  <option key={yg} value={yg}>
+                    {yg}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {!readOnly && (
           <form onSubmit={handleCreatePost} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="text-base font-bold text-slate-900">Share an Update</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-slate-900">Share an Update</h3>
+              {isStaffAuthor && yearGroupOptions.length > 0 && (
+                <select
+                  value={postYearGroup}
+                  onChange={(e) => setPostYearGroup(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
+                >
+                  <option value="">All Year Groups (School-Wide)</option>
+                  {yearGroupOptions.map((yg) => (
+                    <option key={yg} value={yg}>
+                      Only {yg}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
             <textarea
               rows={3}
               placeholder="Write an update, share a project, or celebrate a class win…"
@@ -258,15 +331,17 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         )}
 
         <div className="space-y-4">
-          {posts.length === 0 ? (
+          {visiblePosts.length === 0 ? (
             <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
               No posts yet. Be the first to share!
             </div>
           ) : (
-            posts.map((p) => {
+            visiblePosts.map((p) => {
               const canDelete =
                 !readOnly &&
                 (['owner', 'admin', 'teacher'].includes(currentUser.role) || p.author_id === currentUser.id);
+              const authorAvatar =
+                p.author_avatar_url || users.find((u) => u.id === p.author_id)?.avatar_url || null;
               const mediaList: FeedMediaItem[] =
                 p.media && p.media.length > 0
                   ? p.media
@@ -277,12 +352,18 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
               return (
                 <article key={p.id} className="rounded-xl border border-slate-200 bg-white p-5">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">
-                        {p.author_name}{' '}
-                        <span className="text-xs font-normal capitalize text-slate-500">· {p.author_role}</span>
-                      </p>
-                      <p className="text-xs text-slate-400">{new Date(p.created_at).toLocaleString()}</p>
+                    <div className="flex items-center gap-2.5">
+                      <UserAvatar name={p.author_name} avatarUrl={authorAvatar} size="sm" />
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">
+                          {p.author_name}{' '}
+                          <span className="text-xs font-normal capitalize text-slate-500">
+                            · {p.author_role}
+                            {p.target_year_group ? ` · ${p.target_year_group}` : ''}
+                          </span>
+                        </p>
+                        <p className="text-xs text-slate-400">{new Date(p.created_at).toLocaleString()}</p>
+                      </div>
                     </div>
                     {canDelete && (
                       <button
@@ -456,31 +537,54 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
       setCertStudentIds((prev) => (prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]));
     };
 
+    const certYearGroups = Array.from(
+      new Set(certs.map((c) => c.year_group || '').filter(Boolean)),
+    );
+    const visibleCerts = certs.filter(
+      (c) => certYearGroupFilter === 'all' || (c.year_group || '') === certYearGroupFilter,
+    );
+
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-2xl font-bold text-slate-900">Student Certificates</h2>
             <p className="mt-0.5 text-sm text-slate-600">
-              Teachers, Admins, and Owners can generate custom PDF certificates for any student at any time.
+              Top-3 Weekly Certificates per Year Group (including shared ties) and custom teacher awards.
             </p>
           </div>
-          {canGenerateWeekly && (
-            <button
-              type="button"
-              onClick={async () => {
-                const res = await apiRequest<{ created: number }>('/api/certificates/generate', {
-                  method: 'POST',
-                });
-                onNotify(`Generated ${res.created} weekly top-3 certificate(s).`, 'success');
-                await loadCerts();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Generate Weekly Top-3 Batch
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {certYearGroups.length > 0 && (
+              <select
+                value={certYearGroupFilter}
+                onChange={(e) => setCertYearGroupFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+              >
+                <option value="all">All Year Groups ({certs.length})</option>
+                {certYearGroups.map((yg) => (
+                  <option key={yg} value={yg}>
+                    {yg}
+                  </option>
+                ))}
+              </select>
+            )}
+            {canGenerateWeekly && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await apiRequest<{ created: number }>('/api/certificates/generate', {
+                    method: 'POST',
+                  });
+                  onNotify(`Generated ${res.created} weekly top-3 certificate(s) across Year Groups.`, 'success');
+                  await loadCerts();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Generate Weekly Top-3 Batch
+              </button>
+            )}
+          </div>
         </div>
 
         {canIssueCustom && (
@@ -621,7 +725,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
           </form>
         )}
 
-        {certs.length === 0 ? (
+        {visibleCerts.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
             <Award className="mx-auto h-10 w-10 text-amber-500" />
             <p className="mt-3 text-sm font-semibold text-slate-800">No certificates issued yet</p>
@@ -631,7 +735,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
           </div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {certs.map((c) => {
+            {visibleCerts.map((c) => {
               const isCustom = c.certificate_type === 'custom' || c.rank <= 0;
               const canDeleteCert =
                 !readOnly &&
@@ -651,6 +755,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                         {isCustom
                           ? c.title || 'Certificate of Achievement'
                           : `Rank #${c.rank} · ${placeWord(c.rank)} Place`}
+                        {c.year_group ? ` · ${c.year_group}` : ''}
                       </p>
                       {canDeleteCert && (
                         confirmDeleteCertId === c.id ? (
@@ -688,7 +793,17 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                       )}
                     </div>
                     <h3 className="mt-1 text-lg font-bold text-slate-900">{c.student_name}</h3>
-                    <p className="text-xs text-slate-500">{c.school_name}</p>
+                    <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                      {c.school_logo_url && (
+                        <img
+                          src={c.school_logo_url}
+                          alt={`${c.school_name} logo`}
+                          referrerPolicy="no-referrer"
+                          className="h-4 w-4 rounded object-contain"
+                        />
+                      )}
+                      <span>{c.school_name}</span>
+                    </div>
                     {isCustom ? (
                       <>
                         <p className="mt-2 text-xs text-slate-700">
@@ -702,6 +817,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                       <>
                         <p className="mt-2 tabular-nums text-sm font-bold text-teal-700">
                           {c.questions_solved} questions solved
+                          {typeof c.score === 'number' ? ` · ${c.score} pts` : ''}
                         </p>
                         <p className="mt-1 text-xs text-slate-400">
                           Week of {c.week_start} – {c.week_end}
@@ -711,7 +827,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => drawCertificatePDF(c, certs)}
+                    onClick={() => void drawCertificatePDF(c, certs)}
                     className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
@@ -726,7 +842,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
     );
   }
 
-  // --- LEADERBOARD (CLASS OR GLOBAL) ---
+  // --- LEADERBOARD (SEPARATED BY YEAR GROUP, SHARED TIES ALLOWED) ---
   const studentPool = users.filter((u) => {
     if (u.role !== 'student') return false;
     if (tab === 'class-leaderboard') {
@@ -736,102 +852,164 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
     return true;
   });
 
-  const ranked = assignPlaces(studentPool);
-  const podium = ranked.filter((s) => s.rank <= 3);
-  const filtered = ranked.filter(
-    (s) =>
-      !search.trim() ||
-      s.full_name.toLowerCase().includes(search.trim().toLowerCase()) ||
-      (s.school_name || '').toLowerCase().includes(search.trim().toLowerCase()),
+  const activeLbYearGroups = Array.from(
+    new Set([
+      ...yearGroupOptions,
+      ...studentPool.map((s) => s.year_group || 'General'),
+    ]),
+  ).filter((yg) =>
+    studentPool.some((s) => (s.year_group || 'General').toLowerCase() === yg.toLowerCase()),
   );
+
+  const selectedGroupsToRender =
+    currentUser.role === 'student'
+      ? [currentUser.year_group || activeLbYearGroups[0] || 'General']
+      : lbYearGroupFilter === 'all'
+        ? activeLbYearGroups.length > 0
+          ? activeLbYearGroups
+          : ['General']
+        : [lbYearGroupFilter];
+
+  const searchTerm = search.trim().toLowerCase();
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-slate-900">
-            {tab === 'class-leaderboard' ? 'My Class Leaderboard' : 'Global Platform Leaderboard'}
+            {tab === 'class-leaderboard' ? 'My Class Leaderboard' : 'Year Group Leaderboards'}
           </h2>
           <p className="mt-0.5 text-sm text-slate-600">
-            Live student rankings by Arena Score and total questions solved.
+            Each Year Group is ranked separately. Students with identical score and solved count share the same place.
           </p>
         </div>
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            type="search"
-            placeholder="Search student or school…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm"
-          />
-        </div>
-      </div>
-
-      {podium.length > 0 && (
-        <div className="grid gap-4 sm:grid-cols-3">
-          {podium.slice(0, 3).map((s) => (
-            <div
-              key={s.id}
-              className={`rounded-xl border bg-white p-5 text-center ${
-                s.rank === 1 ? 'border-amber-300' : 'border-slate-200'
-              }`}
+        <div className="flex flex-wrap items-center gap-2">
+          {currentUser.role !== 'student' && activeLbYearGroups.length > 1 && (
+            <select
+              value={lbYearGroupFilter}
+              onChange={(e) => setLbYearGroupFilter(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800"
             >
-              <p className="text-xs font-semibold text-amber-700">
-                #{s.rank} {s.tied ? '(tied)' : ''}
-              </p>
-              <h3 className="mt-1 text-lg font-bold text-slate-900">{s.full_name}</h3>
-              <p className="text-xs text-slate-500">{s.school_name || 'School'}</p>
-              <p className="mt-3 tabular-nums text-2xl font-bold text-teal-700">{s.score} pts</p>
-              <p className="text-xs text-slate-500 tabular-nums">{s.questions_solved} solved</p>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <th className="px-3 py-2.5">Rank</th>
-                <th className="px-3 py-2.5">Student</th>
-                <th className="px-3 py-2.5">School</th>
-                <th className="px-3 py-2.5">Solved</th>
-                <th className="px-3 py-2.5">Score</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-3 py-8 text-center text-sm text-slate-500">
-                    No students ranked yet.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((s) => {
-                  const isMe = s.id === currentUser.id;
-                  return (
-                    <tr key={s.id} className={isMe ? 'bg-teal-50/70' : 'hover:bg-slate-50'}>
-                      <td className="px-3 py-2.5 tabular-nums font-bold">
-                        #{s.rank}
-                        {s.tied && <span className="ml-1 text-xs font-normal text-amber-700">(tied)</span>}
-                      </td>
-                      <td className="px-3 py-2.5 font-medium text-slate-900">
-                        {s.full_name}
-                        {isMe && <span className="ml-2 text-xs font-semibold text-teal-700">(You)</span>}
-                      </td>
-                      <td className="px-3 py-2.5 text-xs text-slate-600">{s.school_name || '—'}</td>
-                      <td className="px-3 py-2.5 tabular-nums">{s.questions_solved}</td>
-                      <td className="px-3 py-2.5 tabular-nums font-bold text-teal-700">{s.score} pts</td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+              <option value="all">All Year Groups (Separated)</option>
+              {activeLbYearGroups.map((yg) => (
+                <option key={yg} value={yg}>
+                  {yg}
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              type="search"
+              placeholder="Search student or school…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm"
+            />
+          </div>
         </div>
       </div>
+
+      {selectedGroupsToRender.map((ygName) => {
+        const groupStudents = studentPool.filter((s) =>
+          currentUser.role === 'student' && activeLbYearGroups.length <= 1
+            ? true
+            : (s.year_group || 'General').toLowerCase() === ygName.toLowerCase(),
+        );
+        const ranked = assignPlaces(groupStudents);
+        const podium = ranked.filter((s) => s.rank <= 3);
+        const filtered = ranked.filter(
+          (s) =>
+            !searchTerm ||
+            s.full_name.toLowerCase().includes(searchTerm) ||
+            (s.school_name || '').toLowerCase().includes(searchTerm),
+        );
+
+        return (
+          <section key={ygName} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                {ygName} · {ranked.length} student{ranked.length === 1 ? '' : 's'}
+              </h3>
+              <span className="text-xs text-slate-500">Top 3 earn weekly certificates</span>
+            </div>
+
+            {podium.length > 0 && (
+              <div className="grid gap-4 sm:grid-cols-3">
+                {podium.map((s) => (
+                  <div
+                    key={s.id}
+                    className={`rounded-xl border bg-white p-5 text-center ${
+                      s.rank === 1 ? 'border-amber-300' : 'border-slate-200'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold text-amber-700">
+                      #{s.rank} {placeWord(s.rank)} {s.tied ? '· Shared Place' : ''}
+                    </p>
+                    <div className="mt-2 flex justify-center">
+                      <UserAvatar name={s.full_name} avatarUrl={s.avatar_url} size="md" />
+                    </div>
+                    <h4 className="mt-2 text-lg font-bold text-slate-900">{s.full_name}</h4>
+                    <p className="text-xs text-slate-500">{s.school_name || 'School'}</p>
+                    <p className="mt-3 tabular-nums text-2xl font-bold text-teal-700">{s.score} pts</p>
+                    <p className="text-xs text-slate-500 tabular-nums">{s.questions_solved} solved</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-slate-200 bg-white p-5">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th className="px-3 py-2.5">Rank</th>
+                      <th className="px-3 py-2.5">Student</th>
+                      <th className="px-3 py-2.5">School</th>
+                      <th className="px-3 py-2.5">Solved</th>
+                      <th className="px-3 py-2.5">Score</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filtered.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-3 py-8 text-center text-sm text-slate-500">
+                          No students ranked in {ygName} yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      filtered.map((s) => {
+                        const isMe = s.id === currentUser.id;
+                        return (
+                          <tr key={s.id} className={isMe ? 'bg-teal-50/70' : 'hover:bg-slate-50'}>
+                            <td className="px-3 py-2.5 tabular-nums font-bold">
+                              #{s.rank}
+                              {s.tied && <span className="ml-1 text-xs font-normal text-amber-700">(tied)</span>}
+                            </td>
+                            <td className="px-3 py-2.5 font-medium text-slate-900">
+                              <div className="flex items-center gap-2.5">
+                                <UserAvatar name={s.full_name} avatarUrl={s.avatar_url} size="xs" />
+                                <span>
+                                  {s.full_name}
+                                  {isMe && <span className="ml-2 text-xs font-semibold text-teal-700">(You)</span>}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-xs text-slate-600">{s.school_name || '—'}</td>
+                            <td className="px-3 py-2.5 tabular-nums">{s.questions_solved}</td>
+                            <td className="px-3 py-2.5 tabular-nums font-bold text-teal-700">{s.score} pts</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 };

@@ -28,11 +28,13 @@ import type {
   Subject,
   Topic,
   UserProfile,
+  YearGroupConfig,
 } from '../types';
 
 interface QuizMakerViewProps {
   currentUser: UserProfile;
   classes: SchoolClass[];
+  yearGroups?: YearGroupConfig[];
   departments: Department[];
   subjects: Subject[];
   topics: Topic[];
@@ -113,6 +115,7 @@ function quizQuestionToDraft(q: QuizQuestion): DraftQuizQuestion {
 export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   currentUser,
   classes,
+  yearGroups = [],
   departments,
   subjects,
   topics,
@@ -147,6 +150,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   // STUDENT QUIZ TAKER & REVIEW WORKSPACE
   // ==========================================
   const [studentFilter, setStudentFilter] = useState<'todo' | 'completed' | 'all'>('todo');
+  const [studentSubjectFilter, setStudentSubjectFilter] = useState<string>('all');
   const [activeTakeQuizId, setActiveTakeQuizId] = useState<string | null>(null);
   const [activeReviewQuizId, setActiveReviewQuizId] = useState<string | null>(null);
   const [studentAnswers, setStudentAnswers] = useState<Record<string, string>>({});
@@ -221,6 +225,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   const [qDesc, setQDesc] = useState('');
   const [qDate, setQDate] = useState(new Date().toISOString().slice(0, 10));
   const [qClassId, setQClassId] = useState('');
+  const [qYearGroup, setQYearGroup] = useState('');
   const [qTopicId, setQTopicId] = useState('');
   const [qTimeLimit, setQTimeLimit] = useState('');
   const [qPublished, setQPublished] = useState(true);
@@ -245,6 +250,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
       setQDesc('');
       setQDate(new Date().toISOString().slice(0, 10));
       setQClassId('');
+      setQYearGroup('');
       setQTopicId('');
       setQTimeLimit('');
       setQPublished(true);
@@ -256,6 +262,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
     setQDesc(quiz.description || '');
     setQDate(quiz.quiz_date || new Date().toISOString().slice(0, 10));
     setQClassId(quiz.class_id || '');
+    setQYearGroup(quiz.target_year_group || '');
     setQTopicId(quiz.topic_id || '');
     setQTimeLimit(quiz.time_limit_min ? String(quiz.time_limit_min) : '');
     setQPublished(quiz.published !== false);
@@ -578,10 +585,19 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
       );
     }
 
-    const todoQuizzes = quizzes.filter((q) => !subByQuizId.has(q.id));
-    const completedQuizzes = quizzes.filter((q) => subByQuizId.has(q.id));
+    const quizzesForSubject = quizzes.filter((qz) => {
+      if (studentSubjectFilter === 'all') return true;
+      const topicSubId = qz.topic_id ? topics.find((t) => t.id === qz.topic_id)?.subject_id : undefined;
+      return topicSubId === studentSubjectFilter;
+    });
+    const todoQuizzes = quizzesForSubject.filter((q) => !subByQuizId.has(q.id));
+    const completedQuizzes = quizzesForSubject.filter((q) => subByQuizId.has(q.id));
     const visibleList =
-      studentFilter === 'todo' ? todoQuizzes : studentFilter === 'completed' ? completedQuizzes : quizzes;
+      studentFilter === 'todo'
+        ? todoQuizzes
+        : studentFilter === 'completed'
+          ? completedQuizzes
+          : quizzesForSubject;
 
     return (
       <div className="space-y-6">
@@ -589,38 +605,53 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
           <div>
             <h2 className="text-2xl font-bold text-slate-900">Online Quizzes</h2>
             <p className="mt-0.5 text-sm text-slate-600">
-              Complete quizzes assigned by your teachers. Your scores automatically update your report card.
+              Choose a subject to view and complete quizzes assigned for your year group.
             </p>
           </div>
-          <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
-            {(
-              [
-                { id: 'todo', label: `To Do (${todoQuizzes.length})` },
-                { id: 'completed', label: `Completed (${completedQuizzes.length})` },
-                { id: 'all', label: `All (${quizzes.length})` },
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setStudentFilter(f.id)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                  studentFilter === f.id
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-3">
+            <select
+              value={studentSubjectFilter}
+              onChange={(e) => setStudentSubjectFilter(e.target.value)}
+              aria-label="Filter quizzes by subject"
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+            >
+              <option value="all">All Subjects ({quizzes.length})</option>
+              {subjects.map((sub) => (
+                <option key={sub.id} value={sub.id}>
+                  {sub.icon} {sub.name}
+                </option>
+              ))}
+            </select>
+            <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+              {(
+                [
+                  { id: 'todo', label: `To Do (${todoQuizzes.length})` },
+                  { id: 'completed', label: `Completed (${completedQuizzes.length})` },
+                  { id: 'all', label: `All (${quizzesForSubject.length})` },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setStudentFilter(f.id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    studentFilter === f.id
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
         {visibleList.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
             {studentFilter === 'todo'
-              ? 'No pending quizzes right now.'
-              : 'No quizzes found in this section yet.'}
+              ? 'No pending quizzes for this subject right now.'
+              : 'No quizzes found for this subject yet.'}
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
@@ -858,6 +889,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         description: qDesc.trim(),
         quiz_date: qDate,
         class_id: qClassId || null,
+        target_year_group: qYearGroup || null,
         topic_id: qTopicId || null,
         time_limit_min: qTimeLimit ? Number(qTimeLimit) : null,
         published: qPublished,
@@ -1273,6 +1305,22 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   </select>
                 </div>
                 <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Target Year Group</label>
+                  <select
+                    disabled={!canEditQuiz}
+                    value={qYearGroup}
+                    onChange={(e) => setQYearGroup(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+                  >
+                    <option value="">All Year Groups</option>
+                    {yearGroups.map((yg) => (
+                      <option key={yg.id} value={yg.name}>
+                        {yg.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Subject &amp; Topic</label>
                   <select
                     disabled={!canEditQuiz}

@@ -10,6 +10,7 @@ export interface UserProfile {
   school_name?: string;
   teacher_id?: string | null;
   class_id?: string | null;
+  year_group?: string | null;
   department_id?: string | null;
   staff_title?: string;
   subject_ids?: string[];
@@ -26,6 +27,7 @@ export interface School {
   id: string;
   name: string;
   district?: string;
+  logo_url?: string | null;
   created_at: string;
 }
 
@@ -33,8 +35,17 @@ export interface SchoolClass {
   id: string;
   name: string;
   stage?: string;
+  year_group?: string | null;
   teacher_id: string;
   school_id?: string | null;
+  created_at: string;
+}
+
+export interface YearGroupConfig {
+  id: string;
+  school_id?: string | null;
+  name: string;
+  created_by?: string | null;
   created_at: string;
 }
 
@@ -76,6 +87,7 @@ export interface MathQuestion {
   topic_id: string;
   title: string;
   stage: string;
+  target_year_group?: string | null;
   image_url: string;
   audio_url?: string | null;
   audio_name?: string | null;
@@ -115,7 +127,10 @@ export type DayOfWeek =
 export interface ScheduleEntry {
   id: string;
   school_id?: string | null;
-  class_id: string;
+  entry_type?: 'lesson' | 'duty';
+  recurrence?: 'fixed' | 'one_time';
+  one_time_date?: string | null;
+  class_id?: string | null;
   class_name?: string;
   subject_id?: string | null;
   subject_name?: string;
@@ -173,6 +188,7 @@ export interface CourseMaterial {
   description: string;
   type: MaterialType;
   class_id?: string | null;
+  target_year_group?: string | null;
   topic_id?: string | null;
   teacher_id: string;
   teacher_name?: string;
@@ -196,6 +212,7 @@ export interface VirtualLesson {
   duration_min: number;
   class_id?: string | null;
   class_name?: string;
+  target_year_group?: string | null;
   topic_id?: string | null;
   teacher_id: string;
   teacher_name?: string;
@@ -227,6 +244,7 @@ export interface Quiz {
   quiz_date: string;
   class_id?: string | null;
   class_name?: string;
+  target_year_group?: string | null;
   topic_id?: string | null;
   topic_name?: string;
   published?: boolean;
@@ -275,6 +293,9 @@ export interface FeedPost {
   author_id: string;
   author_name: string;
   author_role: UserRole;
+  author_avatar_url?: string | null;
+  author_year_group?: string | null;
+  target_year_group?: string | null;
   content: string | null;
   image_url: string | null;
   video_url?: string | null;
@@ -294,7 +315,9 @@ export interface DirectMessage {
   sender_id: string;
   sender_name: string;
   sender_role: UserRole;
+  sender_avatar_url?: string | null;
   recipient_id: string;
+  broadcast_label?: string | null;
   body: string;
   attachments?: MessageAttachment[];
   read: boolean;
@@ -350,9 +373,23 @@ export interface WeeklyCertificate {
   student_id: string;
   student_name: string;
   school_name: string;
+  school_logo_url?: string | null;
+  year_group?: string | null;
   rank: number;
+  score?: number;
   questions_solved: number;
   generated_at: string;
+}
+
+export interface StandardsAssessmentPaper {
+  id: string;
+  name: string;
+}
+
+export interface StandardsAssessmentCatalogItem {
+  code: string;
+  board?: string;
+  meaning?: string;
 }
 
 export interface StandardsAssessmentQuestion {
@@ -360,6 +397,7 @@ export interface StandardsAssessmentQuestion {
   label: string;
   prompt?: string;
   max_mark: number;
+  paper_id?: string | null;
   standards: string[];
 }
 
@@ -374,10 +412,75 @@ export interface StandardsAssessment {
   class_name?: string;
   assessment_date: string;
   source_quiz_id?: string | null;
+  papers?: StandardsAssessmentPaper[];
+  standards_catalog?: StandardsAssessmentCatalogItem[];
   questions: StandardsAssessmentQuestion[];
   scores: Record<string, Record<string, number | null>>;
   created_at: string;
   updated_at: string;
+}
+
+export type TaskUrgency = 'low' | 'medium' | 'high' | 'urgent';
+export type TaskStatus = 'pending' | 'in_progress' | 'completed';
+
+export interface TeacherTask {
+  id: string;
+  school_id?: string | null;
+  title: string;
+  description: string;
+  created_by: string;
+  created_by_name?: string;
+  created_by_role?: string;
+  created_by_role_label?: string;
+  assigned_to: string;
+  assigned_to_name?: string;
+  due_date: string;
+  urgency: TaskUrgency;
+  status: TaskStatus;
+  teacher_note?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatGroup {
+  id: string;
+  name: string;
+  subject_id?: string | null;
+  subject_name?: string;
+  school_id?: string | null;
+  created_by: string;
+  created_by_name?: string;
+  member_ids: string[];
+  member_names?: Array<{ id: string; full_name: string; avatar_url?: string | null }>;
+  last_message_at?: string | null;
+  created_at: string;
+}
+
+export interface GroupMessage {
+  id: string;
+  group_id: string;
+  sender_id: string;
+  sender_name?: string;
+  sender_avatar_url?: string | null;
+  sender_role?: UserRole;
+  body: string;
+  attachments?: MessageAttachment[];
+  created_at: string;
+}
+
+export interface OnlinePresenceUser {
+  id: string;
+  full_name: string;
+  role: UserRole;
+  staff_title?: string;
+  class_id?: string | null;
+  class_name?: string;
+  year_group?: string | null;
+  avatar_url?: string | null;
+  school_id?: string | null;
+  online: boolean;
+  last_seen_at: string | null;
 }
 
 export interface StudentNote {

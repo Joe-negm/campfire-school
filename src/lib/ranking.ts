@@ -40,12 +40,53 @@ export function placeWord(n: number): string {
   return `${n}${suf[(v - 20) % 10] || suf[v] || suf[0]}`;
 }
 
-export function drawCertificatePDF(cert: WeeklyCertificate, allCerts: WeeklyCertificate[]): void {
+async function fetchImageAsPngDataUrl(url: string): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image load failed'));
+        el.src = objectUrl;
+      });
+      const canvas = document.createElement('canvas');
+      const w = img.naturalWidth || 200;
+      const h = img.naturalHeight || 200;
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(img, 0, 0, w, h);
+      return { dataUrl: canvas.toDataURL('image/png'), width: w, height: h };
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch {
+    return null;
+  }
+}
+
+export async function drawCertificatePDF(
+  cert: WeeklyCertificate,
+  allCerts: WeeklyCertificate[],
+): Promise<void> {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
   const isCustom = cert.certificate_type === 'custom' || cert.rank <= 0;
-  const tied = !isCustom && allCerts.some((x) => x.id !== cert.id && x.week_start === cert.week_start && x.rank === cert.rank);
+  const tied =
+    !isCustom &&
+    allCerts.some(
+      (x) =>
+        x.id !== cert.id &&
+        x.week_start === cert.week_start &&
+        x.rank === cert.rank &&
+        (x.year_group || '') === (cert.year_group || ''),
+    );
 
   doc.setDrawColor(15, 41, 66);
   doc.setLineWidth(3);
@@ -55,16 +96,35 @@ export function drawCertificatePDF(cert: WeeklyCertificate, allCerts: WeeklyCert
   doc.setLineWidth(0.8);
   doc.rect(11, 11, W - 22, H - 22);
 
+  if (cert.school_logo_url) {
+    const logo = await fetchImageAsPngDataUrl(cert.school_logo_url);
+    if (logo) {
+      const maxH = 22;
+      const maxW = 36;
+      const ratio = Math.min(maxW / logo.width, maxH / logo.height);
+      const drawW = Math.max(8, logo.width * ratio);
+      const drawH = Math.max(8, logo.height * ratio);
+      doc.addImage(logo.dataUrl, 'PNG', 20, 18, drawW, drawH);
+    }
+  }
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.setTextColor(100, 116, 139);
-  doc.text('CAMPFIRE', W / 2, 28, { align: 'center' });
+  doc.text((cert.school_name || 'CAMPFIRE').toUpperCase(), W / 2, 28, { align: 'center' });
 
   doc.setFontSize(26);
   doc.setTextColor(15, 41, 66);
-  doc.text(isCustom ? cert.title || 'Certificate of Achievement' : 'Certificate of Achievement', W / 2, 48, {
+  doc.text(isCustom ? cert.title || 'Certificate of Achievement' : 'Certificate of Achievement', W / 2, 46, {
     align: 'center',
   });
+
+  if (cert.year_group) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(13, 148, 136);
+    doc.text(cert.year_group, W / 2, 56, { align: 'center' });
+  }
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(12);
@@ -99,7 +159,9 @@ export function drawCertificatePDF(cert: WeeklyCertificate, allCerts: WeeklyCert
     doc.setFontSize(12);
     doc.setTextColor(30, 41, 59);
     doc.text(
-      `For earning ${tied ? 'shared ' : ''}${placeWord(cert.rank)} place in the weekly challenge`,
+      `For earning ${tied ? 'shared ' : ''}${placeWord(cert.rank)} place in the weekly challenge${
+        cert.year_group ? ` (${cert.year_group})` : ''
+      }`,
       W / 2,
       112,
       { align: 'center' },

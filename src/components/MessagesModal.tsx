@@ -1,16 +1,35 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ExternalLink,
   FileText,
   Image as ImageIcon,
   Link2,
+  Lock,
+  Megaphone,
+  MessageSquare,
   Paperclip,
+  Plus,
   Presentation,
   Send,
+  Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { apiRequest, uploadFile } from '../lib/api';
-import type { DirectMessage, MessageAttachment, UserProfile } from '../types';
+import { isHeadOfSubject } from '../lib/hierarchy';
+import { UserAvatar } from './UserAvatar';
+import type {
+  ChatGroup,
+  DirectMessage,
+  GroupMessage,
+  MessageAttachment,
+  OnlinePresenceUser,
+  School,
+  SchoolClass,
+  Subject,
+  UserProfile,
+  YearGroupConfig,
+} from '../types';
 
 interface ContactItem extends UserProfile {
   unread_count?: number;
@@ -21,6 +40,12 @@ interface MessagesModalProps {
   initialContactId: string | null;
   realtimeTick: number;
   readOnly?: boolean;
+  classes?: SchoolClass[];
+  yearGroups?: YearGroupConfig[];
+  subjects?: Subject[];
+  schools?: School[];
+  users?: UserProfile[];
+  onlineUsers?: OnlinePresenceUser[];
   onOpenZoom?: (url: string) => void;
   onClose: () => void;
   onUnreadRefresh: () => void;
@@ -50,14 +75,47 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
   initialContactId,
   realtimeTick,
   readOnly = false,
+  classes = [],
+  yearGroups = [],
+  subjects = [],
+  schools = [],
+  users = [],
+  onlineUsers = [],
   onOpenZoom,
   onClose,
   onUnreadRefresh,
   onNotify,
 }) => {
+  const canBroadcast =
+    !readOnly && ['owner', 'admin', 'teacher'].includes(currentUser.role);
+  const canCreatePrivateGroup =
+    !readOnly && (currentUser.role === 'owner' || isHeadOfSubject(currentUser, subjects));
+
+  const [mode, setMode] = useState<'direct' | 'broadcast' | 'groups'>('direct');
+
+  // Direct Messages state
   const [contacts, setContacts] = useState<ContactItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialContactId);
   const [messages, setMessages] = useState<DirectMessage[]>([]);
+
+  // Broadcast state
+  const [bcScope, setBcScope] = useState<'class' | 'year_group' | 'my_students' | 'school'>('class');
+  const [bcClassId, setBcClassId] = useState(classes[0]?.id || '');
+  const [bcYearGroup, setBcYearGroup] = useState('');
+  const [bcSchoolId, setBcSchoolId] = useState(currentUser.school_id || '');
+  const [bcAudience, setBcAudience] = useState<'all' | 'students' | 'staff'>('all');
+
+  // Private Subject Groups state
+  const [groups, setGroups] = useState<ChatGroup[]>([]);
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [groupMessages, setGroupMessages] = useState<GroupMessage[]>([]);
+  const [showNewGroupForm, setShowNewGroupForm] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupSubjectId, setNewGroupSubjectId] = useState('');
+  const [newGroupMembers, setNewGroupMembers] = useState<string[]>([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+
+  // Composer state (shared across Direct / Broadcast / Groups)
   const [body, setBody] = useState('');
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
@@ -66,8 +124,42 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
   const [linkTitleInput, setLinkTitleInput] = useState('');
   const [sending, setSending] = useState(false);
   const [localZoomUrl, setLocalZoomUrl] = useState<string | null>(null);
+
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const onlineIdSet = useMemo(
+    () => new Set(onlineUsers.filter((u) => u.online).map((u) => u.id)),
+    [onlineUsers],
+  );
+
+  const yearGroupOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const yg of yearGroups) {
+      if (yg.name) names.add(yg.name);
+    }
+    for (const c of classes) {
+      const yg = c.year_group || c.stage;
+      if (yg) names.add(yg);
+    }
+    for (const u of users) {
+      if (u.role === 'student' && u.year_group) names.add(u.year_group);
+    }
+    return Array.from(names);
+  }, [classes, users, yearGroups]);
+
+  const groupEligibleMembers = useMemo(() => {
+    return users
+      .filter((u) => {
+        if (u.id === currentUser.id) return false;
+        if (u.role !== 'teacher' && u.role !== 'admin') return false;
+        if (currentUser.role !== 'owner' && currentUser.school_id && u.school_id && u.school_id !== currentUser.school_id) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => a.full_name.localeCompare(b.full_name));
+  }, [currentUser, users]);
 
   const loadContacts = useCallback(async () => {
     try {
@@ -94,19 +186,53 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
     [onNotify, onUnreadRefresh],
   );
 
-  useEffect(() => {
-    loadContacts();
-  }, [loadContacts, realtimeTick]);
+  const loadGroups = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ groups: ChatGroup[] }>('/api/chat-groups');
+      const list = res.groups || [];
+      setGroups(list);
+      if (!selectedGroupId && list.length > 0) {
+        setSelectedGroupId(list[0].id);
+      } else if (selectedGroupId && !list.some((g) => g.id === selectedGroupId)) {
+        setSelectedGroupId(list[0]?.id || null);
+      }
+    } catch {
+      setGroups([]);
+    }
+  }, [selectedGroupId]);
+
+  const loadGroupMessages = useCallback(
+    async (groupId: string) => {
+      try {
+        const res = await apiRequest<{ messages: GroupMessage[] }>(`/api/chat-groups/${groupId}/messages`);
+        setGroupMessages(res.messages || []);
+      } catch (err: any) {
+        onNotify(err.message || 'Could not load group chat.', 'error');
+      }
+    },
+    [onNotify],
+  );
 
   useEffect(() => {
-    if (selectedId) {
+    loadContacts();
+    loadGroups();
+  }, [loadContacts, loadGroups, realtimeTick]);
+
+  useEffect(() => {
+    if (mode === 'direct' && selectedId) {
       loadThread(selectedId);
     }
-  }, [loadThread, selectedId, realtimeTick]);
+  }, [loadThread, mode, selectedId, realtimeTick]);
+
+  useEffect(() => {
+    if (mode === 'groups' && selectedGroupId) {
+      loadGroupMessages(selectedGroupId);
+    }
+  }, [loadGroupMessages, mode, selectedGroupId, realtimeTick]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, groupMessages, mode]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -153,7 +279,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
     }
   };
 
-  const handleSend = async (e: React.FormEvent) => {
+  const handleSendDirect = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedId || (!body.trim() && attachments.length === 0)) return;
     setSending(true);
@@ -177,6 +303,88 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
     }
   };
 
+  const handleSendBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!body.trim() && attachments.length === 0) return;
+    setSending(true);
+    try {
+      const res = await apiRequest<{ sent_count: number; broadcast_label: string }>(
+        '/api/messages/broadcast',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            scope: bcScope,
+            class_id: bcScope === 'class' ? bcClassId || classes[0]?.id : undefined,
+            year_group: bcScope === 'year_group' ? bcYearGroup || yearGroupOptions[0] : undefined,
+            school_id: bcScope === 'school' ? bcSchoolId || undefined : undefined,
+            audience: bcScope === 'school' ? bcAudience : undefined,
+            body: body.trim(),
+            attachments,
+          }),
+        },
+      );
+      setBody('');
+      setAttachments([]);
+      setShowLinkBox(false);
+      onNotify(`Broadcast sent to ${res.sent_count} recipient(s) (${res.broadcast_label}).`, 'success');
+      await loadContacts();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not send broadcast.', 'error');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleCreateGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGroupName.trim()) return;
+    setCreatingGroup(true);
+    try {
+      const res = await apiRequest<{ group: ChatGroup }>('/api/chat-groups', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newGroupName.trim(),
+          subject_id: newGroupSubjectId || null,
+          member_ids: newGroupMembers,
+        }),
+      });
+      setNewGroupName('');
+      setNewGroupSubjectId('');
+      setNewGroupMembers([]);
+      setShowNewGroupForm(false);
+      onNotify('Private subject chat group created.', 'success');
+      await loadGroups();
+      if (res.group?.id) setSelectedGroupId(res.group.id);
+    } catch (err: any) {
+      onNotify(err.message || 'Could not create group.', 'error');
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
+  const handleSendGroupMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedGroupId || (!body.trim() && attachments.length === 0)) return;
+    setSending(true);
+    try {
+      await apiRequest(`/api/chat-groups/${selectedGroupId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          body: body.trim(),
+          attachments,
+        }),
+      });
+      setBody('');
+      setAttachments([]);
+      setShowLinkBox(false);
+      await loadGroupMessages(selectedGroupId);
+    } catch (err: any) {
+      onNotify(err.message || 'Could not send group message.', 'error');
+    } finally {
+      setSending(false);
+    }
+  };
+
   const openImage = (url: string) => {
     if (onOpenZoom) {
       onOpenZoom(url);
@@ -185,295 +393,732 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
     }
   };
 
+  const renderAttachments = (atts: MessageAttachment[], isMe: boolean) => {
+    if (!atts.length) return null;
+    return (
+      <div className="space-y-2">
+        {atts.map((att, idx) => {
+          if (att.kind === 'image') {
+            return (
+              <div key={idx} className="overflow-hidden rounded-xl border border-black/10 bg-white/90">
+                <img
+                  src={att.url}
+                  alt={att.name || 'Image attachment'}
+                  referrerPolicy="no-referrer"
+                  onClick={() => openImage(att.url)}
+                  className="max-h-56 w-full cursor-zoom-in object-contain bg-slate-50"
+                />
+                {att.name && (
+                  <p className="px-2.5 py-1 text-[11px] font-medium text-slate-600 truncate">
+                    {att.name}
+                  </p>
+                )}
+              </div>
+            );
+          }
+          const isPdf = att.kind === 'pdf';
+          const isPpt = att.kind === 'ppt';
+          const isLink = att.kind === 'link';
+          return (
+            <a
+              key={idx}
+              href={att.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                isMe
+                  ? 'border-teal-500 bg-teal-700/70 text-white hover:bg-teal-700'
+                  : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                {isPdf ? (
+                  <FileText className="h-4 w-4 shrink-0 text-rose-500" />
+                ) : isPpt ? (
+                  <Presentation className="h-4 w-4 shrink-0 text-amber-500" />
+                ) : isLink ? (
+                  <Link2 className="h-4 w-4 shrink-0 text-sky-400" />
+                ) : (
+                  <Paperclip className="h-4 w-4 shrink-0" />
+                )}
+                <span className="truncate">{att.name || att.url}</span>
+              </span>
+              <span className="inline-flex items-center gap-1 shrink-0 text-[11px] opacity-90">
+                {isPdf ? 'PDF' : isPpt ? 'PPT' : isLink ? 'Open' : 'File'}
+                <ExternalLink className="h-3 w-3" />
+              </span>
+            </a>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderAttachmentBar = (onSubmitHandler: (e: React.FormEvent) => void, disabledSend: boolean, placeholderText: string, submitLabel: string) => (
+    <div className="border-t border-slate-200 bg-slate-50 p-3 space-y-2.5">
+      {attachments.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {attachments.map((att, idx) => (
+            <div
+              key={idx}
+              className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+            >
+              {att.kind === 'image' ? (
+                <ImageIcon className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+              ) : att.kind === 'pdf' ? (
+                <FileText className="h-3.5 w-3.5 text-rose-600 shrink-0" />
+              ) : att.kind === 'ppt' ? (
+                <Presentation className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+              ) : (
+                <Link2 className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+              )}
+              <span className="max-w-[160px] truncate font-medium">{att.name || att.url}</span>
+              <button
+                type="button"
+                onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                aria-label="Remove attachment"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {showLinkBox && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5">
+          <input
+            type="text"
+            placeholder="Link URL (e.g. https://khanacademy.org/...)"
+            value={linkUrlInput}
+            onChange={(e) => setLinkUrlInput(e.target.value)}
+            className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+          />
+          <input
+            type="text"
+            placeholder="Title (optional)"
+            value={linkTitleInput}
+            onChange={(e) => setLinkTitleInput(e.target.value)}
+            className="w-40 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleAddLink}
+            className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+          >
+            Attach Link
+          </button>
+        </div>
+      )}
+
+      <form onSubmit={onSubmitHandler} className="flex flex-wrap items-center gap-2">
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept="image/*,.pdf,.ppt,.pptx"
+          onChange={handleFileChange}
+          className="hidden"
+        />
+        <button
+          type="button"
+          disabled={disabledSend || uploadingFile}
+          onClick={() => fileInputRef.current?.click()}
+          title="Attach image, PDF, or PowerPoint (PPT/PPTX)"
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+        >
+          <Paperclip className="h-3.5 w-3.5 text-teal-600" />
+          <span className="hidden sm:inline">
+            {uploadingFile ? 'Uploading…' : 'Image / PDF / PPT'}
+          </span>
+        </button>
+        <button
+          type="button"
+          disabled={disabledSend}
+          onClick={() => setShowLinkBox((prev) => !prev)}
+          title="Attach a web link"
+          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer ${
+            showLinkBox
+              ? 'border-teal-600 bg-teal-50 text-teal-800'
+              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <Link2 className="h-3.5 w-3.5 text-sky-600" />
+          <span className="hidden sm:inline">Link</span>
+        </button>
+        <input
+          type="text"
+          disabled={disabledSend}
+          placeholder={placeholderText}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          className="flex-1 min-w-[140px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={disabledSend || sending || uploadingFile || (!body.trim() && attachments.length === 0)}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+        >
+          <Send className="h-3.5 w-3.5" />
+          {sending ? 'Sending…' : submitLabel}
+        </button>
+      </form>
+    </div>
+  );
+
+  const selectedGroup = groups.find((g) => g.id === selectedGroupId) || null;
+  const showGroupsTab = groups.length > 0 || canCreatePrivateGroup;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Real-time Parent-Teacher Messaging"
+      aria-label="Real-time Messaging & Subject Groups"
     >
-      <div className="flex h-[84vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+      <div className="flex h-[86vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        {/* Header + Mode Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              Real-Time Messaging {readOnly ? '(Read-Only Staff View)' : ''}
+              Messages &amp; Communications {readOnly ? '(Read-Only Staff View)' : ''}
             </h3>
             <p className="text-xs text-slate-500">
               {readOnly
-                ? `Inspecting ${currentUser.full_name}'s inbox — view only, sending is disabled.`
-                : 'Share messages, images, PDFs, PowerPoint slides, and links'}
+                ? `Inspecting ${currentUser.full_name}’s inbox — view only, sending is disabled.`
+                : 'Direct chats, targeted broadcasts, and private Head of Subject chat groups'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
-            aria-label="Close messaging"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
 
-        <div className="grid flex-1 overflow-hidden sm:grid-cols-12">
-          {/* Contacts Sidebar */}
-          <div className="overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-r">
-            {contacts.length === 0 ? (
-              <p className="p-3 text-xs text-slate-500">No contacts available yet.</p>
-            ) : (
-              <div className="space-y-1.5">
-                {contacts.map((c) => {
-                  const active = c.id === selectedId;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => setSelectedId(c.id)}
-                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer ${
-                        active ? 'bg-teal-600 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-bold">{c.full_name}</p>
-                        <p
-                          className={`truncate text-[11px] capitalize ${
-                            active ? 'text-teal-100' : 'text-slate-500'
-                          }`}
-                        >
-                          {c.role} {c.school_name ? `· ${c.school_name}` : ''}
-                        </p>
-                      </div>
-                      {Boolean(c.unread_count && c.unread_count > 0 && !active) && (
-                        <span className="ml-2 tabular-nums text-xs font-bold text-rose-600">
-                          {c.unread_count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Thread Panel */}
-          <div className="flex flex-col overflow-hidden sm:col-span-8">
-            <div className="flex-1 space-y-3 overflow-y-auto bg-white p-4">
-              {!selectedId ? (
-                <p className="py-12 text-center text-sm text-slate-500">Select a contact to start messaging.</p>
-              ) : messages.length === 0 ? (
-                <p className="py-12 text-center text-sm text-slate-500">
-                  No messages yet. Say hello or attach a file!
-                </p>
-              ) : (
-                messages.map((m) => {
-                  const isMe = m.sender_id === currentUser.id;
-                  const atts = m.attachments || [];
-                  return (
-                    <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
-                      <div
-                        className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm space-y-2 ${
-                          isMe ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-900'
-                        }`}
-                      >
-                        {m.body && <p className="whitespace-pre-wrap">{m.body}</p>}
-
-                        {atts.length > 0 && (
-                          <div className="space-y-2">
-                            {atts.map((att, idx) => {
-                              if (att.kind === 'image') {
-                                return (
-                                  <div key={idx} className="overflow-hidden rounded-xl border border-black/10 bg-white/90">
-                                    <img
-                                      src={att.url}
-                                      alt={att.name || 'Image attachment'}
-                                      referrerPolicy="no-referrer"
-                                      onClick={() => openImage(att.url)}
-                                      className="max-h-56 w-full cursor-zoom-in object-contain bg-slate-50"
-                                    />
-                                    {att.name && (
-                                      <p className="px-2.5 py-1 text-[11px] font-medium text-slate-600 truncate">
-                                        {att.name}
-                                      </p>
-                                    )}
-                                  </div>
-                                );
-                              }
-                              const isPdf = att.kind === 'pdf';
-                              const isPpt = att.kind === 'ppt';
-                              const isLink = att.kind === 'link';
-                              return (
-                                <a
-                                  key={idx}
-                                  href={att.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                                    isMe
-                                      ? 'border-teal-500 bg-teal-700/70 text-white hover:bg-teal-700'
-                                      : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2 min-w-0">
-                                    {isPdf ? (
-                                      <FileText className="h-4 w-4 shrink-0 text-rose-500" />
-                                    ) : isPpt ? (
-                                      <Presentation className="h-4 w-4 shrink-0 text-amber-500" />
-                                    ) : isLink ? (
-                                      <Link2 className="h-4 w-4 shrink-0 text-sky-400" />
-                                    ) : (
-                                      <Paperclip className="h-4 w-4 shrink-0" />
-                                    )}
-                                    <span className="truncate">
-                                      {att.name || att.url}
-                                    </span>
-                                  </span>
-                                  <span className="inline-flex items-center gap-1 shrink-0 text-[11px] opacity-90">
-                                    {isPdf ? 'PDF' : isPpt ? 'PPT' : isLink ? 'Open' : 'File'}
-                                    <ExternalLink className="h-3 w-3" />
-                                  </span>
-                                </a>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        <p
-                          className={`text-[10px] ${
-                            isMe ? 'text-teal-100' : 'text-slate-400'
-                          }`}
-                        >
-                          {new Date(m.created_at).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setMode('direct')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition ${
+                  mode === 'direct' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <MessageSquare className="h-3.5 w-3.5 text-teal-600" />
+                Direct
+              </button>
+              {canBroadcast && (
+                <button
+                  type="button"
+                  onClick={() => setMode('broadcast')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition ${
+                    mode === 'broadcast' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Megaphone className="h-3.5 w-3.5 text-amber-600" />
+                  Broadcast
+                </button>
               )}
-              <div ref={bottomRef} />
+              {showGroupsTab && (
+                <button
+                  type="button"
+                  onClick={() => setMode('groups')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition ${
+                    mode === 'groups' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Lock className="h-3.5 w-3.5 text-indigo-600" />
+                  Subject Groups ({groups.length})
+                </button>
+              )}
             </div>
 
-            {readOnly ? (
-              <div className="border-t border-slate-200 bg-amber-50 px-4 py-2.5 text-center text-xs font-semibold text-amber-800">
-                Read-Only View: You can read all conversations on this staff account, but cannot send messages.
-              </div>
-            ) : (
-              <div className="border-t border-slate-200 bg-slate-50 p-3 space-y-2.5">
-                {attachments.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {attachments.map((att, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
-                      >
-                        {att.kind === 'image' ? (
-                          <ImageIcon className="h-3.5 w-3.5 text-teal-600 shrink-0" />
-                        ) : att.kind === 'pdf' ? (
-                          <FileText className="h-3.5 w-3.5 text-rose-600 shrink-0" />
-                        ) : att.kind === 'ppt' ? (
-                          <Presentation className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                        ) : (
-                          <Link2 className="h-3.5 w-3.5 text-sky-600 shrink-0" />
-                        )}
-                        <span className="max-w-[160px] truncate font-medium">
-                          {att.name || att.url}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                          aria-label="Remove attachment"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {showLinkBox && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5">
-                    <input
-                      type="text"
-                      placeholder="Link URL (e.g. https://khanacademy.org/...)"
-                      value={linkUrlInput}
-                      onChange={(e) => setLinkUrlInput(e.target.value)}
-                      className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Title (optional)"
-                      value={linkTitleInput}
-                      onChange={(e) => setLinkTitleInput(e.target.value)}
-                      className="w-40 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddLink}
-                      className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
-                    >
-                      Attach Link
-                    </button>
-                  </div>
-                )}
-
-                <form onSubmit={handleSend} className="flex flex-wrap items-center gap-2">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    accept="image/*,.pdf,.ppt,.pptx"
-                    onChange={handleFileChange}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    disabled={!selectedId || uploadingFile}
-                    onClick={() => fileInputRef.current?.click()}
-                    title="Attach image, PDF, or PowerPoint (PPT/PPTX)"
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
-                  >
-                    <Paperclip className="h-3.5 w-3.5 text-teal-600" />
-                    <span className="hidden sm:inline">
-                      {uploadingFile ? 'Uploading…' : 'Image / PDF / PPT'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!selectedId}
-                    onClick={() => setShowLinkBox((prev) => !prev)}
-                    title="Attach a web link"
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer ${
-                      showLinkBox
-                        ? 'border-teal-600 bg-teal-50 text-teal-800'
-                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Link2 className="h-3.5 w-3.5 text-sky-600" />
-                    <span className="hidden sm:inline">Link</span>
-                  </button>
-                  <input
-                    type="text"
-                    disabled={!selectedId}
-                    placeholder="Type a message…"
-                    value={body}
-                    onChange={(e) => setBody(e.target.value)}
-                    className="flex-1 min-w-[140px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!selectedId || sending || uploadingFile || (!body.trim() && attachments.length === 0)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    Send
-                  </button>
-                </form>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+              aria-label="Close messaging"
+            >
+              <X className="h-5 w-5" />
+            </button>
           </div>
         </div>
+
+        {/* MODE 1: DIRECT MESSAGES */}
+        {mode === 'direct' && (
+          <div className="grid flex-1 overflow-hidden sm:grid-cols-12">
+            <div className="overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-r">
+              {contacts.length === 0 ? (
+                <p className="p-3 text-xs text-slate-500">No contacts available yet.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {contacts.map((c) => {
+                    const active = c.id === selectedId;
+                    const isOnline = onlineIdSet.has(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setSelectedId(c.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                          active ? 'bg-teal-600 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <UserAvatar
+                            name={c.full_name}
+                            avatarUrl={c.avatar_url}
+                            size="sm"
+                            online={isOnline}
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold">{c.full_name}</p>
+                            <p
+                              className={`truncate text-[11px] capitalize ${
+                                active ? 'text-teal-100' : 'text-slate-500'
+                              }`}
+                            >
+                              {c.role}
+                              {c.year_group ? ` · ${c.year_group}` : c.school_name ? ` · ${c.school_name}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        {Boolean(c.unread_count && c.unread_count > 0 && !active) && (
+                          <span className="ml-2 tabular-nums text-xs font-bold text-rose-600">
+                            {c.unread_count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col overflow-hidden sm:col-span-8">
+              <div className="flex-1 space-y-3 overflow-y-auto bg-white p-4">
+                {!selectedId ? (
+                  <p className="py-12 text-center text-sm text-slate-500">Select a contact to start messaging.</p>
+                ) : messages.length === 0 ? (
+                  <p className="py-12 text-center text-sm text-slate-500">
+                    No messages yet. Say hello or attach a file!
+                  </p>
+                ) : (
+                  messages.map((m) => {
+                    const isMe = m.sender_id === currentUser.id;
+                    const atts = m.attachments || [];
+                    return (
+                      <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                        <div
+                          className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm space-y-2 ${
+                            isMe ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-900'
+                          }`}
+                        >
+                          {m.broadcast_label && (
+                            <p
+                              className={`text-[10px] font-bold uppercase tracking-wide ${
+                                isMe ? 'text-teal-100' : 'text-amber-700'
+                              }`}
+                            >
+                              Broadcast · {m.broadcast_label}
+                            </p>
+                          )}
+                          {m.body && <p className="whitespace-pre-wrap">{m.body}</p>}
+                          {renderAttachments(atts, isMe)}
+                          <p className={`text-[10px] ${isMe ? 'text-teal-100' : 'text-slate-400'}`}>
+                            {new Date(m.created_at).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={bottomRef} />
+              </div>
+
+              {readOnly ? (
+                <div className="border-t border-slate-200 bg-amber-50 px-4 py-2.5 text-center text-xs font-semibold text-amber-800">
+                  Read-Only View: You can read conversations on this staff account, but cannot send messages.
+                </div>
+              ) : (
+                renderAttachmentBar(handleSendDirect, !selectedId, 'Type a message…', 'Send')
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* MODE 2: BROADCAST MESSAGING */}
+        {mode === 'broadcast' && canBroadcast && (
+          <div className="flex flex-1 flex-col justify-between overflow-y-auto bg-white">
+            <div className="p-6 space-y-5 max-w-2xl">
+              <div>
+                <h4 className="text-base font-bold text-slate-900">Send a Group Announcement</h4>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {currentUser.role === 'teacher'
+                    ? 'Message all students in a specific class, an entire Year Group, or all students assigned to you.'
+                    : 'Broadcast messages to a specific class, a Year Group, all students, or the whole school.'}
+                </p>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label
+                  className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer ${
+                    bcScope === 'class' ? 'border-teal-600 bg-teal-50/50' : 'border-slate-200'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="bc-scope"
+                    checked={bcScope === 'class'}
+                    onChange={() => setBcScope('class')}
+                    className="mt-0.5 accent-teal-600"
+                  />
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">Specific Class</p>
+                    <p className="text-[11px] text-slate-500">All students enrolled in one class</p>
+                  </div>
+                </label>
+
+                <label
+                  className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer ${
+                    bcScope === 'year_group' ? 'border-teal-600 bg-teal-50/50' : 'border-slate-200'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="bc-scope"
+                    checked={bcScope === 'year_group'}
+                    onChange={() => setBcScope('year_group')}
+                    className="mt-0.5 accent-teal-600"
+                  />
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">Certain Year Group</p>
+                    <p className="text-[11px] text-slate-500">Every student in a chosen Year Group</p>
+                  </div>
+                </label>
+
+                <label
+                  className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer ${
+                    bcScope === 'my_students' ? 'border-teal-600 bg-teal-50/50' : 'border-slate-200'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="bc-scope"
+                    checked={bcScope === 'my_students'}
+                    onChange={() => setBcScope('my_students')}
+                    className="mt-0.5 accent-teal-600"
+                  />
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">All My Students</p>
+                    <p className="text-[11px] text-slate-500">All students across your roster</p>
+                  </div>
+                </label>
+
+                {(currentUser.role === 'admin' || currentUser.role === 'owner') && (
+                  <label
+                    className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer ${
+                      bcScope === 'school' ? 'border-teal-600 bg-teal-50/50' : 'border-slate-200'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="bc-scope"
+                      checked={bcScope === 'school'}
+                      onChange={() => setBcScope('school')}
+                      className="mt-0.5 accent-teal-600"
+                    />
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">Entire School</p>
+                      <p className="text-[11px] text-slate-500">Whole school staff &amp; students</p>
+                    </div>
+                  </label>
+                )}
+              </div>
+
+              {bcScope === 'class' && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Choose Class</label>
+                  <select
+                    value={bcClassId || classes[0]?.id || ''}
+                    onChange={(e) => setBcClassId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    {classes.length === 0 ? (
+                      <option value="">No classes available</option>
+                    ) : (
+                      classes.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              )}
+
+              {bcScope === 'year_group' && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Choose Year Group</label>
+                  <select
+                    value={bcYearGroup || yearGroupOptions[0] || ''}
+                    onChange={(e) => setBcYearGroup(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    {yearGroupOptions.length === 0 ? (
+                      <option value="">No Year Groups configured yet</option>
+                    ) : (
+                      yearGroupOptions.map((yg) => (
+                        <option key={yg} value={yg}>
+                          {yg}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              )}
+
+              {bcScope === 'school' && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {currentUser.role === 'owner' && (
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">School</label>
+                      <select
+                        value={bcSchoolId}
+                        onChange={(e) => setBcSchoolId(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="">All Schools</option>
+                        {schools.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Audience</label>
+                    <select
+                      value={bcAudience}
+                      onChange={(e) => setBcAudience(e.target.value as 'all' | 'students' | 'staff')}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="all">Everyone (Students, Teachers, Parents)</option>
+                      <option value="students">Students Only</option>
+                      <option value="staff">Staff Only</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {renderAttachmentBar(
+              handleSendBroadcast,
+              (bcScope === 'class' && !classes.length) ||
+                (bcScope === 'year_group' && !yearGroupOptions.length),
+              'Write announcement message (images, PDFs, PPTs, or links supported)…',
+              'Send Broadcast',
+            )}
+          </div>
+        )}
+
+        {/* MODE 3: PRIVATE SUBJECT CHAT GROUPS (UNMONITORED EXCEPT BY OWNER) */}
+        {mode === 'groups' && (
+          <div className="grid flex-1 overflow-hidden sm:grid-cols-12">
+            <div className="flex flex-col overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-r space-y-3">
+              {canCreatePrivateGroup && (
+                <button
+                  type="button"
+                  onClick={() => setShowNewGroupForm((v) => !v)}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {showNewGroupForm ? 'Cancel New Group' : 'New Private Subject Group'}
+                </button>
+              )}
+
+              {showNewGroupForm && canCreatePrivateGroup && (
+                <form
+                  onSubmit={handleCreateGroup}
+                  className="space-y-2.5 rounded-xl border border-indigo-200 bg-white p-3"
+                >
+                  <input
+                    type="text"
+                    required
+                    placeholder="Group name (e.g. Science Team)"
+                    value={newGroupName}
+                    onChange={(e) => setNewGroupName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                  <select
+                    value={newGroupSubjectId}
+                    onChange={(e) => setNewGroupSubjectId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">Subject (optional)</option>
+                    {subjects.map((sub) => (
+                      <option key={sub.id} value={sub.id}>
+                        {sub.icon} {sub.name}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
+                    <p className="text-[11px] font-semibold text-slate-600">Select Group Members</p>
+                    {groupEligibleMembers.map((u) => {
+                      const checked = newGroupMembers.includes(u.id);
+                      return (
+                        <label key={u.id} className="flex items-center gap-2 text-xs text-slate-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setNewGroupMembers((prev) =>
+                                checked ? prev.filter((id) => id !== u.id) : [...prev, u.id],
+                              )
+                            }
+                          />
+                          <span className="truncate">{u.full_name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={creatingGroup}
+                    className="w-full rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    {creatingGroup ? 'Creating…' : 'Create Private Group'}
+                  </button>
+                </form>
+              )}
+
+              {groups.length === 0 ? (
+                <p className="p-3 text-xs text-slate-500">
+                  {canCreatePrivateGroup
+                    ? 'No subject groups yet. Create one above for private subject discussions.'
+                    : 'You are not in any private subject groups.'}
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {groups.map((g) => {
+                    const active = g.id === selectedGroupId;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setSelectedGroupId(g.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition cursor-pointer ${
+                          active ? 'bg-indigo-600 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="flex items-center gap-1.5 truncate text-xs font-bold">
+                            <Lock className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{g.name}</span>
+                          </p>
+                          <p className={`truncate text-[11px] ${active ? 'text-indigo-100' : 'text-slate-500'}`}>
+                            {g.subject_name ? `${g.subject_name} · ` : ''}
+                            {g.member_ids.length} members
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col overflow-hidden sm:col-span-8">
+              {selectedGroup && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-indigo-50/40 px-4 py-2.5">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                      <Users className="h-3.5 w-3.5 text-indigo-600" />
+                      {selectedGroup.name}
+                      {selectedGroup.subject_name ? ` · ${selectedGroup.subject_name}` : ''}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      Private to group members · Unmonitored outside the group (Owner oversight only)
+                    </p>
+                  </div>
+                  {!readOnly && (currentUser.role === 'owner' || selectedGroup.created_by === currentUser.id) && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiRequest(`/api/chat-groups/${selectedGroup.id}`, { method: 'DELETE' });
+                        onNotify('Chat group deleted.', 'info');
+                        await loadGroups();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" /> Delete Group
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="flex-1 space-y-3 overflow-y-auto bg-white p-4">
+                {!selectedGroup ? (
+                  <p className="py-12 text-center text-sm text-slate-500">
+                    Select or create a private subject group to begin.
+                  </p>
+                ) : groupMessages.length === 0 ? (
+                  <p className="py-12 text-center text-sm text-slate-500">
+                    No messages in this private group yet.
+                  </p>
+                ) : (
+                  groupMessages.map((m) => {
+                    const isMe = m.sender_id === currentUser.id;
+                    return (
+                      <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                        <div className={`flex max-w-[82%] items-end gap-2 ${isMe ? 'flex-row-reverse' : ''}`}>
+                          {!isMe && (
+                            <UserAvatar
+                              name={m.sender_name || 'Member'}
+                              avatarUrl={m.sender_avatar_url}
+                              size="xs"
+                            />
+                          )}
+                          <div
+                            className={`rounded-2xl px-4 py-2.5 text-sm space-y-1.5 ${
+                              isMe ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-900'
+                            }`}
+                          >
+                            {!isMe && (
+                              <p className="text-[11px] font-bold text-slate-700">{m.sender_name || 'Member'}</p>
+                            )}
+                            {m.body && <p className="whitespace-pre-wrap">{m.body}</p>}
+                            {renderAttachments(m.attachments || [], isMe)}
+                            <p className={`text-[10px] ${isMe ? 'text-indigo-100' : 'text-slate-400'}`}>
+                              {new Date(m.created_at).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={bottomRef} />
+              </div>
+
+              {readOnly ? (
+                <div className="border-t border-slate-200 bg-amber-50 px-4 py-2.5 text-center text-xs font-semibold text-amber-800">
+                  Read-Only View: Group replies are disabled while inspecting another staff account.
+                </div>
+              ) : (
+                renderAttachmentBar(
+                  handleSendGroupMessage,
+                  !selectedGroupId,
+                  'Message private group…',
+                  'Send',
+                )
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {localZoomUrl && (

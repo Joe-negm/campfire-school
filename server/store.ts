@@ -25,6 +25,7 @@ export interface StoredUser {
   school_name?: string;
   teacher_id?: string | null;
   class_id?: string | null;
+  year_group?: string | null;
   department_id?: string | null;
   staff_title?: string;
   subject_ids?: string[];
@@ -47,6 +48,7 @@ export interface PublicUser {
   school_name?: string;
   teacher_id?: string | null;
   class_id?: string | null;
+  year_group?: string | null;
   department_id?: string | null;
   staff_title?: string;
   subject_ids?: string[];
@@ -69,8 +71,9 @@ export type DayOfWeek =
   | 'Sunday';
 
 export interface StoredDatabase {
-  schools: Array<{ id: string; name: string; district?: string; created_at: string }>;
-  classes: Array<{ id: string; name: string; stage?: string; teacher_id: string; school_id?: string | null; created_at: string }>;
+  schools: Array<{ id: string; name: string; district?: string; logo_url?: string | null; created_at: string }>;
+  classes: Array<{ id: string; name: string; stage?: string; year_group?: string | null; teacher_id: string; school_id?: string | null; created_at: string }>;
+  year_groups: Array<{ id: string; school_id?: string | null; name: string; created_by?: string | null; created_at: string }>;
   departments: Array<{
     id: string;
     name: string;
@@ -96,6 +99,7 @@ export interface StoredDatabase {
     topic_id: string;
     title: string;
     stage: string;
+    target_year_group?: string | null;
     image_url: string;
     points: number;
     require_multi: boolean;
@@ -113,7 +117,10 @@ export interface StoredDatabase {
   schedule: Array<{
     id: string;
     school_id?: string | null;
-    class_id: string;
+    entry_type?: 'lesson' | 'duty';
+    recurrence?: 'fixed' | 'one_time';
+    one_time_date?: string | null;
+    class_id?: string | null;
     subject_id?: string | null;
     teacher_id?: string | null;
     day_of_week: DayOfWeek;
@@ -149,6 +156,7 @@ export interface StoredDatabase {
     description: string;
     type: MaterialType;
     class_id?: string | null;
+    target_year_group?: string | null;
     topic_id?: string | null;
     teacher_id: string;
     school_id?: string | null;
@@ -176,6 +184,7 @@ export interface StoredDatabase {
     scheduled_at: string;
     duration_min: number;
     class_id?: string | null;
+    target_year_group?: string | null;
     topic_id?: string | null;
     teacher_id: string;
     school_id?: string | null;
@@ -190,6 +199,7 @@ export interface StoredDatabase {
     max_mark: number;
     quiz_date: string;
     class_id?: string | null;
+    target_year_group?: string | null;
     topic_id?: string | null;
     published?: boolean;
     time_limit_min?: number | null;
@@ -235,6 +245,7 @@ export interface StoredDatabase {
   posts: Array<{
     id: string;
     author_id: string;
+    target_year_group?: string | null;
     content: string | null;
     image_url: string | null;
     video_url?: string | null;
@@ -246,6 +257,7 @@ export interface StoredDatabase {
     id: string;
     sender_id: string;
     recipient_id: string;
+    broadcast_label?: string | null;
     body: string;
     attachments?: Array<{
       kind: 'image' | 'pdf' | 'ppt' | 'file' | 'link';
@@ -299,7 +311,9 @@ export interface StoredDatabase {
     student_id: string;
     student_name: string;
     school_name: string;
+    year_group?: string | null;
     rank: number;
+    score?: number;
     questions_solved: number;
     generated_at: string;
   }>;
@@ -350,16 +364,59 @@ export interface StoredDatabase {
     class_id?: string | null;
     assessment_date: string;
     source_quiz_id?: string | null;
+    papers?: Array<{ id: string; name: string }>;
+    standards_catalog?: Array<{ code: string; board?: string; meaning?: string }>;
     questions: Array<{
       id: string;
       label: string;
       prompt?: string;
       max_mark: number;
+      paper_id?: string | null;
       standards: string[];
     }>;
     scores: Record<string, Record<string, number | null>>;
     created_at: string;
     updated_at: string;
+  }>;
+  tasks: Array<{
+    id: string;
+    school_id?: string | null;
+    title: string;
+    description: string;
+    created_by: string;
+    created_by_name?: string;
+    created_by_role?: string;
+    created_by_role_label?: string;
+    assigned_to: string;
+    assigned_to_name?: string;
+    due_date: string;
+    urgency: 'low' | 'medium' | 'high' | 'urgent';
+    status: 'pending' | 'in_progress' | 'completed';
+    teacher_note?: string | null;
+    completed_at?: string | null;
+    created_at: string;
+    updated_at: string;
+  }>;
+  chat_groups: Array<{
+    id: string;
+    name: string;
+    subject_id?: string | null;
+    school_id?: string | null;
+    created_by: string;
+    member_ids: string[];
+    created_at: string;
+  }>;
+  group_messages: Array<{
+    id: string;
+    group_id: string;
+    sender_id: string;
+    body: string;
+    attachments?: Array<{
+      kind: 'image' | 'pdf' | 'ppt' | 'file' | 'link';
+      url: string;
+      name?: string;
+    }>;
+    created_at: string;
   }>;
 }
 
@@ -681,12 +738,20 @@ function createInitialSeed(): StoredDatabase {
 
   return {
     schools: [
-      { id: school1Id, name: 'Oakridge International Academy', district: 'North Campus', created_at: now },
-      { id: school2Id, name: 'Sunrise Cambridge School', district: 'Central District', created_at: now },
+      { id: school1Id, name: 'Oakridge International Academy', district: 'North Campus', logo_url: null, created_at: now },
+      { id: school2Id, name: 'Sunrise Cambridge School', district: 'Central District', logo_url: null, created_at: now },
     ],
     classes: [
-      { id: 'cls-stage5-alpha', name: 'Stage 5 Alpha', stage: 'Primary Stage 5', teacher_id: 'system', school_id: school1Id, created_at: now },
-      { id: 'cls-stage7-beta', name: 'Stage 7 Beta', stage: 'Lower Secondary Stage 7', teacher_id: 'system', school_id: school1Id, created_at: now },
+      { id: 'cls-stage5-alpha', name: 'Stage 5 Alpha', stage: 'Primary Stage 5', year_group: 'Primary Stage 5', teacher_id: 'system', school_id: school1Id, created_at: now },
+      { id: 'cls-stage7-beta', name: 'Stage 7 Beta', stage: 'Lower Secondary Stage 7', year_group: 'Lower Secondary Stage 7', teacher_id: 'system', school_id: school1Id, created_at: now },
+    ],
+    year_groups: [
+      { id: 'yg-p4', school_id: null, name: 'Primary Stage 4', created_by: 'system', created_at: now },
+      { id: 'yg-p5', school_id: null, name: 'Primary Stage 5', created_by: 'system', created_at: now },
+      { id: 'yg-p6', school_id: null, name: 'Primary Stage 6', created_by: 'system', created_at: now },
+      { id: 'yg-s7', school_id: null, name: 'Lower Secondary Stage 7', created_by: 'system', created_at: now },
+      { id: 'yg-s8', school_id: null, name: 'Lower Secondary Stage 8', created_by: 'system', created_at: now },
+      { id: 'yg-s9', school_id: null, name: 'Lower Secondary Stage 9', created_by: 'system', created_at: now },
     ],
     departments: [
       {
@@ -783,6 +848,9 @@ function createInitialSeed(): StoredDatabase {
     deployed_games: [],
     question_assignments: [],
     standard_assessments: [],
+    tasks: [],
+    chat_groups: [],
+    group_messages: [],
   };
 }
 
@@ -913,6 +981,29 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.standard_assessments)) {
     db.standard_assessments = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.year_groups) || db.year_groups.length === 0) {
+    db.year_groups = [
+      { id: 'yg-p4', school_id: null, name: 'Primary Stage 4', created_by: 'system', created_at: now },
+      { id: 'yg-p5', school_id: null, name: 'Primary Stage 5', created_by: 'system', created_at: now },
+      { id: 'yg-p6', school_id: null, name: 'Primary Stage 6', created_by: 'system', created_at: now },
+      { id: 'yg-s7', school_id: null, name: 'Lower Secondary Stage 7', created_by: 'system', created_at: now },
+      { id: 'yg-s8', school_id: null, name: 'Lower Secondary Stage 8', created_by: 'system', created_at: now },
+      { id: 'yg-s9', school_id: null, name: 'Lower Secondary Stage 9', created_by: 'system', created_at: now },
+    ];
+    dirty = true;
+  }
+  if (!Array.isArray(db.tasks)) {
+    db.tasks = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.chat_groups)) {
+    db.chat_groups = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.group_messages)) {
+    db.group_messages = [];
     dirty = true;
   }
   return dirty;
