@@ -292,21 +292,34 @@ function getHierarchyLabelForUser(user: StoredUser): string {
   }
 }
 
+function isSameSchool(schoolA?: string | null, schoolB?: string | null): boolean {
+  return Boolean(schoolA && schoolB && schoolA === schoolB);
+}
+
 function getHeadedDepartments(user: StoredUser) {
   const db = getDb();
-  return db.departments.filter((d) => d.head_user_id === user.id);
+  return db.departments.filter(
+    (d) => d.head_user_id === user.id && (!d.school_id || !user.school_id || d.school_id === user.school_id),
+  );
 }
 
 function getHeadedSubjects(user: StoredUser) {
   const db = getDb();
-  return db.subjects.filter((s) => s.head_user_id === user.id);
+  const explicit = db.subjects.filter((s) => s.head_user_id === user.id);
+  if (explicit.length > 0) return explicit;
+  if (user.role === 'teacher' && user.staff_title === 'Head of Subject') {
+    const subSet = new Set(user.subject_ids || []);
+    return db.subjects.filter((s) => subSet.has(s.id));
+  }
+  return [];
 }
 
-function getDepartmentSubjectIds(dept: { id: string; staff_ids: string[]; subject_ids?: string[] }): Set<string> {
+function getDepartmentSubjectIds(dept: { id: string; school_id?: string | null; staff_ids: string[]; subject_ids?: string[] }): Set<string> {
   const db = getDb();
   const ids = new Set<string>(dept.subject_ids || []);
   const staffSet = new Set(dept.staff_ids || []);
   for (const u of db.users) {
+    if (dept.school_id && u.school_id && u.school_id !== dept.school_id) continue;
     if (u.department_id === dept.id || staffSet.has(u.id)) {
       for (const sid of u.subject_ids || []) ids.add(sid);
       for (const s of db.subjects) {
@@ -351,7 +364,7 @@ function getSupervisedStaffIds(actor: StoredUser): Set<string> {
   if (actor.role === 'admin') {
     for (const u of db.users) {
       if (u.id === actor.id || (u.role !== 'teacher' && u.role !== 'admin')) continue;
-      if (actor.school_id && u.school_id && actor.school_id !== u.school_id) continue;
+      if (!isSameSchool(actor.school_id, u.school_id)) continue;
       if (getHierarchyRank(u) < actorRank || (actorRank === 3 && u.role === 'teacher')) {
         ids.add(u.id);
       }
@@ -370,7 +383,7 @@ function getSupervisedStaffIds(actor: StoredUser): Set<string> {
 
   for (const u of db.users) {
     if (u.id === actor.id || u.role !== 'teacher') continue;
-    if (actor.school_id && u.school_id && actor.school_id !== u.school_id) continue;
+    if (!isSameSchool(actor.school_id, u.school_id)) continue;
     if (getHierarchyRank(u) >= actorRank) continue;
 
     if (
@@ -397,17 +410,54 @@ function getAccessibleTeacherIds(actor: StoredUser): Set<string> {
   return ids;
 }
 
+function getTeacherClassIds(actor: StoredUser): Set<string> {
+  const db = getDb();
+  const ids = new Set<string>();
+  if (actor.role === 'owner') {
+    for (const c of db.classes) ids.add(c.id);
+    return ids;
+  }
+  if (actor.role === 'admin') {
+    for (const c of db.classes) {
+      if (isSameSchool(actor.school_id, c.school_id)) ids.add(c.id);
+    }
+    return ids;
+  }
+  if (actor.role !== 'teacher') return ids;
+
+  const accessibleTeachers = getAccessibleTeacherIds(actor);
+  for (const c of db.classes) {
+    const classSchoolOk = !actor.school_id ? !c.school_id : isSameSchool(actor.school_id, c.school_id);
+    if (!classSchoolOk) continue;
+    const ownsClass = accessibleTeachers.has(c.teacher_id);
+    const teachesScheduleInClass = db.schedule.some(
+      (sc) => sc.class_id === c.id && sc.teacher_id && accessibleTeachers.has(sc.teacher_id),
+    );
+    const hasAssignedStudentInClass = db.users.some(
+      (st) =>
+        st.role === 'student' &&
+        isSameSchool(actor.school_id, st.school_id) &&
+        st.class_id === c.id &&
+        st.teacher_id &&
+        accessibleTeachers.has(st.teacher_id),
+    );
+    if (ownsClass || teachesScheduleInClass || hasAssignedStudentInClass) {
+      ids.add(c.id);
+    }
+  }
+  return ids;
+}
+
 function canAccessStudent(actor: StoredUser, student: StoredUser): boolean {
   if (actor.role === 'owner') return true;
-  if (actor.role === 'admin') return Boolean(!actor.school_id || !student.school_id || student.school_id === actor.school_id);
+  if (actor.role === 'admin') return isSameSchool(actor.school_id, student.school_id);
   if (actor.role === 'teacher') {
+    if (!isSameSchool(actor.school_id, student.school_id)) return false;
     const accessibleTeachers = getAccessibleTeacherIds(actor);
-    return (
-      Boolean(student.teacher_id && accessibleTeachers.has(student.teacher_id)) ||
-      !actor.school_id ||
-      !student.school_id ||
-      student.school_id === actor.school_id
-    );
+    if (student.teacher_id && accessibleTeachers.has(student.teacher_id)) return true;
+    const teacherClassIds = getTeacherClassIds(actor);
+    if (student.class_id && teacherClassIds.has(student.class_id)) return true;
+    return false;
   }
   if (actor.role === 'student') return actor.id === student.id;
   if (actor.role === 'parent') return Boolean(actor.child_ids?.includes(student.id));
@@ -417,17 +467,20 @@ function canAccessStudent(actor: StoredUser, student: StoredUser): boolean {
 function getStudentTeacherIds(student: StoredUser): Set<string> {
   const db = getDb();
   const ids = new Set<string>();
-  if (student.teacher_id) {
-    ids.add(student.teacher_id);
-  }
+  const addIfSameSchool = (tid?: string | null) => {
+    if (!tid || tid === 'system') return;
+    const teacher = db.users.find((u) => u.id === tid);
+    if (teacher && (!student.school_id || teacher.role === 'owner' || isSameSchool(student.school_id, teacher.school_id))) {
+      ids.add(tid);
+    }
+  };
+  addIfSameSchool(student.teacher_id);
   if (student.class_id) {
     const cls = db.classes.find((c) => c.id === student.class_id);
-    if (cls?.teacher_id && cls.teacher_id !== 'system') {
-      ids.add(cls.teacher_id);
-    }
+    if (cls?.teacher_id) addIfSameSchool(cls.teacher_id);
     for (const sc of db.schedule) {
       if (sc.class_id === student.class_id && sc.teacher_id) {
-        ids.add(sc.teacher_id);
+        addIfSameSchool(sc.teacher_id);
       }
     }
   }
@@ -503,6 +556,9 @@ function canStudentAccessQuestion(
   const creator = question.created_by
     ? db.users.find((u) => u.id === question.created_by)
     : null;
+  if (creator && creator.role !== 'owner' && !isSameSchool(student.school_id, creator.school_id)) {
+    return false;
+  }
   const tIds = teacherIds || getStudentTeacherIds(student);
 
   const hasExplicitGrant = db.question_assignments.some((a) => {
@@ -540,7 +596,7 @@ function canStudentAccessQuestion(
 
 function canStudentAccessQuiz(
   student: StoredUser,
-  quiz: { teacher_id: string; class_id?: string | null; target_year_group?: string | null; published?: boolean; questions?: unknown[] },
+  quiz: { teacher_id: string; school_id?: string | null; class_id?: string | null; target_year_group?: string | null; published?: boolean; questions?: unknown[] },
 ): boolean {
   if (!quiz.published || !Array.isArray(quiz.questions) || quiz.questions.length === 0) {
     return false;
@@ -552,13 +608,17 @@ function canStudentAccessQuiz(
     return false;
   }
   const db = getDb();
+  const creator = db.users.find((u) => u.id === quiz.teacher_id);
+  const quizSchoolId = quiz.school_id ?? creator?.school_id ?? null;
+  if (creator?.role !== 'owner' && !isSameSchool(quizSchoolId, student.school_id)) {
+    return false;
+  }
   const tIds = getStudentTeacherIds(student);
   if (tIds.has(quiz.teacher_id)) return true;
-  const creator = db.users.find((u) => u.id === quiz.teacher_id);
   if (!creator) return false;
   if (creator.role === 'owner') return true;
-  if (creator.role === 'admin' || creator.role === 'teacher') {
-    return !creator.school_id || !student.school_id || creator.school_id === student.school_id;
+  if (creator.role === 'admin') {
+    return isSameSchool(quizSchoolId, student.school_id);
   }
   return false;
 }
@@ -637,7 +697,14 @@ function computeStudentReport(student: StoredUser, allowedSubjectIds?: Set<strin
         const quizTopic = db.topics.find((t) => t.id === quiz.topic_id);
         if (!quizTopic || !allowedSubjectIds.has(quizTopic.subject_id)) return null;
       }
-      const allQuizMarks = db.quiz_marks.filter((x) => x.quiz_id === quiz.id && x.mark !== null);
+      const allQuizMarks = db.quiz_marks.filter((x) => {
+        if (x.quiz_id !== quiz.id || x.mark === null) return false;
+        const peer = db.users.find((u) => u.id === x.student_id && u.role === 'student');
+        if (!peer) return false;
+        if (student.school_id && !isSameSchool(student.school_id, peer.school_id)) return false;
+        if (student.class_id && peer.class_id !== student.class_id) return false;
+        return true;
+      });
       const classAvgPct =
         allQuizMarks.length > 0
           ? (allQuizMarks.reduce((s, x) => s + Number(x.mark), 0) / allQuizMarks.length / quiz.max_mark) * 100
@@ -857,19 +924,19 @@ async function startServer(): Promise<void> {
     if (actor.role === 'owner') {
       visibleUsers = db.users;
     } else if (actor.role === 'admin' || actorRank >= 1) {
-      // Owner, Admins, Heads of Departments, Heads of Subjects see everyone online in school (including teachers & admins)
+      // School Admins, Heads of Departments, Heads of Subjects see online users strictly within their school
       visibleUsers = db.users.filter(
-        (u) => !actor.school_id || !u.school_id || u.school_id === actor.school_id || u.role === 'owner',
+        (u) => u.role !== 'owner' && isSameSchool(actor.school_id, u.school_id),
       );
     } else if (actor.role === 'teacher') {
-      // Teachers see when their students are online
+      // Teachers see when their own students are online
       visibleUsers = db.users.filter((u) => u.role === 'student' && canAccessStudent(actor, u));
     } else if (actor.role === 'student') {
-      // Students see active/online students in the same year group / class
+      // Students see active/online students in the same school and year group / class
       const myYg = resolveUserYearGroup(actor)?.toLowerCase() || '';
       visibleUsers = db.users.filter((u) => {
         if (u.role !== 'student') return false;
-        if (actor.school_id && u.school_id && actor.school_id !== u.school_id) return false;
+        if (!isSameSchool(actor.school_id, u.school_id)) return false;
         const theirYg = resolveUserYearGroup(u)?.toLowerCase() || '';
         if (myYg && theirYg) return theirYg === myYg;
         if (actor.class_id && u.class_id) return actor.class_id === u.class_id;
@@ -1468,9 +1535,14 @@ async function startServer(): Promise<void> {
   });
 
   // --- SCHOOLS ---
-  app.get('/api/schools', requireAuth, (_req, res) => {
+  app.get('/api/schools', requireAuth, (req: AuthedRequest, res: Response) => {
     const db = getDb();
-    res.json({ schools: db.schools });
+    const actor = req.authUser!;
+    if (actor.role === 'owner') {
+      res.json({ schools: db.schools });
+      return;
+    }
+    res.json({ schools: actor.school_id ? db.schools.filter((s) => s.id === actor.school_id) : [] });
   });
 
   app.post('/api/schools', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
@@ -1538,7 +1610,6 @@ async function startServer(): Promise<void> {
       (yg) =>
         actor.role === 'owner' ||
         !yg.school_id ||
-        !actor.school_id ||
         yg.school_id === actor.school_id,
     );
     res.json({ year_groups: list });
@@ -1556,7 +1627,7 @@ async function startServer(): Promise<void> {
     const duplicate = db.year_groups.find(
       (yg) =>
         yg.name.toLowerCase() === name.toLowerCase() &&
-        (!yg.school_id || !schoolId || yg.school_id === schoolId),
+        (yg.school_id === schoolId || (!yg.school_id && !schoolId)),
     );
     if (duplicate) {
       res.status(409).json({ error: `Year group "${name}" already exists.` });
@@ -1583,7 +1654,7 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Year group not found.' });
       return;
     }
-    if (actor.role !== 'owner' && yg.school_id && actor.school_id && yg.school_id !== actor.school_id) {
+    if (actor.role !== 'owner' && yg.school_id && !isSameSchool(yg.school_id, actor.school_id)) {
       res.status(403).json({ error: 'You can only customize year groups for your school.' });
       return;
     }
@@ -1593,10 +1664,42 @@ async function startServer(): Promise<void> {
       return;
     }
     const oldName = yg.name;
-    yg.name = nextName;
+    let targetSchoolId: string | null = yg.school_id ?? null;
+    let resultYg = yg;
 
-    // Cascade custom rename across existing references in matching school scope
-    const sameSchool = (sid?: string | null) => !yg.school_id || !sid || yg.school_id === sid;
+    // Non-owners customizing a shared default template create/update a school-scoped copy instead of mutating other schools
+    if (actor.role !== 'owner' && !yg.school_id) {
+      if (!actor.school_id) {
+        res.status(403).json({ error: 'You can only customize year groups assigned to your school.' });
+        return;
+      }
+      targetSchoolId = actor.school_id;
+      const existingSchoolCopy = db.year_groups.find(
+        (x) => x.school_id === actor.school_id && x.name.toLowerCase() === oldName.toLowerCase(),
+      );
+      if (existingSchoolCopy) {
+        existingSchoolCopy.name = nextName;
+        resultYg = existingSchoolCopy;
+      } else {
+        resultYg = {
+          id: `yg-${crypto.randomUUID()}`,
+          school_id: actor.school_id,
+          name: nextName,
+          created_by: actor.id,
+          created_at: new Date().toISOString(),
+        };
+        db.year_groups.push(resultYg);
+      }
+    } else {
+      yg.name = nextName;
+    }
+
+    // Cascade custom rename strictly within matching school scope
+    const sameSchool = (sid?: string | null) =>
+      targetSchoolId ? sid === targetSchoolId : actor.role === 'owner';
+    const userSchoolById = (uid?: string | null) =>
+      uid ? db.users.find((u) => u.id === uid)?.school_id ?? null : null;
+
     for (const u of db.users) {
       if (sameSchool(u.school_id) && u.year_group?.toLowerCase() === oldName.toLowerCase()) {
         u.year_group = nextName;
@@ -1608,10 +1711,15 @@ async function startServer(): Promise<void> {
       }
     }
     for (const q of db.questions) {
-      if (q.target_year_group?.toLowerCase() === oldName.toLowerCase()) q.target_year_group = nextName;
+      if (sameSchool(userSchoolById(q.created_by)) && q.target_year_group?.toLowerCase() === oldName.toLowerCase()) {
+        q.target_year_group = nextName;
+      }
     }
     for (const qz of db.quizzes) {
-      if (qz.target_year_group?.toLowerCase() === oldName.toLowerCase()) qz.target_year_group = nextName;
+      const qzSchool = qz.school_id ?? userSchoolById(qz.teacher_id);
+      if (sameSchool(qzSchool) && qz.target_year_group?.toLowerCase() === oldName.toLowerCase()) {
+        qz.target_year_group = nextName;
+      }
     }
     for (const m of db.materials) {
       if (sameSchool(m.school_id) && m.target_year_group?.toLowerCase() === oldName.toLowerCase()) m.target_year_group = nextName;
@@ -1620,12 +1728,15 @@ async function startServer(): Promise<void> {
       if (sameSchool(l.school_id) && l.target_year_group?.toLowerCase() === oldName.toLowerCase()) l.target_year_group = nextName;
     }
     for (const p of db.posts) {
-      if (p.target_year_group?.toLowerCase() === oldName.toLowerCase()) p.target_year_group = nextName;
+      const pSchool = p.school_id ?? userSchoolById(p.author_id);
+      if (sameSchool(pSchool) && p.target_year_group?.toLowerCase() === oldName.toLowerCase()) {
+        p.target_year_group = nextName;
+      }
     }
 
     saveDb();
-    broadcastEvent('year_groups:updated', { year_group: yg });
-    res.json({ year_group: yg });
+    broadcastEvent('year_groups:updated', { year_group: resultYg });
+    res.json({ year_group: resultYg });
   });
 
   app.delete('/api/year-groups/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -1636,7 +1747,7 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Year group not found.' });
       return;
     }
-    if (actor.role !== 'owner' && yg.school_id && actor.school_id && yg.school_id !== actor.school_id) {
+    if (actor.role !== 'owner' && (!yg.school_id || !isSameSchool(yg.school_id, actor.school_id))) {
       res.status(403).json({ error: 'Forbidden.' });
       return;
     }
@@ -1652,18 +1763,12 @@ async function startServer(): Promise<void> {
     const actor = req.authUser!;
     let classes = db.classes;
     if (actor.role === 'teacher') {
-      classes = classes.filter(
-        (c) =>
-          c.teacher_id === actor.id ||
-          c.teacher_id === 'system' ||
-          !actor.school_id ||
-          !c.school_id ||
-          c.school_id === actor.school_id,
-      );
+      const teacherClassIds = getTeacherClassIds(actor);
+      classes = classes.filter((c) => teacherClassIds.has(c.id));
     } else if (actor.role === 'admin') {
-      classes = classes.filter((c) => !actor.school_id || c.school_id === actor.school_id);
+      classes = classes.filter((c) => isSameSchool(actor.school_id, c.school_id));
     } else if (actor.role === 'student') {
-      classes = classes.filter((c) => c.id === actor.class_id || (actor.school_id && c.school_id === actor.school_id));
+      classes = classes.filter((c) => c.id === actor.class_id && (!c.school_id || isSameSchool(actor.school_id, c.school_id)));
     } else if (actor.role === 'parent') {
       const childClassIds = new Set(
         db.users.filter((u) => actor.child_ids?.includes(u.id)).map((u) => u.class_id),
@@ -1679,7 +1784,12 @@ async function startServer(): Promise<void> {
     const name = String(req.body?.name || '').trim();
     const stage = String(req.body?.stage || '').trim();
     const yearGroup = req.body?.year_group ? String(req.body.year_group).trim() : stage || undefined;
-    const schoolId = req.body?.school_id ? String(req.body.school_id) : actor.school_id ?? null;
+    const schoolId =
+      actor.role === 'owner'
+        ? req.body?.school_id
+          ? String(req.body.school_id)
+          : actor.school_id ?? null
+        : actor.school_id ?? null;
     if (!name) {
       res.status(400).json({ error: 'Class name is required.' });
       return;
@@ -1706,8 +1816,12 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Class not found.' });
       return;
     }
-    if (actor.role === 'teacher' && cls.teacher_id !== actor.id && cls.teacher_id !== 'system') {
-      res.status(403).json({ error: 'You can only view staff classes, not delete them.' });
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id)) {
+      res.status(403).json({ error: 'You can only manage classes in your school.' });
+      return;
+    }
+    if (actor.role === 'teacher' && cls.teacher_id !== actor.id) {
+      res.status(403).json({ error: 'You can only delete classes you created.' });
       return;
     }
     db.classes = db.classes.filter((c) => c.id !== cls.id);
@@ -1724,21 +1838,22 @@ async function startServer(): Promise<void> {
     const actor = req.authUser!;
     let list = db.users;
     if (actor.role === 'admin') {
-      list = list.filter((u) => !actor.school_id || u.school_id === actor.school_id || u.role === 'student');
+      list = list.filter((u) => u.role !== 'owner' && isSameSchool(actor.school_id, u.school_id));
     } else if (actor.role === 'teacher') {
       const accessibleTeachers = getAccessibleTeacherIds(actor);
       list = list.filter(
         (u) =>
-          u.role === 'owner' ||
-          u.role === 'student' ||
           u.id === actor.id ||
           accessibleTeachers.has(u.id) ||
+          (u.role === 'admin' && isSameSchool(actor.school_id, u.school_id)) ||
+          (u.role === 'student' && canAccessStudent(actor, u)) ||
           (u.role === 'parent' &&
-            u.child_ids?.some((cid) => {
-              const st = db.users.find((s) => s.id === cid);
-              return Boolean(st?.teacher_id && accessibleTeachers.has(st.teacher_id));
-            })) ||
-          (!actor.school_id || !u.school_id || actor.school_id === u.school_id),
+            Boolean(
+              u.child_ids?.some((cid) => {
+                const st = db.users.find((s) => s.id === cid && s.role === 'student');
+                return Boolean(st && canAccessStudent(actor, st));
+              }),
+            )),
       );
     } else if (actor.role === 'student') {
       const teacherIds = getStudentTeacherIds(actor);
@@ -1746,22 +1861,63 @@ async function startServer(): Promise<void> {
       list = list.filter(
         (u) =>
           (u.role === 'student' &&
-            (!actor.school_id || !u.school_id || actor.school_id === u.school_id) &&
+            isSameSchool(actor.school_id, u.school_id) &&
             (myYg
               ? resolveUserYearGroup(u)?.toLowerCase() === myYg
-              : !actor.class_id || u.class_id === actor.class_id || u.teacher_id === actor.teacher_id)) ||
+              : !actor.class_id || u.class_id === actor.class_id)) ||
           teacherIds.has(u.id),
       );
     } else if (actor.role === 'parent') {
+      const childTeacherIds = new Set<string>();
+      for (const cid of actor.child_ids || []) {
+        const ch = db.users.find((s) => s.id === cid && s.role === 'student');
+        if (ch) {
+          for (const tid of getStudentTeacherIds(ch)) childTeacherIds.add(tid);
+        }
+      }
       list = list.filter(
         (u) =>
+          u.id === actor.id ||
           actor.child_ids?.includes(u.id) ||
-          u.role === 'teacher' ||
-          u.role === 'admin' ||
-          u.id === actor.id,
+          childTeacherIds.has(u.id) ||
+          (u.role === 'admin' && isSameSchool(actor.school_id, u.school_id)),
       );
     }
     res.json({ users: list.map(toEnrichedPublicUser) });
+  });
+
+  // --- LEADERBOARD (TEACHERS SEE ALL YEAR GROUPS ACROSS PLATFORM ONLY HERE; SCHOOL-SCOPED OTHERWISE) ---
+  app.get('/api/leaderboard', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    let pool = db.users.filter((u) => u.role === 'student');
+
+    if (actor.role === 'admin' || actor.role === 'student' || actor.role === 'parent') {
+      pool = pool.filter((u) => isSameSchool(actor.school_id, u.school_id));
+    }
+    // Owners and Teachers can view students across all year groups on the Leaderboard
+
+    const students = pool
+      .map((u) => ({
+        id: u.id,
+        role: 'student' as const,
+        full_name: u.full_name,
+        avatar_url: u.avatar_url ?? null,
+        school_id: u.school_id ?? null,
+        school_name: u.school_name || 'School',
+        class_id: u.class_id ?? null,
+        year_group: resolveUserYearGroup(u),
+        score: u.score || 0,
+        questions_solved: u.questions_solved || 0,
+      }))
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          b.questions_solved - a.questions_solved ||
+          a.full_name.localeCompare(b.full_name),
+      );
+
+    res.json({ students });
   });
 
   app.post('/api/users', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -1824,7 +1980,12 @@ async function startServer(): Promise<void> {
       }
     }
 
-    const requestedSchoolId = req.body?.school_id ? String(req.body.school_id) : actor.school_id ?? null;
+    const requestedSchoolId =
+      actor.role === 'owner'
+        ? req.body?.school_id
+          ? String(req.body.school_id)
+          : actor.school_id ?? null
+        : actor.school_id ?? null;
     const schoolObj = db.schools.find((s) => s.id === requestedSchoolId);
     const schoolName = String(req.body?.school_name || schoolObj?.name || actor.school_name || '').trim();
 
@@ -1834,6 +1995,14 @@ async function startServer(): Promise<void> {
       const child = db.users.find((u) => u.role === 'student' && u.username?.toLowerCase() === targetUsername);
       if (!child) {
         res.status(404).json({ error: `No student found with username "${targetUsername}".` });
+        return;
+      }
+      if (actor.role !== 'owner' && !isSameSchool(actor.school_id, child.school_id)) {
+        res.status(403).json({ error: 'You can only link parents to students in your school.' });
+        return;
+      }
+      if (actor.role === 'teacher' && !canAccessStudent(actor, child)) {
+        res.status(403).json({ error: 'You can only link parents to your assigned students.' });
         return;
       }
       childIds = [child.id];
@@ -1851,6 +2020,14 @@ async function startServer(): Promise<void> {
       (role === 'teacher' || role === 'admin') && req.body?.department_id
         ? String(req.body.department_id).trim() || null
         : null;
+
+    if (departmentId) {
+      const targetDept = db.departments.find((d) => d.id === departmentId);
+      if (!targetDept || (requestedSchoolId && targetDept.school_id && targetDept.school_id !== requestedSchoolId)) {
+        res.status(403).json({ error: 'Selected department does not belong to this school.' });
+        return;
+      }
+    }
 
     if (role === 'teacher' || role === 'admin') {
       const requestedRank = getTitleHierarchyRank(role, staffTitle);
@@ -1880,8 +2057,33 @@ async function startServer(): Promise<void> {
 
     const classId = req.body?.class_id ? String(req.body.class_id) : null;
     const assignedCls = classId ? db.classes.find((c) => c.id === classId) : null;
+    if (classId && !assignedCls) {
+      res.status(404).json({ error: 'Selected class was not found.' });
+      return;
+    }
+    if (assignedCls && requestedSchoolId && !isSameSchool(assignedCls.school_id, requestedSchoolId)) {
+      res.status(403).json({ error: 'Selected class does not belong to this school.' });
+      return;
+    }
+    if (assignedCls && actor.role === 'teacher' && !getTeacherClassIds(actor).has(assignedCls.id)) {
+      res.status(403).json({ error: 'You can only assign students to your own classes.' });
+      return;
+    }
     const explicitYg = req.body?.year_group ? String(req.body.year_group).trim() : null;
     const resolvedYg = explicitYg || assignedCls?.year_group || assignedCls?.stage || null;
+
+    let assignedTeacherId: string | null = null;
+    if (role === 'student') {
+      const reqTid = req.body?.teacher_id ? String(req.body.teacher_id) : null;
+      if (actor.role === 'teacher') {
+        assignedTeacherId = reqTid && getAccessibleTeacherIds(actor).has(reqTid) ? reqTid : actor.id;
+      } else if (reqTid) {
+        const tUser = db.users.find((u) => u.id === reqTid && (u.role === 'teacher' || u.role === 'admin' || u.role === 'owner'));
+        assignedTeacherId = tUser && (!requestedSchoolId || isSameSchool(tUser.school_id, requestedSchoolId)) ? tUser.id : actor.id;
+      } else {
+        assignedTeacherId = actor.id;
+      }
+    }
 
     const { salt, hash } = hashPassword(password);
     const created: StoredUser = {
@@ -1894,7 +2096,7 @@ async function startServer(): Promise<void> {
       password_hash: hash,
       school_id: requestedSchoolId,
       school_name: schoolName,
-      teacher_id: role === 'student' ? (req.body?.teacher_id ? String(req.body.teacher_id) : actor.id) : null,
+      teacher_id: role === 'student' ? assignedTeacherId : null,
       class_id: classId,
       year_group: role === 'student' ? resolvedYg : null,
       department_id: departmentId,
@@ -1923,7 +2125,7 @@ async function startServer(): Promise<void> {
     if (staffTitle === 'Head of Subject' && subjectIds && subjectIds.length >= 1) {
       for (const sid of subjectIds) {
         const subj = db.subjects.find((s) => s.id === sid);
-        if (subj) {
+        if (subj && !subj.head_user_id) {
           subj.head_user_id = created.id;
         }
       }
@@ -1949,15 +2151,28 @@ async function startServer(): Promise<void> {
     const db = getDb();
     const actor = req.authUser!;
     const target = db.users.find((u) => u.id === req.params.id && u.role === 'student');
-    if (!target) {
+    if (!target || !canAccessStudent(actor, target)) {
       res.status(404).json({ error: 'Student not found.' });
       return;
     }
     if (req.body?.class_id !== undefined) {
-      target.class_id = req.body.class_id ? String(req.body.class_id) : null;
-      if (target.class_id && !target.year_group) {
-        const cls = db.classes.find((c) => c.id === target.class_id);
-        target.year_group = cls?.year_group || cls?.stage || null;
+      const nextClassId = req.body.class_id ? String(req.body.class_id) : null;
+      if (nextClassId) {
+        const cls = db.classes.find((c) => c.id === nextClassId);
+        if (!cls || (actor.role !== 'owner' && !isSameSchool(target.school_id, cls.school_id))) {
+          res.status(403).json({ error: 'Selected class does not belong to this school.' });
+          return;
+        }
+        if (actor.role === 'teacher' && !getTeacherClassIds(actor).has(cls.id)) {
+          res.status(403).json({ error: 'Teachers can only move students into their own classes.' });
+          return;
+        }
+        target.class_id = cls.id;
+        if (!target.year_group) {
+          target.year_group = cls.year_group || cls.stage || null;
+        }
+      } else {
+        target.class_id = null;
       }
     }
     if (req.body?.year_group !== undefined) {
@@ -1967,8 +2182,13 @@ async function startServer(): Promise<void> {
       const nextTeacherId = req.body.teacher_id ? String(req.body.teacher_id) : null;
       if (actor.role === 'teacher') {
         target.teacher_id = nextTeacherId === actor.id ? actor.id : target.teacher_id;
+      } else if (nextTeacherId) {
+        const tUser = db.users.find((u) => u.id === nextTeacherId);
+        if (tUser && (actor.role === 'owner' || isSameSchool(target.school_id, tUser.school_id))) {
+          target.teacher_id = nextTeacherId;
+        }
       } else {
-        target.teacher_id = nextTeacherId;
+        target.teacher_id = null;
       }
     }
     saveDb();
@@ -1986,7 +2206,7 @@ async function startServer(): Promise<void> {
     const actorRank = getHierarchyRank(actor);
     const targetRank = getHierarchyRank(target);
     if (actor.role !== 'owner') {
-      if (actor.school_id && target.school_id && actor.school_id !== target.school_id) {
+      if (!isSameSchool(actor.school_id, target.school_id)) {
         res.status(403).json({ error: 'You can only manage staff in your school.' });
         return;
       }
@@ -2065,7 +2285,7 @@ async function startServer(): Promise<void> {
     const actorRank = getHierarchyRank(actor);
     const targetRank = getHierarchyRank(target);
     if (actor.role !== 'owner') {
-      if (actor.school_id && target.school_id && actor.school_id !== target.school_id) {
+      if (!isSameSchool(actor.school_id, target.school_id)) {
         res.status(403).json({ error: 'You can only manage staff in your school.' });
         return;
       }
@@ -2103,6 +2323,13 @@ async function startServer(): Promise<void> {
     }
     if (req.body?.department_id !== undefined && (actor.role === 'owner' || actor.role === 'admin')) {
       const nextDeptId = req.body.department_id ? String(req.body.department_id) : null;
+      if (nextDeptId) {
+        const candidateDept = db.departments.find((d) => d.id === nextDeptId);
+        if (!candidateDept || (actor.role !== 'owner' && !isSameSchool(actor.school_id, candidateDept.school_id))) {
+          res.status(403).json({ error: 'Department must belong to the same school.' });
+          return;
+        }
+      }
       for (const d of db.departments) {
         if (d.id !== nextDeptId) {
           d.staff_ids = d.staff_ids.filter((id) => id !== target.id);
@@ -2138,10 +2365,26 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Forbidden.' });
       return;
     }
+    if (actor.role !== 'owner' && actor.role !== 'parent' && !isSameSchool(actor.school_id, target.school_id)) {
+      res.status(403).json({ error: 'You can only manage parents in your school.' });
+      return;
+    }
     const username = String(req.body?.student_username || '').trim().toLowerCase();
     const child = db.users.find((u) => u.role === 'student' && u.username?.toLowerCase() === username);
     if (!child) {
       res.status(404).json({ error: `Student "${username}" not found.` });
+      return;
+    }
+    if (actor.role !== 'owner' && actor.role !== 'parent' && !isSameSchool(actor.school_id, child.school_id)) {
+      res.status(403).json({ error: 'You can only link students belonging to your school.' });
+      return;
+    }
+    if (actor.role === 'teacher' && !canAccessStudent(actor, child)) {
+      res.status(403).json({ error: 'Teachers can only link parents to their assigned students.' });
+      return;
+    }
+    if (target.school_id && child.school_id && target.school_id !== child.school_id) {
+      res.status(403).json({ error: 'Cannot link a student from a different school.' });
       return;
     }
     target.child_ids = Array.from(new Set([...(target.child_ids || []), child.id]));
@@ -2162,6 +2405,10 @@ async function startServer(): Promise<void> {
       return;
     }
     if (actor.role !== 'owner') {
+      if (!isSameSchool(actor.school_id, target.school_id)) {
+        res.status(403).json({ error: 'You can only remove users belonging to your school.' });
+        return;
+      }
       const actorRank = getHierarchyRank(actor);
       const targetRank = getHierarchyRank(target);
       if (target.role !== 'student' && target.role !== 'parent' && targetRank >= actorRank) {
@@ -2170,15 +2417,14 @@ async function startServer(): Promise<void> {
       }
     }
     if (actor.role === 'teacher') {
-      const accessibleTeachers = getAccessibleTeacherIds(actor);
       if (target.role === 'student' || target.role === 'parent') {
-        const isOwnStudent = target.role === 'student' && Boolean(target.teacher_id && accessibleTeachers.has(target.teacher_id));
+        const isOwnStudent = target.role === 'student' && canAccessStudent(actor, target);
         const isOwnParent =
           target.role === 'parent' &&
           Boolean(
             target.child_ids?.some((cid) => {
-              const st = db.users.find((x) => x.id === cid);
-              return st?.teacher_id && accessibleTeachers.has(st.teacher_id);
+              const st = db.users.find((x) => x.id === cid && x.role === 'student');
+              return Boolean(st && canAccessStudent(actor, st));
             }),
           );
         if (!isOwnStudent && !isOwnParent) {
@@ -2212,7 +2458,7 @@ async function startServer(): Promise<void> {
     const list =
       actor.role === 'owner'
         ? db.departments
-        : db.departments.filter((d) => !d.school_id || !actor.school_id || d.school_id === actor.school_id);
+        : db.departments.filter((d) => isSameSchool(actor.school_id, d.school_id));
     res.json({ departments: list });
   });
 
@@ -2224,13 +2470,33 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Department name is required.' });
       return;
     }
-    if (db.departments.some((d) => d.name.toLowerCase() === name.toLowerCase())) {
-      res.status(409).json({ error: `Department "${name}" already exists.` });
+    const schoolId =
+      actor.role === 'owner'
+        ? req.body?.school_id
+          ? String(req.body.school_id)
+          : actor.school_id ?? null
+        : actor.school_id ?? null;
+    if (
+      db.departments.some(
+        (d) => d.name.toLowerCase() === name.toLowerCase() && (d.school_id ?? null) === schoolId,
+      )
+    ) {
+      res.status(409).json({ error: `Department "${name}" already exists in this school.` });
       return;
     }
-    const headUserId = req.body?.head_user_id ? String(req.body.head_user_id) : null;
+    const rawHeadId = req.body?.head_user_id ? String(req.body.head_user_id) : null;
+    const headUser = rawHeadId
+      ? db.users.find((x) => x.id === rawHeadId && (!schoolId || isSameSchool(x.school_id, schoolId)))
+      : null;
+    const headUserId = headUser ? headUser.id : null;
     const rawStaffIds: string[] = Array.isArray(req.body?.staff_ids)
-      ? req.body.staff_ids.map((id: unknown) => String(id)).filter((id: string) => Boolean(id))
+      ? req.body.staff_ids
+          .map((id: unknown) => String(id))
+          .filter((id: string) => {
+            if (!id) return false;
+            const u = db.users.find((x) => x.id === id);
+            return Boolean(u && u.role !== 'student' && u.role !== 'parent' && (!schoolId || isSameSchool(u.school_id, schoolId)));
+          })
       : [];
     const staffIds: string[] = Array.from(new Set(headUserId ? [headUserId, ...rawStaffIds] : rawStaffIds));
     const validSubjectIds = new Set(db.subjects.map((s) => s.id));
@@ -2242,7 +2508,7 @@ async function startServer(): Promise<void> {
       id: `dept-${crypto.randomUUID()}`,
       name,
       description: String(req.body?.description || '').trim(),
-      school_id: req.body?.school_id ? String(req.body.school_id) : actor.school_id ?? null,
+      school_id: schoolId,
       head_user_id: headUserId,
       staff_ids: staffIds,
       subject_ids: subjectIds,
@@ -2274,6 +2540,10 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Department not found.' });
       return;
     }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, dept.school_id)) {
+      res.status(403).json({ error: 'You can only manage departments belonging to your school.' });
+      return;
+    }
     const isDeptHead = actor.role === 'teacher' && dept.head_user_id === actor.id;
     if (actor.role === 'teacher' && !isDeptHead) {
       res.status(403).json({ error: 'Only Principals, Admins, or this Department Head can update department staff.' });
@@ -2289,7 +2559,16 @@ async function startServer(): Promise<void> {
         dept.description = String(req.body.description || '').trim();
       }
       if (req.body?.head_user_id !== undefined) {
-        dept.head_user_id = req.body.head_user_id ? String(req.body.head_user_id) : null;
+        const nextHeadId = req.body.head_user_id ? String(req.body.head_user_id) : null;
+        if (nextHeadId) {
+          const headCandidate = db.users.find((u) => u.id === nextHeadId);
+          dept.head_user_id =
+            headCandidate && (!dept.school_id || isSameSchool(headCandidate.school_id, dept.school_id))
+              ? nextHeadId
+              : dept.head_user_id;
+        } else {
+          dept.head_user_id = null;
+        }
       }
     }
 
@@ -2307,6 +2586,7 @@ async function startServer(): Promise<void> {
           if (!id) return false;
           const targetUser = db.users.find((x) => x.id === id);
           if (!targetUser) return false;
+          if (dept.school_id && !isSameSchool(targetUser.school_id, dept.school_id)) return false;
           if (isDeptHead && targetUser.id !== dept.head_user_id && getHierarchyRank(targetUser) >= getHierarchyRank(actor)) {
             return false;
           }
@@ -2318,6 +2598,7 @@ async function startServer(): Promise<void> {
     }
 
     for (const u of db.users) {
+      if (dept.school_id && !isSameSchool(u.school_id, dept.school_id)) continue;
       if (dept.staff_ids.includes(u.id)) {
         u.department_id = dept.id;
         if (u.id === dept.head_user_id) {
@@ -2341,14 +2622,19 @@ async function startServer(): Promise<void> {
 
   app.delete('/api/departments/:id', requireAuth, requireRole('owner', 'admin'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
-    const exists = db.departments.some((d) => d.id === req.params.id);
-    if (!exists) {
+    const actor = req.authUser!;
+    const dept = db.departments.find((d) => d.id === req.params.id);
+    if (!dept) {
       res.status(404).json({ error: 'Department not found.' });
       return;
     }
-    db.departments = db.departments.filter((d) => d.id !== req.params.id);
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, dept.school_id)) {
+      res.status(403).json({ error: 'You can only delete departments belonging to your school.' });
+      return;
+    }
+    db.departments = db.departments.filter((d) => d.id !== dept.id);
     for (const u of db.users) {
-      if (u.department_id === req.params.id) {
+      if (u.department_id === dept.id) {
         u.department_id = null;
       }
     }
@@ -2450,7 +2736,7 @@ async function startServer(): Promise<void> {
     }
     const headedDepts = actor.role === 'teacher' ? getHeadedDepartments(actor) : [];
     const isHoDForSubject = headedDepts.some((d) => getDepartmentSubjectIds(d).has(subject.id));
-    const isHoSForSubject = actor.role === 'teacher' && subject.head_user_id === actor.id;
+    const isHoSForSubject = actor.role === 'teacher' && (subject.head_user_id === actor.id || (actor.staff_title === 'Head of Subject' && (actor.subject_ids || []).includes(subject.id)));
 
     if (actor.role === 'teacher' && !isHoDForSubject && !isHoSForSubject) {
       res.status(403).json({ error: 'Only Principals, Department Heads, or this Subject Head can manage subject staff.' });
@@ -2463,14 +2749,29 @@ async function startServer(): Promise<void> {
         return;
       }
       const nextHead = req.body.head_user_id ? String(req.body.head_user_id) : null;
-      if (isHoDForSubject && nextHead) {
+      if (nextHead) {
         const candidate = db.users.find((u) => u.id === nextHead);
-        if (!candidate || (candidate.id !== actor.id && getHierarchyRank(candidate) >= getHierarchyRank(actor))) {
+        if (!candidate) {
+          res.status(404).json({ error: 'Selected user was not found.' });
+          return;
+        }
+        if (actor.role !== 'owner' && !isSameSchool(actor.school_id, candidate.school_id)) {
+          res.status(403).json({ error: 'You can only appoint staff in your school.' });
+          return;
+        }
+        if (isHoDForSubject && candidate.id !== actor.id && getHierarchyRank(candidate) >= getHierarchyRank(actor)) {
           res.status(403).json({ error: 'Heads of Departments can only appoint staff below them as Head of Subject.' });
           return;
         }
       }
-      subject.head_user_id = nextHead;
+      if (actor.role === 'owner' || !subject.head_user_id) {
+        subject.head_user_id = nextHead;
+      } else if (nextHead) {
+        const existingHead = db.users.find((u) => u.id === subject.head_user_id);
+        if (!existingHead || isSameSchool(actor.school_id, existingHead.school_id)) {
+          subject.head_user_id = nextHead;
+        }
+      }
       if (nextHead) {
         const headUser = db.users.find((u) => u.id === nextHead);
         if (headUser) {
@@ -2482,11 +2783,21 @@ async function startServer(): Promise<void> {
       }
     }
     if (Array.isArray(req.body?.staff_ids)) {
-      const nextStaffSet = new Set(req.body.staff_ids.map((id: unknown) => String(id)).filter(Boolean));
+      const nextStaffSet = new Set(
+        req.body.staff_ids
+          .map((id: unknown) => String(id))
+          .filter((id: string) => {
+            if (!id) return false;
+            if (actor.role === 'owner') return true;
+            const u = db.users.find((x) => x.id === id);
+            return Boolean(u && isSameSchool(actor.school_id, u.school_id));
+          }),
+      );
       if (subject.head_user_id) nextStaffSet.add(subject.head_user_id);
       const actorRank = getHierarchyRank(actor);
       for (const u of db.users) {
         if (u.role !== 'teacher' && u.role !== 'admin') continue;
+        if (actor.role !== 'owner' && !isSameSchool(actor.school_id, u.school_id)) continue;
         if (actor.role === 'teacher' && u.id !== actor.id && getHierarchyRank(u) >= actorRank) continue;
         const currentSubs = u.subject_ids || [];
         if (nextStaffSet.has(u.id)) {
@@ -2646,12 +2957,21 @@ async function startServer(): Promise<void> {
     if (actor.role === 'student') {
       const teacherIds = getStudentTeacherIds(actor);
       sourceQuestions = sourceQuestions.filter((q) => canStudentAccessQuestion(actor, q, teacherIds));
-    } else if (actor.role === 'teacher') {
-      const allowedSubjects = getTeacherSubjectIds(actor);
-      const allowedTopicIds = new Set(
-        db.topics.filter((t) => allowedSubjects.has(t.subject_id)).map((t) => t.id),
-      );
-      sourceQuestions = sourceQuestions.filter((q) => allowedTopicIds.has(q.topic_id));
+    } else if (actor.role === 'teacher' || actor.role === 'admin') {
+      const allowedTopicIds =
+        actor.role === 'teacher'
+          ? new Set(
+              db.topics.filter((t) => getTeacherSubjectIds(actor).has(t.subject_id)).map((t) => t.id),
+            )
+          : null;
+      sourceQuestions = sourceQuestions.filter((q) => {
+        if (allowedTopicIds && !allowedTopicIds.has(q.topic_id)) return false;
+        const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
+        if (creator && creator.role !== 'owner' && !isSameSchool(actor.school_id, creator.school_id)) {
+          return false;
+        }
+        return true;
+      });
     }
     const questions = sourceQuestions.map((q) => {
       const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
@@ -2688,9 +3008,11 @@ async function startServer(): Promise<void> {
     if (actor.role === 'teacher') {
       const accessibleTeachers = getAccessibleTeacherIds(actor);
       list = list.filter((a) => accessibleTeachers.has(a.teacher_id));
-    } else if (actor.role === 'admin' && actor.school_id) {
-      const schoolTeacherIds = new Set(db.users.filter((u) => u.school_id === actor.school_id).map((u) => u.id));
-      list = list.filter((a) => schoolTeacherIds.has(a.teacher_id));
+    } else if (actor.role === 'admin') {
+      list = list.filter((a) => {
+        const t = db.users.find((u) => u.id === a.teacher_id);
+        return Boolean(t && isSameSchool(actor.school_id, t.school_id));
+      });
     }
     res.json({ assignments: list });
   });
@@ -2701,6 +3023,11 @@ async function startServer(): Promise<void> {
     const question = db.questions.find((q) => q.id === req.params.id);
     if (!question) {
       res.status(404).json({ error: 'Question not found.' });
+      return;
+    }
+    const qCreator = question.created_by ? db.users.find((u) => u.id === question.created_by) : null;
+    if (qCreator && qCreator.role !== 'owner' && !isSameSchool(actor.school_id, qCreator.school_id)) {
+      res.status(403).json({ error: 'You can only assign questions within your school.' });
       return;
     }
     if (!canTeacherAccessTopic(actor, question.topic_id)) {
@@ -2860,6 +3187,13 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Question not found.' });
       return;
     }
+    if (actor.role !== 'owner') {
+      const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
+      if (creator && creator.role !== 'owner' && !isSameSchool(actor.school_id, creator.school_id)) {
+        res.status(403).json({ error: 'You can only edit questions within your school.' });
+        return;
+      }
+    }
     if (actor.role === 'teacher' && !canTeacherAccessTopic(actor, q.topic_id)) {
       res.status(403).json({ error: 'Teachers can only tag standards on questions within their assigned subjects.' });
       return;
@@ -2883,6 +3217,13 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Question not found.' });
       return;
     }
+    if (actor.role !== 'owner') {
+      const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
+      if (creator && creator.role !== 'owner' && !isSameSchool(actor.school_id, creator.school_id)) {
+        res.status(403).json({ error: 'You can only calibrate questions within your school.' });
+        return;
+      }
+    }
     if (actor.role === 'teacher' && !canTeacherAccessTopic(actor, q.topic_id)) {
       res.status(403).json({ error: 'Teachers can only calibrate questions within their assigned subjects.' });
       return;
@@ -2901,6 +3242,13 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Question not found.' });
       return;
     }
+    if (actor.role !== 'owner') {
+      const creator = question.created_by ? db.users.find((u) => u.id === question.created_by) : null;
+      if (creator && creator.role !== 'owner' && !isSameSchool(actor.school_id, creator.school_id)) {
+        res.status(403).json({ error: 'You can only remove questions within your school.' });
+        return;
+      }
+    }
     if (actor.role === 'teacher' && question.created_by !== actor.id) {
       res.status(403).json({ error: 'You can view staff questions, but only the question author or Owner/Admin can remove them.' });
       return;
@@ -2918,7 +3266,8 @@ async function startServer(): Promise<void> {
     const db = getDb();
     const actor = req.authUser!;
     const studentTeacherIds = actor.role === 'student' ? getStudentTeacherIds(actor) : null;
-    const teacherSubjectIds = actor.role === 'teacher' ? getTeacherSubjectIds(actor) : null;
+    const accessibleTeachers = actor.role === 'teacher' ? getAccessibleTeacherIds(actor) : null;
+    const teacherClassIds = actor.role === 'teacher' ? getTeacherClassIds(actor) : null;
     const validEntries = db.schedule
       .filter((entry) => {
         if ((actor.role === 'student' || actor.role === 'parent') && entry.entry_type === 'duty') {
@@ -2926,19 +3275,18 @@ async function startServer(): Promise<void> {
         }
         if (actor.role === 'owner') return true;
         if (actor.role === 'student' && studentTeacherIds) {
+          if (entry.school_id && !isSameSchool(actor.school_id, entry.school_id)) return false;
           if (!entry.teacher_id || !studentTeacherIds.has(entry.teacher_id)) return false;
           if (actor.class_id && entry.class_id !== actor.class_id) return false;
           return true;
         }
-        if (actor.role === 'teacher' && teacherSubjectIds) {
-          if (entry.school_id && actor.school_id && entry.school_id !== actor.school_id) return false;
-          const accessibleTeachers = getAccessibleTeacherIds(actor);
+        if (actor.role === 'teacher' && accessibleTeachers && teacherClassIds) {
+          if (!isSameSchool(actor.school_id, entry.school_id)) return false;
           if (entry.teacher_id && accessibleTeachers.has(entry.teacher_id)) return true;
-          if (entry.subject_id) return teacherSubjectIds.has(entry.subject_id);
+          if (entry.class_id && teacherClassIds.has(entry.class_id)) return true;
           return false;
         }
-        if (!entry.school_id || !actor.school_id) return true;
-        return entry.school_id === actor.school_id;
+        return isSameSchool(actor.school_id, entry.school_id);
       })
       .map((entry) => ({
         ...entry,
@@ -3016,6 +3364,10 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Class not found.' });
       return;
     }
+    if (cls && actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id)) {
+      res.status(403).json({ error: 'Selected class does not belong to your school.' });
+      return;
+    }
 
     const accessibleTeachers = actor.role === 'teacher' ? getAccessibleTeacherIds(actor) : null;
     if (actor.role === 'teacher') {
@@ -3024,8 +3376,19 @@ async function startServer(): Promise<void> {
         res.status(403).json({ error: 'You can only schedule lessons for your assigned or supervised subjects.' });
         return;
       }
+      if (cls && !getTeacherClassIds(actor).has(cls.id)) {
+        res.status(403).json({ error: 'You can only schedule lessons for your own classes.' });
+        return;
+      }
       if (req.body?.teacher_id && !accessibleTeachers!.has(String(req.body.teacher_id))) {
         res.status(403).json({ error: 'You can only schedule slots for yourself or staff you supervise.' });
+        return;
+      }
+    }
+    if (actor.role === 'admin' && req.body?.teacher_id) {
+      const tUser = db.users.find((u) => u.id === String(req.body.teacher_id));
+      if (tUser && !isSameSchool(actor.school_id, tUser.school_id)) {
+        res.status(403).json({ error: 'Selected teacher does not belong to your school.' });
         return;
       }
     }
@@ -3036,7 +3399,7 @@ async function startServer(): Promise<void> {
 
     const entry = {
       id: `schd-${crypto.randomUUID()}`,
-      school_id: cls?.school_id ?? actor.school_id ?? null,
+      school_id: actor.role === 'owner' ? cls?.school_id ?? actor.school_id ?? null : actor.school_id ?? cls?.school_id ?? null,
       entry_type: entryType,
       recurrence,
       one_time_date: oneTimeDate,
@@ -3081,6 +3444,10 @@ async function startServer(): Promise<void> {
     const item = db.schedule.find((s) => s.id === req.params.id);
     if (!item) {
       res.status(404).json({ error: 'Schedule entry not found.' });
+      return;
+    }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, item.school_id)) {
+      res.status(403).json({ error: 'You can only manage schedule items for your school.' });
       return;
     }
     const accessibleTeachers = actor.role === 'teacher' ? getAccessibleTeacherIds(actor) : null;
@@ -3145,12 +3512,22 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Class not found.' });
       return;
     }
+    if (cls && actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id)) {
+      res.status(403).json({ error: 'Selected class does not belong to your school.' });
+      return;
+    }
 
-    if (actor.role === 'teacher' && entryType === 'lesson') {
-      const allowedSubjects = getTeacherSubjectIds(actor);
-      if (!subjectId || !allowedSubjects.has(subjectId)) {
-        res.status(403).json({ error: 'You can only assign subjects you teach or supervise.' });
+    if (actor.role === 'teacher') {
+      if (cls && !getTeacherClassIds(actor).has(cls.id)) {
+        res.status(403).json({ error: 'You can only assign schedule items to your own classes.' });
         return;
+      }
+      if (entryType === 'lesson') {
+        const allowedSubjects = getTeacherSubjectIds(actor);
+        if (!subjectId || !allowedSubjects.has(subjectId)) {
+          res.status(403).json({ error: 'You can only assign subjects you teach or supervise.' });
+          return;
+        }
       }
     }
 
@@ -3193,6 +3570,10 @@ async function startServer(): Promise<void> {
     const item = db.schedule.find((s) => s.id === req.params.id);
     if (!item) {
       res.status(404).json({ error: 'Schedule entry not found.' });
+      return;
+    }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, item.school_id)) {
+      res.status(403).json({ error: 'You can only manage schedule items for your school.' });
       return;
     }
     if (actor.role === 'teacher' && item.teacher_id && !getAccessibleTeacherIds(actor).has(item.teacher_id)) {
@@ -3369,7 +3750,12 @@ async function startServer(): Promise<void> {
       if (!['present', 'late', 'absent', 'excused'].includes(status)) continue;
 
       const student = db.users.find((u) => u.id === studentId && u.role === 'student');
-      if (!student) continue;
+      if (!student || !canAccessStudent(actor, student)) continue;
+      if (classId !== 'unassigned') {
+        const cls = db.classes.find((c) => c.id === classId);
+        if (!cls || (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id))) continue;
+        if (actor.role === 'teacher' && !getTeacherClassIds(actor).has(classId)) continue;
+      }
 
       const existing = db.attendance.find(
         (r) => r.student_id === studentId && r.date === date && r.class_id === classId,
@@ -3423,25 +3809,31 @@ async function startServer(): Promise<void> {
     const db = getDb();
     const actor = req.authUser!;
     const studentTeacherIds = actor.role === 'student' ? getStudentTeacherIds(actor) : null;
+    const teacherClassIds = actor.role === 'teacher' ? getTeacherClassIds(actor) : null;
+    const accessibleTeachers = actor.role === 'teacher' ? getAccessibleTeacherIds(actor) : null;
     const list = db.materials
       .filter((m) => {
+        if (actor.role === 'owner') return true;
+        const author = m.teacher_id !== 'system' ? db.users.find((u) => u.id === m.teacher_id) : null;
+        const matSchoolId = m.school_id ?? author?.school_id ?? null;
+
         if (actor.role === 'student' && studentTeacherIds) {
+          if (m.teacher_id !== 'system' && !isSameSchool(actor.school_id, matSchoolId)) return false;
           if (!m.teacher_id || !studentTeacherIds.has(m.teacher_id)) return false;
           if (!matchesStudentYearGroup(actor, m.target_year_group)) return false;
           if (m.class_id && actor.class_id && m.class_id !== actor.class_id) return false;
           if (m.class_id && !actor.class_id) return false;
           return true;
         }
-        if (actor.role === 'teacher') {
-          if (m.school_id && actor.school_id && m.school_id !== actor.school_id) return false;
-          if (m.topic_id && canTeacherAccessTopic(actor, m.topic_id)) return true;
-          return getAccessibleTeacherIds(actor).has(m.teacher_id);
+        if (actor.role === 'teacher' && teacherClassIds && accessibleTeachers) {
+          if (m.teacher_id === 'system') return true;
+          if (!isSameSchool(actor.school_id, matSchoolId)) return false;
+          if (m.class_id && !teacherClassIds.has(m.class_id)) return false;
+          if (accessibleTeachers.has(m.teacher_id)) return true;
+          return Boolean(m.topic_id && canTeacherAccessTopic(actor, m.topic_id) && !m.class_id);
         }
-        if (actor.role === 'owner' || m.teacher_id === 'system') return true;
-        if (m.teacher_id === actor.id) return true;
-        if (actor.school_id && m.school_id === actor.school_id) return true;
-        if (!m.school_id && !m.class_id) return true;
-        return false;
+        if (m.teacher_id === 'system') return true;
+        return isSameSchool(actor.school_id, matSchoolId);
       })
       .map((m) => ({
         ...m,
@@ -3461,6 +3853,7 @@ async function startServer(): Promise<void> {
     const description = String(req.body?.description || '').trim();
     const type = String(req.body?.type || 'pdf') as MaterialType;
     const topicId = req.body?.topic_id ? String(req.body.topic_id) : null;
+    const classId = req.body?.class_id ? String(req.body.class_id) : null;
     const audioUrl = req.body?.audio_url ? String(req.body.audio_url).trim() : undefined;
     const audioName = req.body?.audio_name ? String(req.body.audio_name).trim() : undefined;
     const slides = Array.isArray(req.body?.slides) ? req.body.slides : undefined;
@@ -3469,6 +3862,17 @@ async function startServer(): Promise<void> {
     if (!title || !['pdf', 'ppt', 'interactive', 'audio'].includes(type)) {
       res.status(400).json({ error: 'Valid material title and type are required.' });
       return;
+    }
+    if (classId) {
+      const cls = db.classes.find((c) => c.id === classId);
+      if (!cls || (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id))) {
+        res.status(403).json({ error: 'Selected class does not belong to your school.' });
+        return;
+      }
+      if (actor.role === 'teacher' && !getTeacherClassIds(actor).has(cls.id)) {
+        res.status(403).json({ error: 'Teachers can only attach materials to their own classes.' });
+        return;
+      }
     }
     if (actor.role === 'teacher') {
       const allowedSubjects = getTeacherSubjectIds(actor);
@@ -3494,7 +3898,7 @@ async function startServer(): Promise<void> {
       title,
       description,
       type,
-      class_id: req.body?.class_id ? String(req.body.class_id) : null,
+      class_id: classId,
       target_year_group: targetYearGroup,
       topic_id: topicId,
       teacher_id: actor.id,
@@ -3520,6 +3924,10 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Material not found.' });
       return;
     }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, item.school_id)) {
+      res.status(403).json({ error: 'You can only manage materials in your school.' });
+      return;
+    }
     if (actor.role === 'teacher' && item.teacher_id !== actor.id) {
       res.status(403).json({ error: 'You can view staff materials, but can only remove your own uploads.' });
       return;
@@ -3534,23 +3942,29 @@ async function startServer(): Promise<void> {
     const db = getDb();
     const actor = req.authUser!;
     const studentTeacherIds = actor.role === 'student' ? getStudentTeacherIds(actor) : null;
+    const teacherClassIds = actor.role === 'teacher' ? getTeacherClassIds(actor) : null;
+    const accessibleTeachers = actor.role === 'teacher' ? getAccessibleTeacherIds(actor) : null;
     const lessons = db.lessons
       .filter((l) => {
+        if (actor.role === 'owner') return true;
+        const author = db.users.find((u) => u.id === l.teacher_id);
+        const lessonSchoolId = l.school_id ?? author?.school_id ?? null;
+
         if (actor.role === 'student' && studentTeacherIds) {
+          if (!isSameSchool(actor.school_id, lessonSchoolId)) return false;
           if (!l.teacher_id || !studentTeacherIds.has(l.teacher_id)) return false;
           if (!matchesStudentYearGroup(actor, l.target_year_group)) return false;
           if (l.class_id && actor.class_id && l.class_id !== actor.class_id) return false;
           if (l.class_id && !actor.class_id) return false;
           return true;
         }
-        if (actor.role === 'teacher') {
-          if (l.school_id && actor.school_id && l.school_id !== actor.school_id) return false;
-          if (l.topic_id && canTeacherAccessTopic(actor, l.topic_id)) return true;
-          return getAccessibleTeacherIds(actor).has(l.teacher_id);
+        if (actor.role === 'teacher' && teacherClassIds && accessibleTeachers) {
+          if (!isSameSchool(actor.school_id, lessonSchoolId)) return false;
+          if (l.class_id && !teacherClassIds.has(l.class_id)) return false;
+          if (accessibleTeachers.has(l.teacher_id)) return true;
+          return Boolean(l.topic_id && canTeacherAccessTopic(actor, l.topic_id) && !l.class_id);
         }
-        if (actor.role === 'owner' || l.teacher_id === actor.id) return true;
-        if (!l.school_id || (actor.school_id && l.school_id === actor.school_id)) return true;
-        return false;
+        return isSameSchool(actor.school_id, lessonSchoolId);
       })
       .map((l) => ({
         ...l,
@@ -3569,9 +3983,21 @@ async function startServer(): Promise<void> {
     const rawUrl = String(req.body?.meeting_url || '');
     const safeUrl = sanitizeHttpUrl(rawUrl);
     const topicId = req.body?.topic_id ? String(req.body.topic_id) : null;
+    const classId = req.body?.class_id ? String(req.body.class_id) : null;
     if (!title || !['zoom', 'teams', 'google_classroom'].includes(platform) || !safeUrl) {
       res.status(400).json({ error: 'Provide a valid title, platform, and http/https meeting link.' });
       return;
+    }
+    if (classId) {
+      const cls = db.classes.find((c) => c.id === classId);
+      if (!cls || (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id))) {
+        res.status(403).json({ error: 'Selected class does not belong to your school.' });
+        return;
+      }
+      if (actor.role === 'teacher' && !getTeacherClassIds(actor).has(cls.id)) {
+        res.status(403).json({ error: 'Teachers can only schedule virtual lessons for their own classes.' });
+        return;
+      }
     }
     if (actor.role === 'teacher') {
       const allowedSubjects = getTeacherSubjectIds(actor);
@@ -3594,7 +4020,7 @@ async function startServer(): Promise<void> {
       meeting_url: safeUrl,
       scheduled_at: String(req.body?.scheduled_at || new Date().toISOString()),
       duration_min: Math.max(10, Math.min(240, Number(req.body?.duration_min) || 45)),
-      class_id: req.body?.class_id ? String(req.body.class_id) : null,
+      class_id: classId,
       target_year_group: targetYearGroup,
       topic_id: topicId,
       teacher_id: actor.id,
@@ -3614,6 +4040,10 @@ async function startServer(): Promise<void> {
     const item = db.lessons.find((l) => l.id === req.params.id);
     if (!item) {
       res.status(404).json({ error: 'Lesson not found.' });
+      return;
+    }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, item.school_id)) {
+      res.status(403).json({ error: 'You can only manage virtual lessons in your school.' });
       return;
     }
     if (actor.role === 'teacher' && item.teacher_id !== actor.id) {
@@ -3729,21 +4159,29 @@ async function startServer(): Promise<void> {
     return { ok: true, questions: normalized };
   }
 
+  function getQuizSchoolId(q: { school_id?: string | null; teacher_id: string }): string | null {
+    if (q.school_id) return q.school_id;
+    const db = getDb();
+    return db.users.find((u) => u.id === q.teacher_id)?.school_id ?? null;
+  }
+
   app.get('/api/quizzes', requireAuth, (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
     let quizzes = db.quizzes;
     if (actor.role === 'teacher') {
       const accessibleTeachers = getAccessibleTeacherIds(actor);
+      const teacherClassIds = getTeacherClassIds(actor);
       const isLeader = getHierarchyRank(actor) >= 1;
       quizzes = quizzes.filter((q) => {
+        if (!isSameSchool(actor.school_id, getQuizSchoolId(q))) return false;
+        if (q.class_id && !teacherClassIds.has(q.class_id)) return false;
         if (q.topic_id && !canTeacherAccessTopic(actor, q.topic_id)) return false;
         if (accessibleTeachers.has(q.teacher_id)) return true;
-        return isLeader && Boolean(q.topic_id && canTeacherAccessTopic(actor, q.topic_id));
+        return isLeader && Boolean(q.topic_id && canTeacherAccessTopic(actor, q.topic_id) && !q.class_id);
       });
-    } else if (actor.role === 'admin' && actor.school_id) {
-      const schoolTeacherIds = new Set(db.users.filter((u) => u.school_id === actor.school_id).map((u) => u.id));
-      quizzes = quizzes.filter((q) => schoolTeacherIds.has(q.teacher_id));
+    } else if (actor.role === 'admin') {
+      quizzes = quizzes.filter((q) => isSameSchool(actor.school_id, getQuizSchoolId(q)));
     } else if (actor.role === 'student') {
       quizzes = quizzes.filter((q) => canStudentAccessQuiz(actor, q));
     } else if (actor.role === 'parent') {
@@ -3791,7 +4229,9 @@ async function startServer(): Promise<void> {
       if (!quizIds.has(m.quiz_id)) return false;
       if (actor.role === 'student') return m.student_id === actor.id;
       if (actor.role === 'parent') return Boolean(actor.child_ids?.includes(m.student_id));
-      return true;
+      if (actor.role === 'owner') return true;
+      const st = db.users.find((u) => u.id === m.student_id && u.role === 'student');
+      return Boolean(st && canAccessStudent(actor, st));
     });
 
     const submissions = db.quiz_submissions
@@ -3799,7 +4239,9 @@ async function startServer(): Promise<void> {
         if (!quizIds.has(s.quiz_id)) return false;
         if (actor.role === 'student') return s.student_id === actor.id;
         if (actor.role === 'parent') return Boolean(actor.child_ids?.includes(s.student_id));
-        return true;
+        if (actor.role === 'owner') return true;
+        const st = db.users.find((u) => u.id === s.student_id && u.role === 'student');
+        return Boolean(st && canAccessStudent(actor, st));
       })
       .map((s) => {
         const qz = quizzes.find((x) => x.id === s.quiz_id);
@@ -3825,6 +4267,12 @@ async function startServer(): Promise<void> {
     const title = String(req.body?.title || '').trim();
     const description = req.body?.description ? String(req.body.description).trim() : '';
     const topicId = req.body?.topic_id ? String(req.body.topic_id) : null;
+    const classId = req.body?.class_id ? String(req.body.class_id) : null;
+    const cls = classId ? db.classes.find((c) => c.id === classId) : null;
+    if (classId && (!cls || (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id)))) {
+      res.status(403).json({ error: 'Selected class does not belong to your school.' });
+      return;
+    }
     if (actor.role === 'teacher') {
       const allowedSubjects = getTeacherSubjectIds(actor);
       if (allowedSubjects.size === 0) {
@@ -3833,6 +4281,10 @@ async function startServer(): Promise<void> {
       }
       if (topicId && !canTeacherAccessTopic(actor, topicId)) {
         res.status(403).json({ error: 'Teachers can only create quizzes for topics in their assigned subject.' });
+        return;
+      }
+      if (cls && !getTeacherClassIds(actor).has(cls.id)) {
+        res.status(403).json({ error: 'Teachers can only create quizzes for their own classes.' });
         return;
       }
     }
@@ -3856,19 +4308,24 @@ async function startServer(): Promise<void> {
     const rawTargetYg = req.body?.target_year_group ? String(req.body.target_year_group).trim() : '';
     const targetYearGroup = rawTargetYg && rawTargetYg.toLowerCase() !== 'all' ? rawTargetYg : null;
 
-    const timeLimitRaw = req.body?.time_limit_min ? Number(req.body.time_limit_min) : null;
+    const rawTimeLimitInput = req.body?.time_limit_min;
+    const timeLimitNum =
+      rawTimeLimitInput !== undefined && rawTimeLimitInput !== null && rawTimeLimitInput !== ''
+        ? Number(rawTimeLimitInput)
+        : null;
     const quiz = {
       id: `qz-${crypto.randomUUID()}`,
       teacher_id: actor.id,
+      school_id: actor.school_id ?? cls?.school_id ?? null,
       title,
       ...(description ? { description } : {}),
       max_mark: computedMax,
       quiz_date: String(req.body?.quiz_date || new Date().toISOString().slice(0, 10)),
-      class_id: req.body?.class_id ? String(req.body.class_id) : null,
+      class_id: classId,
       target_year_group: targetYearGroup,
       topic_id: topicId,
       published: hasInteractiveQuestions ? req.body?.published !== false : false,
-      time_limit_min: timeLimitRaw && timeLimitRaw > 0 ? Math.min(180, Math.round(timeLimitRaw)) : null,
+      time_limit_min: timeLimitNum !== null && Number.isFinite(timeLimitNum) && timeLimitNum > 0 ? Math.min(180, Math.round(timeLimitNum)) : null,
       ...(hasInteractiveQuestions ? { questions: validated.questions } : {}),
       created_at: new Date().toISOString(),
     };
@@ -3886,6 +4343,10 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Quiz not found.' });
       return;
     }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, getQuizSchoolId(quiz))) {
+      res.status(403).json({ error: 'You can only manage quizzes in your school.' });
+      return;
+    }
     if (actor.role === 'teacher' && quiz.teacher_id !== actor.id) {
       res.status(403).json({ error: 'You can view staff quizzes, but can only edit your own.' });
       return;
@@ -3896,6 +4357,20 @@ async function startServer(): Promise<void> {
       req.body?.description !== undefined ? String(req.body.description || '').trim() : quiz.description || '';
     const topicId =
       req.body?.topic_id !== undefined ? (req.body.topic_id ? String(req.body.topic_id) : null) : quiz.topic_id ?? null;
+    const nextClassId =
+      req.body?.class_id !== undefined ? (req.body.class_id ? String(req.body.class_id) : null) : quiz.class_id ?? null;
+
+    if (nextClassId) {
+      const cls = db.classes.find((c) => c.id === nextClassId);
+      if (!cls || (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id))) {
+        res.status(403).json({ error: 'Selected class does not belong to your school.' });
+        return;
+      }
+      if (actor.role === 'teacher' && !getTeacherClassIds(actor).has(cls.id)) {
+        res.status(403).json({ error: 'Teachers can only assign quizzes to their own classes.' });
+        return;
+      }
+    }
 
     if (actor.role === 'teacher' && topicId && !canTeacherAccessTopic(actor, topicId)) {
       res.status(403).json({ error: 'Teachers can only assign topics within their assigned subject.' });
@@ -3926,8 +4401,8 @@ async function startServer(): Promise<void> {
     quiz.title = title;
     quiz.description = description || undefined;
     quiz.topic_id = topicId;
-    quiz.class_id =
-      req.body?.class_id !== undefined ? (req.body.class_id ? String(req.body.class_id) : null) : quiz.class_id ?? null;
+    quiz.class_id = nextClassId;
+    if (!quiz.school_id && actor.school_id) quiz.school_id = actor.school_id;
     if (req.body?.target_year_group !== undefined) {
       const rawTargetYg = String(req.body.target_year_group || '').trim();
       quiz.target_year_group = rawTargetYg && rawTargetYg.toLowerCase() !== 'all' ? rawTargetYg : null;
@@ -3937,8 +4412,12 @@ async function startServer(): Promise<void> {
     quiz.published =
       req.body?.published !== undefined ? Boolean(req.body.published) : Boolean(quiz.published);
     if (req.body?.time_limit_min !== undefined) {
-      const tl = Number(req.body.time_limit_min);
-      quiz.time_limit_min = tl > 0 ? Math.min(180, Math.round(tl)) : null;
+      if (req.body.time_limit_min === null || req.body.time_limit_min === '') {
+        quiz.time_limit_min = null;
+      } else {
+        const tl = Number(req.body.time_limit_min);
+        quiz.time_limit_min = Number.isFinite(tl) && tl > 0 ? Math.min(180, Math.round(tl)) : null;
+      }
     }
     quiz.questions = hasInteractiveQuestions ? validated.questions : undefined;
 
@@ -3953,6 +4432,10 @@ async function startServer(): Promise<void> {
     const quiz = db.quizzes.find((q) => q.id === req.params.id);
     if (!quiz) {
       res.status(404).json({ error: 'Quiz not found.' });
+      return;
+    }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, getQuizSchoolId(quiz))) {
+      res.status(403).json({ error: 'You can only manage quizzes in your school.' });
       return;
     }
     if (actor.role === 'teacher' && quiz.teacher_id !== actor.id) {
@@ -4106,8 +4589,17 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Submission not found.' });
       return;
     }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, getQuizSchoolId(quiz))) {
+      res.status(403).json({ error: 'You can only manage quiz submissions in your school.' });
+      return;
+    }
     if (actor.role === 'teacher' && quiz.teacher_id !== actor.id) {
       res.status(403).json({ error: 'You can only update grades on your own quizzes.' });
+      return;
+    }
+    const subStudent = db.users.find((u) => u.id === sub.student_id && u.role === 'student');
+    if (subStudent && !canAccessStudent(actor, subStudent)) {
+      res.status(403).json({ error: 'You can only grade submissions for your assigned students.' });
       return;
     }
 
@@ -4160,8 +4652,17 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Submission not found.' });
       return;
     }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, getQuizSchoolId(quiz))) {
+      res.status(403).json({ error: 'You can only manage quiz submissions in your school.' });
+      return;
+    }
     if (actor.role === 'teacher' && quiz.teacher_id !== actor.id) {
       res.status(403).json({ error: 'You can only reset submissions on your own quizzes.' });
+      return;
+    }
+    const subStudent = db.users.find((u) => u.id === sub.student_id && u.role === 'student');
+    if (subStudent && !canAccessStudent(actor, subStudent)) {
+      res.status(403).json({ error: 'You can only reset submissions for your assigned students.' });
       return;
     }
     db.quiz_submissions = db.quiz_submissions.filter((s) => s.id !== sub.id);
@@ -4179,6 +4680,10 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Quiz not found.' });
       return;
     }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, getQuizSchoolId(quiz))) {
+      res.status(403).json({ error: 'You can only manage quiz marks in your school.' });
+      return;
+    }
     if (actor.role === 'teacher' && quiz.teacher_id !== actor.id) {
       res.status(403).json({ error: 'You can view staff quiz marks, but can only edit marks for your own quizzes.' });
       return;
@@ -4187,6 +4692,8 @@ async function startServer(): Promise<void> {
     const now = new Date().toISOString();
     for (const item of marks) {
       const studentId = String(item.student_id || '');
+      const st = db.users.find((u) => u.id === studentId && u.role === 'student');
+      if (!st || !canAccessStudent(actor, st)) continue;
       const rawMark = item.mark === '' || item.mark === null || item.mark === undefined ? null : Number(item.mark);
       if (rawMark !== null && (Number.isNaN(rawMark) || rawMark < 0 || rawMark > quiz.max_mark)) {
         continue;
@@ -4268,6 +4775,11 @@ async function startServer(): Promise<void> {
     const item = db.student_notes.find((n) => n.id === req.params.id);
     if (!item) {
       res.status(404).json({ error: 'Note not found.' });
+      return;
+    }
+    const student = db.users.find((u) => u.id === item.student_id && u.role === 'student');
+    if (actor.role !== 'owner' && student && !canAccessStudent(actor, student)) {
+      res.status(403).json({ error: 'Forbidden.' });
       return;
     }
     if (actor.role === 'teacher' && item.teacher_id !== actor.id) {
@@ -4374,6 +4886,11 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Evaluation entry not found.' });
       return;
     }
+    const student = db.users.find((u) => u.id === item.student_id && u.role === 'student');
+    if (actor.role !== 'owner' && student && !canAccessStudent(actor, student)) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
     if (actor.role === 'teacher' && item.teacher_id !== actor.id) {
       res.status(403).json({ error: 'You can view staff criteria entries, but can only delete your own.' });
       return;
@@ -4387,13 +4904,7 @@ async function startServer(): Promise<void> {
   app.get('/api/reports/class-diagnostics', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
-    const accessibleTeachers = actor.role === 'teacher' ? getAccessibleTeacherIds(actor) : null;
-    const students = db.users.filter((u) => {
-      if (u.role !== 'student') return false;
-      if (actor.role === 'owner') return true;
-      if (actor.role === 'admin') return !actor.school_id || u.school_id === actor.school_id;
-      return (u.teacher_id && accessibleTeachers!.has(u.teacher_id)) || (actor.school_id && u.school_id === actor.school_id);
-    });
+    const students = db.users.filter((u) => u.role === 'student' && canAccessStudent(actor, u));
 
     const allowedSubjectIds = actor.role === 'teacher' ? getTeacherSubjectIds(actor) : null;
     const rows = students.map((s) => {
@@ -4585,11 +5096,24 @@ async function startServer(): Promise<void> {
   // --- CAMPFIRE FEED (TEXT, IMAGES, VIDEOS & EMOJI REACTIONS FOR EVERYONE, NO COMMENTS) ---
   const ALLOWED_FEED_EMOJIS = new Set(['👍', '❤️', '🎉', '👏', '🔥', '🤩', '💡']);
 
+  function getPostSchoolId(p: { school_id?: string | null; author_id: string }): string | null {
+    if (p.school_id) return p.school_id;
+    const db = getDb();
+    return db.users.find((u) => u.id === p.author_id)?.school_id ?? null;
+  }
+
   app.get('/api/posts', requireAuth, (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
     const posts = db.posts
       .filter((p) => {
+        if (actor.role !== 'owner') {
+          const author = db.users.find((u) => u.id === p.author_id);
+          const postSchoolId = getPostSchoolId(p);
+          if (author?.role !== 'owner' && !isSameSchool(actor.school_id, postSchoolId)) {
+            return false;
+          }
+        }
         if (actor.role === 'student') {
           return matchesStudentYearGroup(actor, p.target_year_group);
         }
@@ -4654,6 +5178,7 @@ async function startServer(): Promise<void> {
     const post = {
       id: `pst-${crypto.randomUUID()}`,
       author_id: actor.id,
+      school_id: actor.school_id ?? null,
       ...(targetYearGroup ? { target_year_group: targetYearGroup } : {}),
       content,
       image_url: firstImg,
@@ -4689,6 +5214,11 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Post not found.' });
       return;
     }
+    const author = db.users.find((u) => u.id === post.author_id);
+    if (actor.role !== 'owner' && author?.role !== 'owner' && !isSameSchool(actor.school_id, getPostSchoolId(post))) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
     const nextReactions: Record<string, string[]> = { ...(post.reactions || {}) };
     const existingList = Array.isArray(nextReactions[emoji]) ? [...nextReactions[emoji]] : [];
     const idx = existingList.indexOf(actor.id);
@@ -4706,7 +5236,6 @@ async function startServer(): Promise<void> {
     saveDb();
     broadcastEvent('feed:updated', { post_id: post.id });
 
-    const author = db.users.find((u) => u.id === post.author_id);
     res.json({
       post: {
         ...post,
@@ -4727,6 +5256,10 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Post not found.' });
       return;
     }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, getPostSchoolId(post))) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
     const canDelete = actor.role === 'owner' || actor.role === 'admin' || actor.role === 'teacher' || post.author_id === actor.id;
     if (!canDelete) {
       res.status(403).json({ error: 'Forbidden.' });
@@ -4742,25 +5275,41 @@ async function startServer(): Promise<void> {
   function canContactUser(actor: StoredUser, target: StoredUser): boolean {
     if (target.id === actor.id) return false;
     if (actor.role === 'owner') return true;
+    const db = getDb();
+    if (!isSameSchool(actor.school_id, target.school_id)) return false;
+
     if (actor.role === 'admin') {
-      return !actor.school_id || target.school_id === actor.school_id || target.role === 'owner';
+      return target.role !== 'owner';
     }
     if (actor.role === 'teacher') {
       const accessibleTeachers = getAccessibleTeacherIds(actor);
-      return (
-        target.role === 'owner' ||
-        target.role === 'admin' ||
-        target.role === 'parent' ||
-        accessibleTeachers.has(target.id) ||
-        Boolean(target.teacher_id && accessibleTeachers.has(target.teacher_id)) ||
-        Boolean(actor.school_id && target.school_id === actor.school_id)
-      );
+      if (target.role === 'admin') return true;
+      if (target.role === 'teacher') return accessibleTeachers.has(target.id) || isSameSchool(actor.school_id, target.school_id);
+      if (target.role === 'student') return canAccessStudent(actor, target);
+      if (target.role === 'parent') {
+        return Boolean(
+          target.child_ids?.some((cid) => {
+            const st = db.users.find((u) => u.id === cid && u.role === 'student');
+            return Boolean(st && canAccessStudent(actor, st));
+          }),
+        );
+      }
+      return false;
     }
     if (actor.role === 'parent') {
-      return target.role === 'teacher' || target.role === 'admin';
+      if (target.role === 'admin') return true;
+      if (target.role === 'teacher') {
+        return Boolean(
+          actor.child_ids?.some((cid) => {
+            const ch = db.users.find((u) => u.id === cid && u.role === 'student');
+            return Boolean(ch && getStudentTeacherIds(ch).has(target.id));
+          }),
+        );
+      }
+      return false;
     }
     if (actor.role === 'student') {
-      return target.id === actor.teacher_id || target.role === 'teacher';
+      return getStudentTeacherIds(actor).has(target.id);
     }
     return false;
   }
@@ -4945,8 +5494,12 @@ async function startServer(): Promise<void> {
     if (scope === 'class') {
       const classId = String(req.body?.class_id || '').trim();
       const cls = db.classes.find((c) => c.id === classId);
-      if (!cls) {
-        res.status(404).json({ error: 'Select a valid class for class broadcast.' });
+      if (!cls || (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id))) {
+        res.status(404).json({ error: 'Select a valid class in your school for class broadcast.' });
+        return;
+      }
+      if (actor.role === 'teacher' && !getTeacherClassIds(actor).has(cls.id)) {
+        res.status(403).json({ error: 'You can only broadcast to your own classes.' });
         return;
       }
       broadcastLabel = `Class: ${cls.name}`;
@@ -4968,17 +5521,7 @@ async function startServer(): Promise<void> {
       );
     } else if (scope === 'my_students') {
       broadcastLabel = actor.role === 'teacher' ? 'All My Students' : 'All Students';
-      const accessibleTeachers = actor.role === 'teacher' ? getAccessibleTeacherIds(actor) : null;
-      recipients = db.users.filter((u) => {
-        if (u.role !== 'student') return false;
-        if (actor.role === 'teacher' && accessibleTeachers) {
-          return (
-            Boolean(u.teacher_id && accessibleTeachers.has(u.teacher_id)) ||
-            (!actor.school_id || !u.school_id || actor.school_id === u.school_id)
-          );
-        }
-        return canAccessStudent(actor, u);
-      });
+      recipients = db.users.filter((u) => u.role === 'student' && canAccessStudent(actor, u));
     } else if (scope === 'school') {
       const targetSchoolId =
         actor.role === 'owner'
@@ -4990,7 +5533,8 @@ async function startServer(): Promise<void> {
         : 'All Schools';
       broadcastLabel = `${schoolName} Announcement`;
       recipients = db.users.filter((u) => {
-        if (u.id === actor.id) return false;
+        if (u.id === actor.id || u.role === 'owner') return false;
+        if (actor.role !== 'owner' && !isSameSchool(targetSchoolId, u.school_id)) return false;
         if (targetSchoolId && u.school_id !== targetSchoolId) return false;
         if (audience === 'students') return u.role === 'student';
         if (audience === 'staff') return u.role === 'teacher' || u.role === 'admin';
@@ -5042,8 +5586,14 @@ async function startServer(): Promise<void> {
     );
   }
 
-  function canAccessChatGroup(actor: StoredUser, group: { member_ids: string[] }): boolean {
-    return actor.role === 'owner' || group.member_ids.includes(actor.id);
+  function canAccessChatGroup(actor: StoredUser, group: { member_ids: string[]; school_id?: string | null; created_by?: string }): boolean {
+    if (actor.role === 'owner') return true;
+    if (!group.member_ids.includes(actor.id)) return false;
+    const db = getDb();
+    const creator = group.created_by ? db.users.find((u) => u.id === group.created_by) : null;
+    const grpSchoolId = group.school_id ?? creator?.school_id ?? null;
+    if (grpSchoolId && actor.school_id && grpSchoolId !== actor.school_id) return false;
+    return true;
   }
 
   app.get('/api/chat-groups', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -5083,7 +5633,11 @@ async function startServer(): Promise<void> {
     }
     const subjectId = req.body?.subject_id ? String(req.body.subject_id).trim() : null;
     const rawMembers = Array.isArray(req.body?.member_ids) ? req.body.member_ids : [];
-    const validUserIds = new Set(db.users.map((u) => u.id));
+    const validUserIds = new Set(
+      db.users
+        .filter((u) => actor.role === 'owner' || isSameSchool(actor.school_id, u.school_id))
+        .map((u) => u.id),
+    );
     const memberIds = Array.from(
       new Set([
         actor.id,
@@ -5122,7 +5676,11 @@ async function startServer(): Promise<void> {
       if (nextName) group.name = nextName;
     }
     if (Array.isArray(req.body?.member_ids)) {
-      const validUserIds = new Set(db.users.map((u) => u.id));
+      const validUserIds = new Set(
+        db.users
+          .filter((u) => actor.role === 'owner' || isSameSchool(actor.school_id, u.school_id))
+          .map((u) => u.id),
+      );
       group.member_ids = Array.from(
         new Set([
           group.created_by,
@@ -5258,8 +5816,8 @@ async function startServer(): Promise<void> {
     const actor = req.authUser!;
     const opponentId = String(req.body?.opponent_id || '');
     const opponent = db.users.find((u) => u.id === opponentId && u.role === 'student');
-    if (!opponent || opponent.id === actor.id) {
-      res.status(400).json({ error: 'Select a valid classmate to challenge.' });
+    if (!opponent || opponent.id === actor.id || (actor.role !== 'owner' && !isSameSchool(actor.school_id, opponent.school_id))) {
+      res.status(400).json({ error: 'Select a valid classmate from your school to challenge.' });
       return;
     }
     const pool =
@@ -5456,8 +6014,8 @@ async function startServer(): Promise<void> {
     const actor = req.authUser!;
     const opponentId = String(req.body?.opponent_id || '');
     const opponent = db.users.find((u) => u.id === opponentId && u.role === 'student');
-    if (!opponent || opponent.id === actor.id) {
-      res.status(400).json({ error: 'Select a valid classmate.' });
+    if (!opponent || opponent.id === actor.id || (actor.role !== 'owner' && !isSameSchool(actor.school_id, opponent.school_id))) {
+      res.status(400).json({ error: 'Select a valid classmate from your school.' });
       return;
     }
     const pool =
@@ -5572,33 +6130,45 @@ async function startServer(): Promise<void> {
   });
 
   // --- CERTIFICATES (YEAR-GROUP TOP-3 WITH SHARED TIES) ---
+  function getCertificateSchoolId(c: { school_id?: string | null; student_id: string; school_name: string }): string | null {
+    if (c.school_id) return c.school_id;
+    const db = getDb();
+    const st = db.users.find((u) => u.id === c.student_id);
+    if (st?.school_id) return st.school_id;
+    const sch = db.schools.find((s) => s.name === c.school_name);
+    return sch?.id ?? null;
+  }
+
   app.get('/api/certificates', requireAuth, (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
     let list = db.certificates;
     if (actor.role !== 'owner') {
       list = list.filter((c) => {
-        if (c.awarded_by === actor.id) return true;
+        const certSchoolId = getCertificateSchoolId(c);
+        if (!isSameSchool(actor.school_id, certSchoolId)) return false;
         if (actor.role === 'student') {
-          if (c.student_id === actor.id) return true;
-          return !actor.school_name || c.school_name === actor.school_name;
+          return true;
         }
         if (actor.role === 'parent') {
-          if (actor.child_ids?.includes(c.student_id)) return true;
-          return !actor.school_name || c.school_name === actor.school_name;
+          return true;
         }
-        const st = db.users.find((u) => u.id === c.student_id);
-        if (st && st.role === 'student') return canAccessStudent(actor, st);
-        return !actor.school_name || c.school_name === actor.school_name;
+        if (actor.role === 'teacher') {
+          if (c.awarded_by === actor.id) return true;
+          const st = db.users.find((u) => u.id === c.student_id && u.role === 'student');
+          return Boolean(st && canAccessStudent(actor, st));
+        }
+        return true;
       });
     }
     const enriched = list.map((c) => {
       const student = db.users.find((u) => u.id === c.student_id);
       const school =
-        db.schools.find((s) => s.id === student?.school_id) ||
+        db.schools.find((s) => s.id === (c.school_id ?? student?.school_id)) ||
         db.schools.find((s) => s.name === c.school_name);
       return {
         ...c,
+        school_id: c.school_id ?? student?.school_id ?? school?.id ?? null,
         year_group: c.year_group || (student ? resolveUserYearGroup(student) : null),
         score: c.score ?? student?.score ?? 0,
         school_logo_url: school?.logo_url ?? null,
@@ -5613,29 +6183,31 @@ async function startServer(): Promise<void> {
     const students = db.users.filter(
       (u) =>
         u.role === 'student' &&
-        (actor.role === 'owner' || !actor.school_id || !u.school_id || u.school_id === actor.school_id),
+        (actor.role === 'owner' || isSameSchool(actor.school_id, u.school_id)),
     );
 
     if (students.length === 0) {
-      res.json({ created: 0, certificates: db.certificates });
+      res.json({ created: 0, certificates: [] });
       return;
     }
     const now = new Date();
     const weekEnd = now.toISOString().slice(0, 10);
     const weekStart = new Date(now.getTime() - 7 * 86400000).toISOString().slice(0, 10);
 
-    // Group separately by Year Group so each Year Group has its own Top 3 (including all tied students)
-    const buckets = new Map<string, StoredUser[]>();
+    // Group separately by School AND Year Group so each school's Year Group has its own Top 3 (including ties)
+    const buckets = new Map<string, { schoolId: string | null; ygName: string; list: StoredUser[] }>();
     for (const st of students) {
-      const ygKey = resolveUserYearGroup(st) || 'General';
-      const arr = buckets.get(ygKey) || [];
-      arr.push(st);
-      buckets.set(ygKey, arr);
+      const ygName = resolveUserYearGroup(st) || 'General';
+      const schoolKey = st.school_id || 'default';
+      const bucketKey = `${schoolKey}::${ygName.toLowerCase()}`;
+      const existingBucket = buckets.get(bucketKey) || { schoolId: st.school_id ?? null, ygName, list: [] };
+      existingBucket.list.push(st);
+      buckets.set(bucketKey, existingBucket);
     }
 
     let created = 0;
-    for (const [ygName, groupStudents] of buckets.entries()) {
-      const sorted = [...groupStudents].sort(
+    for (const bucket of buckets.values()) {
+      const sorted = [...bucket.list].sort(
         (a, b) => (b.score || 0) - (a.score || 0) || (b.questions_solved || 0) - (a.questions_solved || 0),
       );
 
@@ -5661,8 +6233,9 @@ async function startServer(): Promise<void> {
             week_end: weekEnd,
             student_id: st.id,
             student_name: st.full_name,
+            school_id: st.school_id ?? bucket.schoolId ?? null,
             school_name: st.school_name || 'Campfire',
-            year_group: ygName,
+            year_group: bucket.ygName,
             rank,
             score: st.score || 0,
             questions_solved: st.questions_solved || 0,
@@ -5675,7 +6248,11 @@ async function startServer(): Promise<void> {
 
     saveDb();
     broadcastEvent('certificates:updated', { created });
-    res.json({ created, certificates: db.certificates });
+    const visibleAfter =
+      actor.role === 'owner'
+        ? db.certificates
+        : db.certificates.filter((c) => isSameSchool(actor.school_id, getCertificateSchoolId(c)));
+    res.json({ created, certificates: visibleAfter });
   });
 
   app.post('/api/certificates/issue', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -5722,6 +6299,7 @@ async function startServer(): Promise<void> {
         week_end: awardDate,
         student_id: student.id,
         student_name: student.full_name,
+        school_id: student.school_id ?? actor.school_id ?? null,
         school_name: student.school_name || 'Campfire',
         year_group: resolveUserYearGroup(student),
         rank: 0,
@@ -5744,6 +6322,10 @@ async function startServer(): Promise<void> {
     const cert = db.certificates.find((c) => c.id === req.params.id);
     if (!cert) {
       res.status(404).json({ error: 'Certificate not found.' });
+      return;
+    }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, getCertificateSchoolId(cert))) {
+      res.status(403).json({ error: 'You can only manage certificates in your school.' });
       return;
     }
     if (actor.role === 'teacher' && cert.awarded_by !== actor.id) {
@@ -5876,6 +6458,12 @@ async function startServer(): Promise<void> {
     return { ok: true, papers, standards_catalog, questions, scores };
   }
 
+  function getAssessmentSchoolId(a: { school_id?: string | null; teacher_id: string }): string | null {
+    if (a.school_id) return a.school_id;
+    const db = getDb();
+    return db.users.find((u) => u.id === a.teacher_id)?.school_id ?? null;
+  }
+
   app.get(
     '/api/standards-assessments',
     requireAuth,
@@ -5887,23 +6475,40 @@ async function startServer(): Promise<void> {
       if (actor.role === 'teacher') {
         const accessibleTeachers = getAccessibleTeacherIds(actor);
         const teacherSubjects = getTeacherSubjectIds(actor);
-        list = list.filter(
-          (a) =>
+        const teacherClassIds = getTeacherClassIds(actor);
+        list = list.filter((a) => {
+          if (!isSameSchool(actor.school_id, getAssessmentSchoolId(a))) return false;
+          if (a.class_id && !teacherClassIds.has(a.class_id)) return false;
+          return (
             accessibleTeachers.has(a.teacher_id) ||
-            (a.subject_id && teacherSubjects.has(a.subject_id) && getHierarchyRank(actor) >= 1),
-        );
-      } else if (actor.role === 'admin' && actor.school_id) {
-        const schoolTeacherIds = new Set(db.users.filter((u) => u.school_id === actor.school_id).map((u) => u.id));
-        list = list.filter((a) => schoolTeacherIds.has(a.teacher_id));
+            (Boolean(a.subject_id) && teacherSubjects.has(a.subject_id!) && getHierarchyRank(actor) >= 1 && !a.class_id)
+          );
+        });
+      } else if (actor.role === 'admin') {
+        list = list.filter((a) => isSameSchool(actor.school_id, getAssessmentSchoolId(a)));
       }
 
       const assessments = list
-        .map((a) => ({
-          ...a,
-          teacher_name: db.users.find((u) => u.id === a.teacher_id)?.full_name || 'Teacher',
-          subject_name: a.subject_id ? db.subjects.find((s) => s.id === a.subject_id)?.name || '' : '',
-          class_name: a.class_id ? db.classes.find((c) => c.id === a.class_id)?.name || '' : 'All Students',
-        }))
+        .map((a) => {
+          const filteredScores: Record<string, Record<string, number | null>> = {};
+          for (const [studentId, qMap] of Object.entries(a.scores || {})) {
+            if (actor.role === 'owner') {
+              filteredScores[studentId] = qMap;
+            } else {
+              const st = db.users.find((u) => u.id === studentId && u.role === 'student');
+              if (st && canAccessStudent(actor, st)) {
+                filteredScores[studentId] = qMap;
+              }
+            }
+          }
+          return {
+            ...a,
+            scores: filteredScores,
+            teacher_name: db.users.find((u) => u.id === a.teacher_id)?.full_name || 'Teacher',
+            subject_name: a.subject_id ? db.subjects.find((s) => s.id === a.subject_id)?.name || '' : '',
+            class_name: a.class_id ? db.classes.find((c) => c.id === a.class_id)?.name || '' : 'All Students',
+          };
+        })
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 
       res.json({ assessments });
@@ -5923,9 +6528,21 @@ async function startServer(): Promise<void> {
         return;
       }
       const subjectId = req.body?.subject_id ? String(req.body.subject_id) : null;
-      if (actor.role === 'teacher' && subjectId && !getTeacherSubjectIds(actor).has(subjectId)) {
-        res.status(403).json({ error: 'Teachers can only create assessments for their assigned subjects.' });
+      const classId = req.body?.class_id ? String(req.body.class_id) : null;
+      const cls = classId ? db.classes.find((c) => c.id === classId) : null;
+      if (classId && (!cls || (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id)))) {
+        res.status(403).json({ error: 'Selected class does not belong to your school.' });
         return;
+      }
+      if (actor.role === 'teacher') {
+        if (subjectId && !getTeacherSubjectIds(actor).has(subjectId)) {
+          res.status(403).json({ error: 'Teachers can only create assessments for their assigned subjects.' });
+          return;
+        }
+        if (cls && !getTeacherClassIds(actor).has(cls.id)) {
+          res.status(403).json({ error: 'Teachers can only create assessments for their own classes.' });
+          return;
+        }
       }
       const parsed = sanitizeAssessmentPayload(
         req.body?.questions,
@@ -5947,9 +6564,10 @@ async function startServer(): Promise<void> {
       const record = {
         id: `sa-${crypto.randomUUID()}`,
         teacher_id: actor.id,
+        school_id: actor.school_id ?? cls?.school_id ?? null,
         title,
         subject_id: subjectId,
-        class_id: req.body?.class_id ? String(req.body.class_id) : null,
+        class_id: classId,
         assessment_date: assessmentDate,
         source_quiz_id: req.body?.source_quiz_id ? String(req.body.source_quiz_id) : null,
         papers: parsed.papers,
@@ -5977,6 +6595,10 @@ async function startServer(): Promise<void> {
         res.status(404).json({ error: 'Data analysis assessment not found.' });
         return;
       }
+      if (actor.role !== 'owner' && !isSameSchool(actor.school_id, getAssessmentSchoolId(existing))) {
+        res.status(403).json({ error: 'You can only manage assessments in your school.' });
+        return;
+      }
       if (actor.role === 'teacher' && existing.teacher_id !== actor.id) {
         res.status(403).json({ error: 'You can view staff assessments, but only edit your own.' });
         return;
@@ -5994,6 +6616,23 @@ async function startServer(): Promise<void> {
             ? String(req.body.subject_id)
             : null
           : existing.subject_id ?? null;
+      const nextClassId =
+        req.body?.class_id !== undefined
+          ? req.body.class_id
+            ? String(req.body.class_id)
+            : null
+          : existing.class_id ?? null;
+      if (nextClassId) {
+        const cls = db.classes.find((c) => c.id === nextClassId);
+        if (!cls || (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id))) {
+          res.status(403).json({ error: 'Selected class does not belong to your school.' });
+          return;
+        }
+        if (actor.role === 'teacher' && !getTeacherClassIds(actor).has(cls.id)) {
+          res.status(403).json({ error: 'Teachers can only assign assessments to their own classes.' });
+          return;
+        }
+      }
       if (actor.role === 'teacher' && subjectId && !getTeacherSubjectIds(actor).has(subjectId)) {
         res.status(403).json({ error: 'Teachers can only assign subjects they teach.' });
         return;
@@ -6013,9 +6652,8 @@ async function startServer(): Promise<void> {
 
       existing.title = title;
       existing.subject_id = subjectId;
-      if (req.body?.class_id !== undefined) {
-        existing.class_id = req.body.class_id ? String(req.body.class_id) : null;
-      }
+      existing.class_id = nextClassId;
+      if (!existing.school_id && actor.school_id) existing.school_id = actor.school_id;
       if (req.body?.assessment_date && /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.assessment_date))) {
         existing.assessment_date = String(req.body.assessment_date);
       }
@@ -6040,6 +6678,10 @@ async function startServer(): Promise<void> {
       const existing = db.standard_assessments.find((a) => a.id === req.params.id);
       if (!existing) {
         res.status(404).json({ error: 'Data analysis assessment not found.' });
+        return;
+      }
+      if (actor.role !== 'owner' && !isSameSchool(actor.school_id, getAssessmentSchoolId(existing))) {
+        res.status(403).json({ error: 'You can only delete assessments belonging to your school.' });
         return;
       }
       if (actor.role === 'teacher' && existing.teacher_id !== actor.id) {
@@ -6068,14 +6710,10 @@ async function startServer(): Promise<void> {
       const supervised = getSupervisedStaffIds(actor);
 
       let list = db.tasks || [];
-      if (actor.role === 'admin' && actor.school_id) {
+      if (actor.role === 'admin') {
         list = list.filter((t) => {
           const assignee = db.users.find((u) => u.id === t.assigned_to);
-          const creator = db.users.find((u) => u.id === t.created_by);
-          return (
-            assignee?.school_id === actor.school_id ||
-            creator?.school_id === actor.school_id
-          );
+          return isSameSchool(actor.school_id, t.school_id ?? assignee?.school_id);
         });
       } else if (actor.role === 'teacher') {
         list = list.filter(
@@ -6204,11 +6842,10 @@ async function startServer(): Promise<void> {
       }
 
       const supervised = getSupervisedStaffIds(actor);
+      const taskSchoolId = task.school_id ?? db.users.find((u) => u.id === task.assigned_to)?.school_id ?? null;
       const isManager =
         actor.role === 'owner' ||
-        (actor.role === 'admin' &&
-          (!actor.school_id ||
-            db.users.find((u) => u.id === task.assigned_to)?.school_id === actor.school_id)) ||
+        (actor.role === 'admin' && isSameSchool(actor.school_id, taskSchoolId)) ||
         task.created_by === actor.id ||
         supervised.has(task.assigned_to);
       const isAssignee = task.assigned_to === actor.id;
@@ -6272,7 +6909,7 @@ async function startServer(): Promise<void> {
           u.id === task.assigned_to ||
           u.id === task.created_by ||
           u.role === 'owner' ||
-          (u.role === 'admin' && (!u.school_id || u.school_id === assigneeUser?.school_id)),
+          (u.role === 'admin' && isSameSchool(u.school_id, assigneeUser?.school_id)),
       );
 
       res.json({ task });
@@ -6293,9 +6930,10 @@ async function startServer(): Promise<void> {
       }
 
       const assigneeUser = db.users.find((u) => u.id === task.assigned_to);
+      const taskSchoolId = task.school_id ?? assigneeUser?.school_id ?? null;
       const canDelete =
         actor.role === 'owner' ||
-        (actor.role === 'admin' && (!actor.school_id || assigneeUser?.school_id === actor.school_id)) ||
+        (actor.role === 'admin' && isSameSchool(actor.school_id, taskSchoolId)) ||
         task.created_by === actor.id;
       if (!canDelete) {
         res.status(403).json({ error: 'Only the requester, School Admin, or Owner can delete this task.' });
@@ -6312,7 +6950,7 @@ async function startServer(): Promise<void> {
           u.id === task.assigned_to ||
           u.id === task.created_by ||
           u.role === 'owner' ||
-          (u.role === 'admin' && (!u.school_id || u.school_id === assigneeUser?.school_id)),
+          (u.role === 'admin' && isSameSchool(u.school_id, assigneeUser?.school_id)),
       );
 
       res.json({ ok: true });

@@ -8,7 +8,9 @@ export interface RankedStudent extends UserProfile {
   tied: boolean;
 }
 
-export function assignPlaces(list: UserProfile[]): RankedStudent[] {
+export function assignPlaces<T extends { score: number; questions_solved: number }>(
+  list: T[],
+): Array<T & { rank: number; tied: boolean }> {
   const sorted = [...list].sort(
     (a, b) => (b.score || 0) - (a.score || 0) || (b.questions_solved || 0) - (a.questions_solved || 0),
   );

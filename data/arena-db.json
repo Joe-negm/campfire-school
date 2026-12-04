@@ -1,85 +1,533 @@
 {
   "schools": [
     {
-      "id": "sch-oakridge",
-      "name": "Oakridge International Academy",
-      "district": "North Campus",
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "id": "sch-3d6be049-b782-448d-a2bf-c2685e135deb",
+      "name": "Eastlands International School",
+      "district": "El Shorouk/ Cairo",
+      "created_at": "2026-12-03T04:36:20.562Z"
     },
     {
-      "id": "sch-sunrise",
-      "name": "Sunrise Cambridge School",
-      "district": "Central District",
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "name": "Private",
+      "created_at": "2026-12-04T09:53:11.661Z"
+    },
+    {
+      "id": "sch-2974d38a-c3cf-43f4-9e46-41e423cb5546",
+      "name": "Isolate Academy Alpha",
+      "created_at": "2026-12-04T10:40:24.819Z"
+    },
+    {
+      "id": "sch-cd98028a-9169-4b3b-a943-a74724a3b837",
+      "name": "Isolate Academy Beta",
+      "created_at": "2026-12-04T10:40:24.948Z"
+    },
+    {
+      "id": "sch-3915e058-4054-4cb9-8e2e-465b570a6790",
+      "name": "Isolate Academy Alpha 1796380948227",
+      "created_at": "2026-12-04T10:42:28.351Z"
+    },
+    {
+      "id": "sch-acd0aff7-04f6-42db-b662-46493e04cf94",
+      "name": "Isolate Academy Beta 1796380948227",
+      "created_at": "2026-12-04T10:42:28.494Z"
+    },
+    {
+      "id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
+      "name": "Isolate Academy Alpha 1796380977970",
+      "created_at": "2026-12-04T10:42:58.113Z"
+    },
+    {
+      "id": "sch-99f05ae2-63ce-45c9-8ba7-13329c6a72e7",
+      "name": "Isolate Academy Beta 1796380977970",
+      "created_at": "2026-12-04T10:42:58.249Z"
     }
   ],
   "classes": [
     {
-      "id": "cls-stage5-alpha",
-      "name": "Stage 5 Alpha",
-      "stage": "Primary Stage 5",
-      "teacher_id": "system",
-      "school_id": "sch-oakridge",
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "id": "cls-ba3f246b-4143-43ef-9d17-4b49e7d8497f",
+      "name": "6A",
+      "stage": "Year 6",
+      "teacher_id": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "school_id": null,
+      "created_at": "2026-12-03T05:31:49.605Z"
     },
     {
-      "id": "cls-stage7-beta",
-      "name": "Stage 7 Beta",
-      "stage": "Lower Secondary Stage 7",
-      "teacher_id": "system",
-      "school_id": "sch-oakridge",
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "id": "cls-8281730f-1f9d-4ed5-b279-e2a7aa7fe703",
+      "name": "6C",
+      "stage": "Year 6",
+      "teacher_id": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "school_id": null,
+      "created_at": "2026-12-03T05:31:53.268Z"
+    },
+    {
+      "id": "cls-15ca905c-5dfd-4adc-86dd-5dcc30f84e5c",
+      "name": "Year 8 private",
+      "stage": "Lower secondary",
+      "year_group": "Lower Secondary Stage 8",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "created_at": "2026-12-04T09:53:54.195Z"
+    },
+    {
+      "id": "cls-0ad0c7f4-593d-45f5-921d-4d5cf181e7b5",
+      "name": "Alpha 5A",
+      "stage": "Primary Stage 5",
+      "year_group": "Year 5",
+      "teacher_id": "usr-cbb29636-6115-41bf-9dc1-9f8f0aa181ec",
+      "school_id": "sch-2974d38a-c3cf-43f4-9e46-41e423cb5546",
+      "created_at": "2026-12-04T10:40:25.003Z"
+    },
+    {
+      "id": "cls-f2d7556e-d74a-4a23-9b3a-1a9c763b07e6",
+      "name": "Alpha 6B",
+      "stage": "Primary Stage 6",
+      "year_group": "Year 6",
+      "teacher_id": "usr-545409c1-2497-4c45-a798-a061303a1a0d",
+      "school_id": "sch-2974d38a-c3cf-43f4-9e46-41e423cb5546",
+      "created_at": "2026-12-04T10:40:25.007Z"
+    },
+    {
+      "id": "cls-c72c11c5-ba45-4c5e-8387-7a854f0a15e2",
+      "name": "Beta 7C",
+      "stage": "Secondary Year 7",
+      "year_group": "Year 7",
+      "teacher_id": "usr-05775903-a7b2-464d-bdbd-c7748ba9aea6",
+      "school_id": "sch-cd98028a-9169-4b3b-a943-a74724a3b837",
+      "created_at": "2026-12-04T10:40:25.012Z"
+    },
+    {
+      "id": "cls-adf3122f-cc3e-4af6-8302-13f0992f5b1a",
+      "name": "Alpha 5A",
+      "stage": "Primary Stage 5",
+      "year_group": "Year 5",
+      "teacher_id": "usr-50423b79-b2df-4ffd-8498-3079ec30a4ba",
+      "school_id": "sch-3915e058-4054-4cb9-8e2e-465b570a6790",
+      "created_at": "2026-12-04T10:42:28.621Z"
+    },
+    {
+      "id": "cls-e6659fe6-cc6c-41ce-b6d0-a03bd22f6f68",
+      "name": "Alpha 6B",
+      "stage": "Primary Stage 6",
+      "year_group": "Year 6",
+      "teacher_id": "usr-536df23b-bc14-47be-892f-fcd266ca143f",
+      "school_id": "sch-3915e058-4054-4cb9-8e2e-465b570a6790",
+      "created_at": "2026-12-04T10:42:28.653Z"
+    },
+    {
+      "id": "cls-18aff258-f896-47d0-aea2-8375a49bccfe",
+      "name": "Beta 7C",
+      "stage": "Secondary Year 7",
+      "year_group": "Year 7",
+      "teacher_id": "usr-d1e9ac45-8289-491c-9fb2-4f34f516f808",
+      "school_id": "sch-acd0aff7-04f6-42db-b662-46493e04cf94",
+      "created_at": "2026-12-04T10:42:28.811Z"
+    },
+    {
+      "id": "cls-c801f3b7-d67d-4651-b592-3d61e8de152d",
+      "name": "Alpha 5A",
+      "stage": "Primary Stage 5",
+      "year_group": "Year 5",
+      "teacher_id": "usr-8b1c39da-97b3-4998-bd39-5fa5a9eb8bbf",
+      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
+      "created_at": "2026-12-04T10:42:58.344Z"
+    },
+    {
+      "id": "cls-b9e5ac5f-7392-487f-9a24-066255cbd603",
+      "name": "Alpha 6B",
+      "stage": "Primary Stage 6",
+      "year_group": "Year 6",
+      "teacher_id": "usr-328a275e-2b79-45a3-b23b-46b89a2b3f0a",
+      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
+      "created_at": "2026-12-04T10:42:58.362Z"
+    },
+    {
+      "id": "cls-6d182e7a-2230-4da4-971a-a897bb7874d6",
+      "name": "Beta 7C",
+      "stage": "Secondary Year 7",
+      "year_group": "Year 7",
+      "teacher_id": "usr-2e4026a6-0d74-421f-92f8-6c217757e172",
+      "school_id": "sch-99f05ae2-63ce-45c9-8ba7-13329c6a72e7",
+      "created_at": "2026-12-04T10:42:58.542Z"
     }
   ],
   "departments": [
     {
-      "id": "dept-stem",
-      "name": "STEM Department",
-      "description": "Mathematics, Science, and Computing faculty.",
-      "school_id": "sch-oakridge",
+      "id": "dept-2a0a96a2-1b4e-4c7e-b0e1-7f412a0e6910",
+      "name": "KS3",
+      "description": "",
+      "school_id": null,
       "head_user_id": null,
-      "staff_ids": [],
-      "created_at": "2026-12-02T17:48:07.029Z"
-    },
-    {
-      "id": "dept-humanities",
-      "name": "Languages & Humanities",
-      "description": "English, Literature, and Humanities faculty.",
-      "school_id": "sch-oakridge",
-      "head_user_id": null,
-      "staff_ids": [],
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "staff_ids": [
+        "usr-0f6903ee-f95e-4dd6-ba8b-c7bca7ea8247",
+        "usr-91a95557-3e17-40a2-8ecb-206c973e1df5"
+      ],
+      "subject_ids": [],
+      "created_at": "2026-12-03T04:38:01.661Z"
     }
   ],
-  "users": [],
+  "users": [
+    {
+      "id": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "role": "owner",
+      "full_name": "Platform Owner",
+      "email": "mr.youssef.negm@gmail.com",
+      "password_salt": "f98676d69fabcb3aeb0aa13a12c84648",
+      "password_hash": "4cdc455ceedd95798bdf02d1b8e7ae1b266b112378b174db77c53ec5cbb3e3245be9924f68edaa34f1db2708d519d697c79c402d8d29573859033e5e2f12951b",
+      "school_id": null,
+      "school_name": "Platform Owner",
+      "score": 0,
+      "questions_solved": 0,
+      "subscription_waived": true,
+      "created_at": "2026-12-03T04:35:44.312Z"
+    },
+    {
+      "id": "usr-0f6903ee-f95e-4dd6-ba8b-c7bca7ea8247",
+      "role": "teacher",
+      "full_name": "Youssef",
+      "email": "youssefnegm95@gmail.com",
+      "password_salt": "0156c05469acc8ae5ac09d4afb42a1d9",
+      "password_hash": "f5b1ab9a83bc8b073d1e4a277986ee486466a3fb29a8ceac2b63ba87ad1f867d41fa43695b1bdd4463a0bd5dbb12bc94756a1d442af7595385610b4934b77e24",
+      "school_id": "sch-3d6be049-b782-448d-a2bf-c2685e135deb",
+      "school_name": "Eastlands International School",
+      "teacher_id": null,
+      "class_id": null,
+      "department_id": "dept-2a0a96a2-1b4e-4c7e-b0e1-7f412a0e6910",
+      "staff_title": "Subject Teacher",
+      "subject_ids": [
+        "sub-math"
+      ],
+      "child_ids": [],
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-02T04:38:19.407Z",
+      "subscription_waived": true,
+      "created_at": "2026-12-03T04:38:19.407Z"
+    },
+    {
+      "id": "usr-91a95557-3e17-40a2-8ecb-206c973e1df5",
+      "role": "teacher",
+      "full_name": "Dr.Shaymaa",
+      "email": "dr.shaymaa.abuzaid@gmail.com",
+      "password_salt": "6a38705ed623153ef09c7d177ba167e7",
+      "password_hash": "e98463448343152ad3eac813945a02fd254040465ebd0c4f55b4f8f2149cf55e66c633f93ec88a9de8e418d15bdb84381e0c674bf02d45e93d1517cfbc124ab2",
+      "school_id": "sch-3d6be049-b782-448d-a2bf-c2685e135deb",
+      "school_name": "Eastlands International School",
+      "teacher_id": null,
+      "class_id": null,
+      "department_id": "dept-2a0a96a2-1b4e-4c7e-b0e1-7f412a0e6910",
+      "staff_title": "Head of Subject",
+      "subject_ids": [
+        "sub-math"
+      ],
+      "child_ids": [],
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-02T04:39:28.504Z",
+      "subscription_waived": true,
+      "created_at": "2026-12-03T04:39:28.504Z"
+    },
+    {
+      "id": "usr-9281ec48-c0a9-402f-8751-8323f77affe0",
+      "role": "student",
+      "full_name": "Youssef Ashraf Negm",
+      "username": "joe",
+      "password_salt": "cff7425585d4d72577734b0e39e1567a",
+      "password_hash": "1223a86afc9b577e816caf8931f0dac8ffe5938e68dffaf305ee11a910b4a46dd26d66441381e974a63b8c3b0fa9206ede42de96e5f1ff5de12174c4be76f3ca",
+      "school_id": null,
+      "school_name": "Platform Owner",
+      "teacher_id": "usr-0f6903ee-f95e-4dd6-ba8b-c7bca7ea8247",
+      "class_id": "cls-ba3f246b-4143-43ef-9d17-4b49e7d8497f",
+      "department_id": null,
+      "child_ids": [],
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": null,
+      "subscription_waived": false,
+      "created_at": "2026-12-03T05:32:21.182Z"
+    },
+    {
+      "id": "usr-869c8f4a-71e6-486c-becb-20ba521b1ecf",
+      "role": "owner",
+      "full_name": "Platform Owner",
+      "email": "youssefnegm95@gmail.com",
+      "password_salt": "a1f4fc3a9331f0af57944456fdfcab36",
+      "password_hash": "953f3605f2e0d88e653f1d6ec2581e602d8b2e30c1857cbc41b3ab0d7b2baff9352927ba36036a9f48b23f12d3b38285751c71efddc0ef0179b5a3cbf4a9ba92",
+      "school_id": null,
+      "school_name": "Platform Owner",
+      "score": 0,
+      "questions_solved": 0,
+      "subscription_waived": true,
+      "created_at": "2026-12-03T08:14:36.861Z"
+    },
+    {
+      "id": "usr-1ea0bd4a-adc4-47d2-b85e-37a4f337e8ae",
+      "role": "parent",
+      "full_name": "Mahmoud",
+      "email": "gfetfdktwf@jgwleyfdlwy",
+      "password_salt": "4f9a994b69daf30b4666cb18b6075397",
+      "password_hash": "40649f055dc22009ecd718bee21718b0277d7fc84b7f022f9a06a16ab2eed96a962151c8a7f91a7621d9423185a29ebc8be3e8b5bde57481dee8727f6fb61aa2",
+      "school_id": null,
+      "school_name": "Platform Owner",
+      "child_ids": [
+        "usr-9281ec48-c0a9-402f-8751-8323f77affe0"
+      ],
+      "score": 0,
+      "questions_solved": 0,
+      "created_at": "2026-12-03T08:19:05.255Z"
+    },
+    {
+      "id": "usr-52bfa3ea-7845-4156-9d36-b638e2328842",
+      "role": "owner",
+      "full_name": "Platform Owner",
+      "email": "youssef@private.com",
+      "password_salt": "7bf9c81cd9912c50c7731e51e2d86ab2",
+      "password_hash": "108ae531450806d4627127e1845a38bd14772e20886116c60fc4f4a9f67afe2f969efee86979df686403180f64015a893bbb86f79056ebd162c32aaefaf76442",
+      "school_id": null,
+      "school_name": "Platform Owner",
+      "score": 0,
+      "questions_solved": 0,
+      "subscription_waived": true,
+      "created_at": "2026-12-04T09:45:39.589Z"
+    },
+    {
+      "id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "role": "teacher",
+      "full_name": "Youssef Ashraf Negm",
+      "email": "youssef@pri.com",
+      "password_salt": "d6d55d6376a7e12bb669004689961903",
+      "password_hash": "8235683b4580f1eddf71231444df7754013ae868f6ff74aad102ec699d301ae21c72b07babf5710947975c888592c9e1879a8c2297e5b199f02389bf0afd0aa0",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "school_name": "Private",
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-03T09:53:11.773Z",
+      "subscription_waived": false,
+      "created_at": "2026-12-04T09:53:11.773Z"
+    },
+    {
+      "id": "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
+      "role": "student",
+      "full_name": "Begad",
+      "username": "begadeels",
+      "password_salt": "6601204d14d985fbf168c02373a86a55",
+      "password_hash": "f038aeec7bc3006593e245f624d3a9d4485432e88362106f9677b784ca398e98068734e0d4f9221fce896aaedfa071b29f82732bd96946e81617df614aa983b2",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "school_name": "Private",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "class_id": "cls-15ca905c-5dfd-4adc-86dd-5dcc30f84e5c",
+      "year_group": "Lower Secondary Stage 8",
+      "department_id": null,
+      "child_ids": [],
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": null,
+      "subscription_waived": false,
+      "created_at": "2026-12-04T09:54:25.964Z"
+    },
+    {
+      "id": "usr-cbb29636-6115-41bf-9dc1-9f8f0aa181ec",
+      "role": "teacher",
+      "full_name": "Teacher One Alpha",
+      "email": "t1-alpha@example.com",
+      "password_salt": "26cbef7c45375f6706db1a308fccffd7",
+      "password_hash": "d3d0e4acb9d73a6e8acc59ead915480f5463dcc9ef226056e08209a96aa37216b2a46d998e0204d48b72d60d6377640321d7ef76d48698dc1e30a7d2b4d7239a",
+      "school_id": "sch-2974d38a-c3cf-43f4-9e46-41e423cb5546",
+      "school_name": "Isolate Academy Alpha",
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-03T10:40:24.879Z",
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:40:24.879Z"
+    },
+    {
+      "id": "usr-545409c1-2497-4c45-a798-a061303a1a0d",
+      "role": "teacher",
+      "full_name": "Teacher Two Alpha",
+      "email": "t2-alpha@example.com",
+      "password_salt": "217e0c09fb8ec59246da97e8c49ec09a",
+      "password_hash": "1acba9f24fdd8dbaf92c790e0416c51e3b92fad3d896bb7101101fe63c1bc739bb03c20b3e72efb1d938d3bdc02ebcefdb0b9215b6aaab70bee90497220bbbf2",
+      "school_id": "sch-2974d38a-c3cf-43f4-9e46-41e423cb5546",
+      "school_name": "Isolate Academy Alpha",
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-03T10:40:24.942Z",
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:40:24.942Z"
+    },
+    {
+      "id": "usr-05775903-a7b2-464d-bdbd-c7748ba9aea6",
+      "role": "teacher",
+      "full_name": "Teacher One Beta",
+      "email": "t1-beta@example.com",
+      "password_salt": "f20e221f018cdff4ad69590b540d604a",
+      "password_hash": "359fc7caa1156eb40238e087f3e6f87c23297ff444b4da9c6a2d9553e841d630e35e9e2d322451bcd50f767802a375264d75d7b8e4d81317c5840471a3c819d8",
+      "school_id": "sch-cd98028a-9169-4b3b-a943-a74724a3b837",
+      "school_name": "Isolate Academy Beta",
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-03T10:40:24.992Z",
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:40:24.992Z"
+    },
+    {
+      "id": "usr-50423b79-b2df-4ffd-8498-3079ec30a4ba",
+      "role": "teacher",
+      "full_name": "Teacher One Alpha",
+      "email": "t1-alpha-1796380948227@example.com",
+      "password_salt": "ab22a5bee42b8c49968201ef7b785ff8",
+      "password_hash": "584f5e63ca5d338ecd4acf8bd2bc2ae4a74407dfac9bc62c9f629b689fc1797aeb2d52038e61bc7872910ce2d752b363a349773c7fdbb5bf3deed88ff769435a",
+      "school_id": "sch-3915e058-4054-4cb9-8e2e-465b570a6790",
+      "school_name": "Isolate Academy Alpha 1796380948227",
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-03T10:42:28.419Z",
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:42:28.419Z"
+    },
+    {
+      "id": "usr-536df23b-bc14-47be-892f-fcd266ca143f",
+      "role": "teacher",
+      "full_name": "Teacher Two Alpha",
+      "email": "t2-alpha-1796380948227@example.com",
+      "password_salt": "86d6bb3bde5aba0e1bb239c9863a0aab",
+      "password_hash": "54a3c86fd7f8e51795fe57400c50853f0bfeb4c70269fd8c07c26eeeeea10f4641c3039d49d209f142d3abb77049fc51903337011a4a5c2f23093037055f9f20",
+      "school_id": "sch-3915e058-4054-4cb9-8e2e-465b570a6790",
+      "school_name": "Isolate Academy Alpha 1796380948227",
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-03T10:42:28.483Z",
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:42:28.483Z"
+    },
+    {
+      "id": "usr-d1e9ac45-8289-491c-9fb2-4f34f516f808",
+      "role": "teacher",
+      "full_name": "Teacher One Beta",
+      "email": "t1-beta-1796380948227@example.com",
+      "password_salt": "0f99ca7634659ad89a2d757fc88d2341",
+      "password_hash": "d9e065dad32711d916f0a705976c7ddb8876edfbd566790a770dab7d8df03a786b9ef72b1247dd0e9d4d3e901152619db384be89e542a5d256bbde8e185c59c3",
+      "school_id": "sch-acd0aff7-04f6-42db-b662-46493e04cf94",
+      "school_name": "Isolate Academy Beta 1796380948227",
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-03T10:42:28.542Z",
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:42:28.542Z"
+    },
+    {
+      "id": "usr-8b1c39da-97b3-4998-bd39-5fa5a9eb8bbf",
+      "role": "teacher",
+      "full_name": "Teacher One Alpha",
+      "email": "t1-alpha-1796380977970@example.com",
+      "password_salt": "7a8cdbb2eba5653695b4ae5b95b51ed7",
+      "password_hash": "9d3a4311e7c8c8e88223b646fb85982658a8fd27915e134b955673b3ee7863494dc5a42f6caa44bf98d63eea484a1ba484a499cf806e54a520173ed1c3cedb06",
+      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
+      "school_name": "Isolate Academy Alpha 1796380977970",
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-03T10:42:58.176Z",
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:42:58.176Z"
+    },
+    {
+      "id": "usr-328a275e-2b79-45a3-b23b-46b89a2b3f0a",
+      "role": "teacher",
+      "full_name": "Teacher Two Alpha",
+      "email": "t2-alpha-1796380977970@example.com",
+      "password_salt": "2ff58bcbc46f47b4a4c9a542b980d6d2",
+      "password_hash": "ed8f6a9775736155a799f183e73f2f69d48bab17ef34dd171e0b161836362460ceddabc5a5cf552f8f9fe2ca350e1e0725a5d3b8f0b14a0440285d0a1b687d4d",
+      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
+      "school_name": "Isolate Academy Alpha 1796380977970",
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-03T10:42:58.238Z",
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:42:58.238Z"
+    },
+    {
+      "id": "usr-2e4026a6-0d74-421f-92f8-6c217757e172",
+      "role": "teacher",
+      "full_name": "Teacher One Beta",
+      "email": "t1-beta-1796380977970@example.com",
+      "password_salt": "6275f958d5e293c5009efad10c5ac33d",
+      "password_hash": "28c68cf8a623e6fb43f337270a1ceef965966417f4073127ab51014f15e74ae4359df792c9486e314d6b8984ab748c0ca40e1f97f497dc14d9138c5b8305db43",
+      "school_id": "sch-99f05ae2-63ce-45c9-8ba7-13329c6a72e7",
+      "school_name": "Isolate Academy Beta 1796380977970",
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-03T10:42:58.298Z",
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:42:58.298Z"
+    },
+    {
+      "id": "usr-bd478f9b-3642-4e1c-8e3e-68394f57621b",
+      "role": "student",
+      "full_name": "Student Alpha One",
+      "username": "s1a_1796380977970",
+      "password_salt": "6ccae21ac873d97a043ad1f0c70aa97f",
+      "password_hash": "9796cc20c6f45a9a73b3f95dfb3654823c60b719fb00e3289d1e650dbe7cd52eae59decf8aef5a8531f5171ac80380adebd882aa2c535c2289f75f0f9d0c0262",
+      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
+      "school_name": "Isolate Academy Alpha 1796380977970",
+      "teacher_id": "usr-8b1c39da-97b3-4998-bd39-5fa5a9eb8bbf",
+      "class_id": "cls-c801f3b7-d67d-4651-b592-3d61e8de152d",
+      "year_group": "Year 5",
+      "department_id": null,
+      "child_ids": [],
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": null,
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:42:58.628Z"
+    },
+    {
+      "id": "usr-9c8b4f90-7704-4b23-89b4-67bdbd32aa2f",
+      "role": "student",
+      "full_name": "Student Alpha Two",
+      "username": "s2a_1796380977970",
+      "password_salt": "7c83bb00b7de9031deccdd631423dba7",
+      "password_hash": "fb2601760675eaaba6ae1a3481544b7cf040c06639901f8950b4829c2c60138ff97e17a53b04a5bc402f434fc48e98c3d5561cd4a2a5f99e1aa449eaec8bc171",
+      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
+      "school_name": "Isolate Academy Alpha 1796380977970",
+      "teacher_id": "usr-328a275e-2b79-45a3-b23b-46b89a2b3f0a",
+      "class_id": "cls-b9e5ac5f-7392-487f-9a24-066255cbd603",
+      "year_group": "Year 6",
+      "department_id": null,
+      "child_ids": [],
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": null,
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:42:58.695Z"
+    },
+    {
+      "id": "usr-6ca1ffcb-c307-4e82-98b3-431c75ecd4b8",
+      "role": "student",
+      "full_name": "Student Beta Three",
+      "username": "s1b_1796380977970",
+      "password_salt": "69e0aeaf85ea193e4852a283f0d0d57d",
+      "password_hash": "87219390cbeba38f2f2710d090db4f8a0b75d7fb4caddee8d437529c9ddc531e8439460f9140381a88f60dbf751aec87752f4bd478a586799f2e18610d812ca7",
+      "school_id": "sch-99f05ae2-63ce-45c9-8ba7-13329c6a72e7",
+      "school_name": "Isolate Academy Beta 1796380977970",
+      "teacher_id": "usr-2e4026a6-0d74-421f-92f8-6c217757e172",
+      "class_id": "cls-6d182e7a-2230-4da4-971a-a897bb7874d6",
+      "year_group": "Year 7",
+      "department_id": null,
+      "child_ids": [],
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": null,
+      "subscription_waived": false,
+      "created_at": "2026-12-04T10:42:58.773Z"
+    }
+  ],
   "subjects": [
     {
       "id": "sub-math",
       "name": "Mathematics",
       "icon": "📐",
       "description": "Number, geometry, measurement, algebra, and problem solving.",
-      "created_at": "2026-12-02T17:48:07.029Z"
-    },
-    {
-      "id": "sub-science",
-      "name": "Science",
-      "icon": "🔬",
-      "description": "Physics, chemistry, biology, and scientific enquiry.",
-      "created_at": "2026-12-02T17:48:07.029Z"
-    },
-    {
-      "id": "sub-english",
-      "name": "English",
-      "icon": "📖",
-      "description": "Reading comprehension, grammar, vocabulary, and writing.",
-      "created_at": "2026-12-02T17:48:07.029Z"
-    },
-    {
-      "id": "sub-computing",
-      "name": "Computing",
-      "icon": "💻",
-      "description": "Algorithms, logic, digital literacy, and programming.",
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "created_at": "2026-12-02T17:48:07.029Z",
+      "head_user_id": "usr-91a95557-3e17-40a2-8ecb-206c973e1df5"
     }
   ],
   "topics": [
@@ -122,22 +570,6 @@
       "icon": "🔢",
       "stage_group": "Lower Secondary Stages 7–9",
       "description": "Balance scale equations, linear sequences, and unknown variables."
-    },
-    {
-      "id": "top-forces",
-      "subject_id": "sub-science",
-      "name": "Forces & Motion",
-      "icon": "🧲",
-      "stage_group": "Primary & Lower Secondary",
-      "description": "Balanced and unbalanced forces, friction, gravity, and speed."
-    },
-    {
-      "id": "top-grammar",
-      "subject_id": "sub-english",
-      "name": "Grammar & Comprehension",
-      "icon": "✍️",
-      "stage_group": "Primary & Lower Secondary",
-      "description": "Sentence structure, parts of speech, and close reading."
     }
   ],
   "questions": [
@@ -350,7 +782,7 @@
       "id": "sch-tue-sci",
       "school_id": "sch-oakridge",
       "class_id": "cls-stage5-alpha",
-      "subject_id": "sub-science",
+      "subject_id": null,
       "teacher_id": null,
       "day_of_week": "Tuesday",
       "start_time": "09:30",
@@ -363,7 +795,7 @@
       "id": "sch-wed-eng",
       "school_id": "sch-oakridge",
       "class_id": "cls-stage5-alpha",
-      "subject_id": "sub-english",
+      "subject_id": null,
       "teacher_id": null,
       "day_of_week": "Wednesday",
       "start_time": "10:30",
@@ -376,7 +808,7 @@
       "id": "sch-thu-comp",
       "school_id": "sch-oakridge",
       "class_id": "cls-stage7-beta",
-      "subject_id": "sub-computing",
+      "subject_id": null,
       "teacher_id": null,
       "day_of_week": "Thursday",
       "start_time": "11:30",
@@ -430,13 +862,97 @@
   "lessons": [],
   "quizzes": [],
   "quiz_marks": [],
-  "posts": [],
+  "posts": [
+    {
+      "id": "pst-2dc51b0e-7593-474d-bfe3-68f5224312e5",
+      "author_id": "usr-8b1c39da-97b3-4998-bd39-5fa5a9eb8bbf",
+      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
+      "content": "Alpha School Post",
+      "image_url": null,
+      "reactions": {},
+      "created_at": "2026-12-04T10:42:59.048Z"
+    }
+  ],
   "messages": [],
   "challenges": [],
   "crossword_challenges": [],
   "certificates": [],
   "student_notes": [],
   "student_evaluations": [],
-  "deployed_games": [],
-  "question_assignments": []
+  "deployed_games": [
+    {
+      "id": "game-38dda8e3-1f3",
+      "title": "Math Cross word Puzzle",
+      "description": "",
+      "cover_image_url": "/uploads/game-cover-1796272629882-f55fb636df7e.jpeg",
+      "entry_url": "/games/game-38dda8e3-1f3/index.html",
+      "file_name": "maths_crossword_game (1).html",
+      "deployed_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_at": "2026-12-03T04:37:10.457Z"
+    }
+  ],
+  "question_assignments": [],
+  "quiz_submissions": [],
+  "standard_assessments": [],
+  "year_groups": [
+    {
+      "id": "yg-p4",
+      "school_id": null,
+      "name": "Primary Stage 4",
+      "created_by": "system",
+      "created_at": "2026-12-04T08:14:22.545Z"
+    },
+    {
+      "id": "yg-p5",
+      "school_id": null,
+      "name": "Primary Stage 5",
+      "created_by": "system",
+      "created_at": "2026-12-04T08:14:22.545Z"
+    },
+    {
+      "id": "yg-p6",
+      "school_id": null,
+      "name": "Primary Stage 6",
+      "created_by": "system",
+      "created_at": "2026-12-04T08:14:22.545Z"
+    },
+    {
+      "id": "yg-s7",
+      "school_id": null,
+      "name": "Lower Secondary Stage 7",
+      "created_by": "system",
+      "created_at": "2026-12-04T08:14:22.545Z"
+    },
+    {
+      "id": "yg-s8",
+      "school_id": null,
+      "name": "Lower Secondary Stage 8",
+      "created_by": "system",
+      "created_at": "2026-12-04T08:14:22.545Z"
+    },
+    {
+      "id": "yg-s9",
+      "school_id": null,
+      "name": "Lower Secondary Stage 9",
+      "created_by": "system",
+      "created_at": "2026-12-04T08:14:22.545Z"
+    },
+    {
+      "id": "yg-4dd3ca95-201f-4ceb-b7ce-33dd30140bdd",
+      "school_id": "sch-acd0aff7-04f6-42db-b662-46493e04cf94",
+      "name": "Beta Only Stage 1796380948227",
+      "created_by": "usr-d1e9ac45-8289-491c-9fb2-4f34f516f808",
+      "created_at": "2026-12-04T10:42:29.007Z"
+    },
+    {
+      "id": "yg-7a94a17f-897c-4fa9-b82d-6a8cf8545092",
+      "school_id": "sch-99f05ae2-63ce-45c9-8ba7-13329c6a72e7",
+      "name": "Beta Only Stage 1796380977970",
+      "created_by": "usr-2e4026a6-0d74-421f-92f8-6c217757e172",
+      "created_at": "2026-12-04T10:42:58.911Z"
+    }
+  ],
+  "tasks": [],
+  "chat_groups": [],
+  "group_messages": []
 }

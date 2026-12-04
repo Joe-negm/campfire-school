@@ -194,6 +194,7 @@ export interface StoredDatabase {
   quizzes: Array<{
     id: string;
     teacher_id: string;
+    school_id?: string | null;
     title: string;
     description?: string;
     max_mark: number;
@@ -245,6 +246,7 @@ export interface StoredDatabase {
   posts: Array<{
     id: string;
     author_id: string;
+    school_id?: string | null;
     target_year_group?: string | null;
     content: string | null;
     image_url: string | null;
@@ -310,6 +312,7 @@ export interface StoredDatabase {
     week_end: string;
     student_id: string;
     student_name: string;
+    school_id?: string | null;
     school_name: string;
     year_group?: string | null;
     rank: number;
@@ -359,6 +362,7 @@ export interface StoredDatabase {
   standard_assessments: Array<{
     id: string;
     teacher_id: string;
+    school_id?: string | null;
     title: string;
     subject_id?: string | null;
     class_id?: string | null;

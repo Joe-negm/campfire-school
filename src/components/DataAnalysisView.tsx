@@ -151,8 +151,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       .filter((u) => {
         if (u.role !== 'student') return false;
         if (currentUser.role === 'owner') return true;
-        if (currentUser.school_id && u.school_id && u.school_id !== currentUser.school_id) return false;
-        return true;
+        return (u.school_id ?? null) === (currentUser.school_id ?? null);
       })
       .sort((a, b) => a.full_name.localeCompare(b.full_name));
   }, [currentUser, users]);

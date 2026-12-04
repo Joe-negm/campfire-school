@@ -23,6 +23,19 @@ export interface UserProfile {
   created_at: string;
 }
 
+export interface LeaderboardStudent {
+  id: string;
+  role: 'student';
+  full_name: string;
+  avatar_url?: string | null;
+  school_id?: string | null;
+  school_name?: string;
+  class_id?: string | null;
+  year_group?: string | null;
+  score: number;
+  questions_solved: number;
+}
+
 export interface School {
   id: string;
   name: string;
@@ -238,6 +251,7 @@ export interface Quiz {
   id: string;
   teacher_id: string;
   teacher_name?: string;
+  school_id?: string | null;
   title: string;
   description?: string;
   max_mark: number;
@@ -291,6 +305,7 @@ export interface FeedMediaItem {
 export interface FeedPost {
   id: string;
   author_id: string;
+  school_id?: string | null;
   author_name: string;
   author_role: UserRole;
   author_avatar_url?: string | null;
@@ -372,6 +387,7 @@ export interface WeeklyCertificate {
   week_end: string;
   student_id: string;
   student_name: string;
+  school_id?: string | null;
   school_name: string;
   school_logo_url?: string | null;
   year_group?: string | null;
@@ -405,6 +421,7 @@ export interface StandardsAssessment {
   id: string;
   teacher_id: string;
   teacher_name?: string;
+  school_id?: string | null;
   title: string;
   subject_id?: string | null;
   subject_name?: string;

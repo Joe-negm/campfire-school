@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -158,46 +158,73 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   const [confirmBlankSubmit, setConfirmBlankSubmit] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
 
+  const studentAnswersRef = useRef<Record<string, string>>({});
+  const quizEndTimeRef = useRef<number | null>(null);
+  const autoSubmittedRef = useRef(false);
+
   const activeTakeQuiz = quizzes.find((q) => q.id === activeTakeQuizId) || null;
   const activeReviewQuiz = quizzes.find((q) => q.id === activeReviewQuizId) || null;
+  const activeTakeQuizRef = useRef<Quiz | null>(null);
+  activeTakeQuizRef.current = activeTakeQuiz;
+
+  useEffect(() => {
+    studentAnswersRef.current = studentAnswers;
+  }, [studentAnswers]);
 
   const submitStudentQuiz = useCallback(
-    async (quiz: Quiz) => {
+    async (quiz: Quiz, isAutoSubmit = false) => {
       setSubmittingQuiz(true);
       setConfirmBlankSubmit(false);
+      quizEndTimeRef.current = null;
       try {
         const res = await apiRequest<{ submission: QuizSubmission }>(`/api/quizzes/${quiz.id}/submit`, {
           method: 'POST',
-          body: JSON.stringify({ answers: studentAnswers }),
+          body: JSON.stringify({ answers: studentAnswersRef.current }),
         });
         onNotify(
-          `Quiz submitted! Score: ${res.submission.total_score} / ${res.submission.max_mark}`,
+          isAutoSubmit
+            ? `Time is up! Quiz submitted automatically. Score: ${res.submission.total_score} / ${res.submission.max_mark}`
+            : `Quiz submitted! Score: ${res.submission.total_score} / ${res.submission.max_mark}`,
           'success',
         );
         await loadQuizzes();
         setActiveTakeQuizId(null);
         setActiveReviewQuizId(quiz.id);
         setSecondsLeft(null);
+        autoSubmittedRef.current = false;
       } catch (err: any) {
         onNotify(err.message || 'Could not submit quiz.', 'error');
       } finally {
         setSubmittingQuiz(false);
       }
     },
-    [loadQuizzes, onNotify, studentAnswers],
+    [loadQuizzes, onNotify],
   );
 
   useEffect(() => {
-    if (!activeTakeQuiz || secondsLeft === null) return;
-    if (secondsLeft <= 0) {
-      submitStudentQuiz(activeTakeQuiz);
+    const quizId = activeTakeQuiz?.id;
+    const limitMin = activeTakeQuiz?.time_limit_min;
+    if (!quizId || !limitMin || limitMin <= 0) {
       return;
     }
-    const t = setTimeout(() => {
-      setSecondsLeft((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
-    }, 1000);
-    return () => clearTimeout(t);
-  }, [activeTakeQuiz, secondsLeft, submitStudentQuiz]);
+    if (!quizEndTimeRef.current) {
+      quizEndTimeRef.current = Date.now() + limitMin * 60 * 1000;
+    }
+    const tick = () => {
+      const endMs = quizEndTimeRef.current;
+      const targetQuiz = activeTakeQuizRef.current;
+      if (!endMs || !targetQuiz || targetQuiz.id !== quizId) return;
+      const remaining = Math.max(0, Math.ceil((endMs - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      if (remaining <= 0 && !autoSubmittedRef.current) {
+        autoSubmittedRef.current = true;
+        void submitStudentQuiz(targetQuiz, true);
+      }
+    };
+    tick();
+    const interval = window.setInterval(tick, 500);
+    return () => window.clearInterval(interval);
+  }, [activeTakeQuiz?.id, activeTakeQuiz?.time_limit_min, submitStudentQuiz]);
 
   // ==========================================
   // TEACHER / ADMIN / OWNER QUIZ MAKER STATE
@@ -227,7 +254,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   const [qClassId, setQClassId] = useState('');
   const [qYearGroup, setQYearGroup] = useState('');
   const [qTopicId, setQTopicId] = useState('');
-  const [qTimeLimit, setQTimeLimit] = useState('');
+  const [qTimeLimit, setQTimeLimit] = useState('15');
+  const [qHasTimer, setQHasTimer] = useState(false);
   const [qPublished, setQPublished] = useState(true);
   const [draftQuestions, setDraftQuestions] = useState<DraftQuizQuestion[]>([makeEmptyQuestion('mcq')]);
   const [uploadingKey, setUploadingKey] = useState<string | null>(null);
@@ -252,7 +280,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
       setQClassId('');
       setQYearGroup('');
       setQTopicId('');
-      setQTimeLimit('');
+      setQHasTimer(false);
+      setQTimeLimit('15');
       setQPublished(true);
       setDraftQuestions([makeEmptyQuestion('mcq')]);
       return;
@@ -264,7 +293,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
     setQClassId(quiz.class_id || '');
     setQYearGroup(quiz.target_year_group || '');
     setQTopicId(quiz.topic_id || '');
-    setQTimeLimit(quiz.time_limit_min ? String(quiz.time_limit_min) : '');
+    const hasTimer = Boolean(quiz.time_limit_min && quiz.time_limit_min > 0);
+    setQHasTimer(hasTimer);
+    setQTimeLimit(hasTimer ? String(quiz.time_limit_min) : '15');
     setQPublished(quiz.published !== false);
     setDraftQuestions(
       quiz.questions && quiz.questions.length > 0
@@ -303,6 +334,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  quizEndTimeRef.current = null;
+                  autoSubmittedRef.current = false;
                   setActiveTakeQuizId(null);
                   setSecondsLeft(null);
                   setConfirmBlankSubmit(false);
@@ -676,9 +709,13 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         </span>
                       ) : qz.time_limit_min ? (
                         <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
-                          <Clock className="h-3 w-3" /> {qz.time_limit_min} min
+                          <Clock className="h-3 w-3" /> {qz.time_limit_min} min timer
                         </span>
-                      ) : null}
+                      ) : (
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
+                          Untimed
+                        </span>
+                      )}
                     </div>
                     <h3 className="mt-1.5 text-lg font-bold text-slate-900">{qz.title}</h3>
                     {qz.description && (
@@ -703,10 +740,19 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setStudentAnswers({});
+                          const fresh: Record<string, string> = {};
+                          studentAnswersRef.current = fresh;
+                          setStudentAnswers(fresh);
                           setConfirmBlankSubmit(false);
+                          autoSubmittedRef.current = false;
+                          if (qz.time_limit_min && qz.time_limit_min > 0) {
+                            quizEndTimeRef.current = Date.now() + qz.time_limit_min * 60 * 1000;
+                            setSecondsLeft(qz.time_limit_min * 60);
+                          } else {
+                            quizEndTimeRef.current = null;
+                            setSecondsLeft(null);
+                          }
                           setActiveTakeQuizId(qz.id);
-                          setSecondsLeft(qz.time_limit_min ? qz.time_limit_min * 60 : null);
                         }}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
                       >
@@ -882,6 +928,16 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
       }
     }
 
+    let resolvedTimeLimit: number | null = null;
+    if (qHasTimer) {
+      const parsedMin = Number(qTimeLimit);
+      if (!Number.isFinite(parsedMin) || parsedMin < 1 || parsedMin > 180) {
+        onNotify('Enter a quiz timer between 1 and 180 minutes.', 'error');
+        return;
+      }
+      resolvedTimeLimit = Math.round(parsedMin);
+    }
+
     setSavingQuiz(true);
     try {
       const payload = {
@@ -891,7 +947,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         class_id: qClassId || null,
         target_year_group: qYearGroup || null,
         topic_id: qTopicId || null,
-        time_limit_min: qTimeLimit ? Number(qTimeLimit) : null,
+        time_limit_min: resolvedTimeLimit,
         published: qPublished,
         questions: formattedQuestions,
       };
@@ -1045,6 +1101,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       <p className="mt-1 text-xs text-slate-500 tabular-nums">
                         {qCount > 0 ? `${qCount} Qs · ` : ''}
                         {qz.max_mark} pts · {qz.quiz_date}
+                        {qCount > 0 ? (qz.time_limit_min ? ` · ⏱ ${qz.time_limit_min}m` : ' · Untimed') : ''}
                         {subCount > 0 ? ` · ${subCount} submitted` : ''}
                       </p>
                     </button>
@@ -1274,20 +1331,83 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Time Limit in Minutes (Optional)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={180}
-                    disabled={!canEditQuiz}
-                    placeholder="No time limit"
-                    value={qTimeLimit}
-                    onChange={(e) => setQTimeLimit(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
-                  />
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Quiz Timer</label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!canEditQuiz}
+                      onClick={() => setQHasTimer(false)}
+                      className={`flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
+                        !qHasTimer
+                          ? 'border-teal-600 bg-teal-50 text-teal-900'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      No Time Limit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canEditQuiz}
+                      onClick={() => {
+                        setQHasTimer(true);
+                        if (!qTimeLimit || Number(qTimeLimit) <= 0) setQTimeLimit('15');
+                      }}
+                      className={`flex-1 inline-flex items-center justify-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
+                        qHasTimer
+                          ? 'border-amber-600 bg-amber-50 text-amber-950'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      Timed Quiz
+                    </button>
+                  </div>
                 </div>
+                {qHasTimer && (
+                  <div className="sm:col-span-2 rounded-xl border border-amber-200 bg-amber-50/50 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-amber-950">
+                        Set Countdown Duration (minutes)
+                      </span>
+                      <span className="text-[11px] text-amber-800">
+                        Auto-submits when the countdown reaches 00:00
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {[5, 10, 15, 20, 30, 45, 60].map((preset) => {
+                        const activePreset = Number(qTimeLimit) === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            disabled={!canEditQuiz}
+                            onClick={() => setQTimeLimit(String(preset))}
+                            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
+                              activePreset
+                                ? 'border-amber-600 bg-amber-600 text-white'
+                                : 'border-amber-200 bg-white text-amber-900 hover:bg-amber-100'
+                            }`}
+                          >
+                            {preset} min
+                          </button>
+                        );
+                      })}
+                      <div className="flex items-center gap-1.5 ml-auto">
+                        <span className="text-xs font-medium text-slate-700">Custom:</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={180}
+                          disabled={!canEditQuiz}
+                          value={qTimeLimit}
+                          onChange={(e) => setQTimeLimit(e.target.value)}
+                          className="w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-center font-mono-num text-xs disabled:bg-slate-50"
+                        />
+                        <span className="text-xs text-slate-600">min</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Target Class</label>
                   <select

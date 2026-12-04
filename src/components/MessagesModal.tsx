@@ -153,7 +153,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
       .filter((u) => {
         if (u.id === currentUser.id) return false;
         if (u.role !== 'teacher' && u.role !== 'admin') return false;
-        if (currentUser.role !== 'owner' && currentUser.school_id && u.school_id && u.school_id !== currentUser.school_id) {
+        if (currentUser.role !== 'owner' && (u.school_id ?? null) !== (currentUser.school_id ?? null)) {
           return false;
         }
         return true;

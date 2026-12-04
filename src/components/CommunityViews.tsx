@@ -3,7 +3,15 @@ import { Award, Download, Film, Image as ImageIcon, Plus, RefreshCw, Search, Smi
 import { apiRequest, uploadFile } from '../lib/api';
 import { assignPlaces, drawCertificatePDF, placeWord } from '../lib/ranking';
 import { UserAvatar } from './UserAvatar';
-import type { FeedMediaItem, FeedPost, SchoolClass, UserProfile, WeeklyCertificate, YearGroupConfig } from '../types';
+import type {
+  FeedMediaItem,
+  FeedPost,
+  LeaderboardStudent,
+  SchoolClass,
+  UserProfile,
+  WeeklyCertificate,
+  YearGroupConfig,
+} from '../types';
 
 const FEED_EMOJI_OPTIONS = ['👍', '❤️', '🎉', '👏', '🔥', '🤩', '💡'] as const;
 
@@ -51,6 +59,8 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   const feedMediaInputRef = useRef<HTMLInputElement>(null);
 
   const [certs, setCerts] = useState<WeeklyCertificate[]>([]);
+  const [leaderboardStudents, setLeaderboardStudents] = useState<LeaderboardStudent[]>([]);
+  const [lbLoaded, setLbLoaded] = useState(false);
   const [certYearGroupFilter, setCertYearGroupFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [lbYearGroupFilter, setLbYearGroupFilter] = useState<string>(
@@ -74,12 +84,15 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
     for (const u of users) {
       if (u.role === 'student' && u.year_group) names.add(u.year_group);
     }
+    for (const s of leaderboardStudents) {
+      if (s.year_group) names.add(s.year_group);
+    }
     for (const c of classes) {
       const yg = c.year_group || c.stage;
       if (yg) names.add(yg);
     }
     return Array.from(names);
-  }, [classes, users, yearGroups]);
+  }, [classes, leaderboardStudents, users, yearGroups]);
 
   const loadFeed = useCallback(async () => {
     try {
@@ -99,18 +112,28 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
     }
   }, [onNotify]);
 
+  const loadLeaderboard = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ students: LeaderboardStudent[] }>('/api/leaderboard');
+      setLeaderboardStudents(res.students || []);
+      setLbLoaded(true);
+    } catch (err: any) {
+      onNotify(err.message || 'Could not load leaderboard.', 'error');
+    }
+  }, [onNotify]);
+
   useEffect(() => {
     if (tab === 'feed') loadFeed();
     if (tab === 'certificates') loadCerts();
-  }, [loadCerts, loadFeed, tab, realtimeTick]);
+    if (tab === 'leaderboard' || tab === 'class-leaderboard') loadLeaderboard();
+  }, [loadCerts, loadFeed, loadLeaderboard, tab, realtimeTick]);
 
   const accessibleStudents = useMemo(() => {
     return users
       .filter((u) => {
         if (u.role !== 'student') return false;
         if (currentUser.role === 'owner') return true;
-        if (currentUser.school_id && u.school_id && u.school_id !== currentUser.school_id) return false;
-        return true;
+        return (u.school_id ?? null) === (currentUser.school_id ?? null);
       })
       .sort((a, b) => a.full_name.localeCompare(b.full_name));
   }, [currentUser, users]);
@@ -843,11 +866,15 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   }
 
   // --- LEADERBOARD (SEPARATED BY YEAR GROUP, SHARED TIES ALLOWED) ---
-  const studentPool = users.filter((u) => {
+  const leaderboardSource: Array<UserProfile | LeaderboardStudent> = lbLoaded
+    ? leaderboardStudents
+    : users.filter((u) => u.role === 'student');
+
+  const studentPool = leaderboardSource.filter((u) => {
     if (u.role !== 'student') return false;
     if (tab === 'class-leaderboard') {
       if (currentUser.class_id) return u.class_id === currentUser.class_id;
-      if (currentUser.school_id) return u.school_id === currentUser.school_id;
+      return (u.school_id ?? null) === (currentUser.school_id ?? null);
     }
     return true;
   });

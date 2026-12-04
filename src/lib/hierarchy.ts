@@ -136,7 +136,7 @@ export function getSupervisedStaffIds(
   if (actor.role === 'admin') {
     for (const u of users) {
       if (u.id === actor.id || (u.role !== 'teacher' && u.role !== 'admin')) continue;
-      if (actor.school_id && u.school_id && actor.school_id !== u.school_id) continue;
+      if ((actor.school_id ?? null) !== (u.school_id ?? null)) continue;
       if (getHierarchyRank(u, departments, subjects) < actorRank || (actorRank === 3 && u.role === 'teacher')) {
         ids.add(u.id);
       }
@@ -157,7 +157,7 @@ export function getSupervisedStaffIds(
 
   for (const u of users) {
     if (u.id === actor.id || u.role !== 'teacher') continue;
-    if (actor.school_id && u.school_id && actor.school_id !== u.school_id) continue;
+    if ((actor.school_id ?? null) !== (u.school_id ?? null)) continue;
     const uRank = getHierarchyRank(u, departments, subjects);
     if (uRank >= actorRank) continue;
 
