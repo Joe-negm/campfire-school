@@ -133,6 +133,8 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
 
   // Filters & sorting in Analytics + Entry
   const [selectedStandards, setSelectedStandards] = useState<string[]>([]);
+  const [entryStandardFilter, setEntryStandardFilter] = useState<string>('all');
+  const [sidebarStandardFilter, setSidebarStandardFilter] = useState<string>('all');
   const [filterPaperId, setFilterPaperId] = useState<string>('all');
   const [filterClassId, setFilterClassId] = useState('all');
   const [studentSearch, setStudentSearch] = useState('');
@@ -178,6 +180,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   const populateFromAssessment = useCallback((a: StandardsAssessment | null) => {
     setConfirmDeleteId(null);
     setSelectedStandards([]);
+    setEntryStandardFilter('all');
     setFilterPaperId('all');
     if (!a) {
       setSelectedId(null);
@@ -1027,16 +1030,37 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Saved Assessments Sidebar */}
         <aside className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 lg:col-span-3 h-fit">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-900">Saved Assessments ({assessments.length})</h3>
           </div>
+          {schoolExistingStandards.length > 0 && assessments.length > 0 && (
+            <select
+              value={sidebarStandardFilter}
+              onChange={(e) => setSidebarStandardFilter(e.target.value)}
+              aria-label="Filter saved assessments by standard"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+            >
+              <option value="all">All Standards ({assessments.length})</option>
+              {schoolExistingStandards.map((std) => (
+                <option key={std} value={std}>
+                  Filter: {std}
+                </option>
+              ))}
+            </select>
+          )}
           {assessments.length === 0 ? (
             <p className="rounded-lg border border-dashed border-slate-200 p-4 text-xs text-slate-500">
               No saved assessments yet. Build one on the right or import an existing quiz.
             </p>
           ) : (
             <div className="space-y-2 max-h-[65vh] overflow-y-auto">
-              {assessments.map((a) => {
+              {assessments
+                .filter((a) =>
+                  sidebarStandardFilter === 'all'
+                    ? true
+                    : (a.questions || []).some((q) => (q.standards || []).includes(sidebarStandardFilter)),
+                )
+                .map((a) => {
                 const active = a.id === selectedId;
                 const stdSet = new Set(a.questions.flatMap((q) => q.standards || []));
                 const paperCount = a.papers?.length || 1;
@@ -1639,17 +1663,41 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               </div>
 
               {/* 4. Student Marks Matrix */}
-              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+              {(() => {
+                const matrixQuestions =
+                  entryStandardFilter === 'all'
+                    ? questions
+                    : questions.filter((q) => q.standards.includes(entryStandardFilter));
+                const entryStdOptions = Array.from(
+                  new Set(questions.flatMap((q) => q.standards).map((s) => s.trim()).filter(Boolean)),
+                );
+                return (
+              <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-base font-bold text-slate-900">
                       4. Student Marks per Question ({visibleStudents.length} students)
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Enter each student’s mark per question across all papers. Totals and averages are calculated automatically.
+                      Enter each student’s mark per question or filter by standard to view/grade matching questions.
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    {entryStdOptions.length > 0 && (
+                      <select
+                        value={entryStandardFilter}
+                        onChange={(e) => setEntryStandardFilter(e.target.value)}
+                        aria-label="Filter marks matrix by standard"
+                        className="rounded-lg border border-teal-300 bg-teal-50/60 px-2.5 py-1.5 text-xs font-semibold text-teal-900"
+                      >
+                        <option value="all">All Standards ({questions.length} Qs)</option>
+                        {entryStdOptions.map((std) => (
+                          <option key={std} value={std}>
+                            Standard: {std}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <select
                       value={filterClassId}
                       onChange={(e) => setFilterClassId(e.target.value)}
@@ -1667,7 +1715,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       placeholder="Filter student…"
                       value={studentSearch}
                       onChange={(e) => setStudentSearch(e.target.value)}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs flex-1 sm:flex-initial min-w-[140px]"
                     />
                   </div>
                 </div>
@@ -1676,15 +1724,19 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   <p className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
                     No students match this class filter.
                   </p>
+                ) : matrixQuestions.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                    No questions match standard &ldquo;{entryStandardFilter}&rdquo;.
+                  </p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full border-collapse text-left text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 bg-slate-50 text-slate-700">
-                          <th className="px-3 py-2.5 font-bold sticky left-0 bg-slate-50 z-10 min-w-[160px]">
+                          <th className="px-3 py-2.5 font-bold sticky left-0 bg-slate-50 z-10 min-w-[140px]">
                             Student
                           </th>
-                          {questions.map((q) => {
+                          {matrixQuestions.map((q) => {
                             const pTitle = papers.find((p) => p.id === q.paper_id)?.name;
                             return (
                               <th key={q.id} className="px-3 py-2.5 font-bold min-w-[115px]">
@@ -1700,7 +1752,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                               </th>
                             );
                           })}
-                          <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap">Total &amp; Avg %</th>
+                          <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap">
+                            {entryStandardFilter === 'all' ? 'Total & Avg %' : `${entryStandardFilter} Total %`}
+                          </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -1708,7 +1762,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                           const row = scores[st.id] || {};
                           let totalEarned = 0;
                           let totalPossible = 0;
-                          for (const q of questions) {
+                          for (const q of matrixQuestions) {
                             const val = (row[q.id] ?? '').trim();
                             if (val !== '' && Number.isFinite(Number(val))) {
                               totalEarned += Math.max(0, Math.min(q.max_mark, Number(val)));
@@ -1722,7 +1776,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                               <td className="px-3 py-2 font-semibold text-slate-900 sticky left-0 bg-white">
                                 {st.full_name}
                               </td>
-                              {questions.map((q) => (
+                              {matrixQuestions.map((q) => (
                                 <td key={q.id} className="px-3 py-2">
                                   <input
                                     type="number"
@@ -1770,6 +1824,8 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   </div>
                 )}
               </div>
+                );
+              })()}
             </div>
           ) : (
             /* ==========================================
@@ -1783,7 +1839,44 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     <Filter className="h-3.5 w-3.5 text-teal-600" />
                     <span>Filter by Paper &amp; Standard(s)</span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    {activeAssessmentStandards.length > 0 && (
+                      <select
+                        value={
+                          effectiveSelectedStandards.length === 0
+                            ? 'all'
+                            : effectiveSelectedStandards.length === 1
+                              ? effectiveSelectedStandards[0]
+                              : '__multi__'
+                        }
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          if (v === 'all') {
+                            setSelectedStandards([]);
+                          } else if (v !== '__multi__') {
+                            setSelectedStandards([v]);
+                          }
+                        }}
+                        aria-label="Filter analytics by standard"
+                        className="rounded-lg border border-teal-300 bg-teal-50/70 px-2.5 py-1.5 text-xs font-semibold text-teal-900"
+                      >
+                        <option value="all">All Standards ({activeAssessmentStandards.length})</option>
+                        {effectiveSelectedStandards.length > 1 && (
+                          <option value="__multi__">
+                            {effectiveSelectedStandards.length} Standards Selected
+                          </option>
+                        )}
+                        {activeAssessmentStandards.map((std) => {
+                          const meta = getStandardMeta(std);
+                          return (
+                            <option key={std} value={std}>
+                              {std}
+                              {meta.meaning ? ` — ${meta.meaning.slice(0, 36)}` : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    )}
                     <select
                       value={filterClassId}
                       onChange={(e) => setFilterClassId(e.target.value)}
@@ -1796,14 +1889,14 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         </option>
                       ))}
                     </select>
-                    <div className="relative">
+                    <div className="relative flex-1 sm:flex-initial min-w-[140px]">
                       <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
                       <input
                         type="search"
                         placeholder="Search student…"
                         value={studentSearch}
                         onChange={(e) => setStudentSearch(e.target.value)}
-                        className="rounded-lg border border-slate-200 py-1.5 pl-8 pr-2.5 text-xs"
+                        className="w-full rounded-lg border border-slate-200 py-1.5 pl-8 pr-2.5 text-xs"
                       />
                     </div>
                     <select
@@ -1855,37 +1948,56 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     No standards tagged yet. Switch to &ldquo;Papers, Standards &amp; Marks&rdquo; to select standards.
                   </p>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedStandards([])}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                        effectiveSelectedStandards.length === 0
-                          ? 'bg-teal-600 text-white'
-                          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      All Standards ({activeAssessmentStandards.length})
-                    </button>
-                    {activeAssessmentStandards.map((std) => {
-                      const active = effectiveSelectedStandards.includes(std);
-                      const meta = getStandardMeta(std);
-                      return (
+                  <div className="space-y-2 border-t border-slate-100 pt-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500 mr-1">Multi-Select Standards:</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStandards([])}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                          effectiveSelectedStandards.length === 0
+                            ? 'bg-teal-600 text-white'
+                            : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        All Standards ({activeAssessmentStandards.length})
+                      </button>
+                      {activeAssessmentStandards.map((std) => {
+                        const active = effectiveSelectedStandards.includes(std);
+                        const meta = getStandardMeta(std);
+                        return (
+                          <button
+                            key={std}
+                            type="button"
+                            title={meta.meaning || std}
+                            onClick={() => toggleStandardFilter(std)}
+                            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                              active
+                                ? 'bg-slate-900 text-white'
+                                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {std}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {effectiveSelectedStandards.length > 0 && (
+                      <div className="rounded-lg border border-teal-200 bg-teal-50/60 px-3 py-2 text-xs text-teal-950 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          Showing marks &amp; averages for{' '}
+                          <strong>{effectiveSelectedStandards.join(', ')}</strong> ({filteredQuestions.length}{' '}
+                          question{filteredQuestions.length === 1 ? '' : 's'}).
+                        </span>
                         <button
-                          key={std}
                           type="button"
-                          title={meta.meaning || std}
-                          onClick={() => toggleStandardFilter(std)}
-                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                            active
-                              ? 'bg-slate-900 text-white'
-                              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                          }`}
+                          onClick={() => setSelectedStandards([])}
+                          className="font-semibold text-teal-700 hover:underline cursor-pointer"
                         >
-                          {std}
+                          Clear Filter
                         </button>
-                      );
-                    })}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -2123,14 +2235,34 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               </div>
 
               {/* Complete Student × Paper × Standard Breakdown Table with Calculated Averages Row */}
-              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Student Marks &amp; Class Averages by Standard{papers.length > 1 ? ' and Paper' : ''}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Click any standard column header to filter charts and averages to that standard.
-                  </p>
+              {(() => {
+                const displayedStandards =
+                  effectiveSelectedStandards.length > 0
+                    ? activeAssessmentStandards.filter((s) => effectiveSelectedStandards.includes(s))
+                    : activeAssessmentStandards;
+                const displayedStandardAnalytics = perStandardAnalytics.filter((sa) =>
+                  displayedStandards.includes(sa.standard),
+                );
+                return (
+              <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      Student Marks &amp; Class Averages by Standard{papers.length > 1 ? ' and Paper' : ''}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Click any standard column header to toggle filtering, or use the Standard Filter dropdown above.
+                    </p>
+                  </div>
+                  {effectiveSelectedStandards.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStandards([])}
+                      className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
+                    >
+                      Show All {activeAssessmentStandards.length} Standards
+                    </button>
+                  )}
                 </div>
 
                 <div className="overflow-x-auto">
@@ -2147,7 +2279,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                               {p.name}
                             </th>
                           ))}
-                        {activeAssessmentStandards.map((std) => {
+                        {displayedStandards.map((std) => {
                           const active = effectiveSelectedStandards.includes(std);
                           const meta = getStandardMeta(std);
                           return (
@@ -2182,7 +2314,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                               {pa.avgPct !== null ? `${pa.avgMark}/${pa.maxMark} (${pa.avgPct}%)` : '—'}
                             </td>
                           ))}
-                        {perStandardAnalytics.map((sa) => (
+                        {displayedStandardAnalytics.map((sa) => (
                           <td key={sa.standard} className="px-3 py-2.5 tabular-nums">
                             {sa.avgPct !== null ? `${sa.avgMark}/${sa.totalPossible} (${sa.avgPct}%)` : '—'}
                           </td>
@@ -2195,7 +2327,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             colSpan={
                               2 +
                               (papers.length > 1 ? papers.length : 0) +
-                              activeAssessmentStandards.length
+                              displayedStandards.length
                             }
                             className="px-3 py-8 text-center text-slate-500"
                           >
@@ -2222,7 +2354,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                                   </td>
                                 );
                               })}
-                            {activeAssessmentStandards.map((std) => {
+                            {displayedStandards.map((std) => {
                               const cell = row.byStandard[std];
                               if (!cell || cell.pct === null) {
                                 return (
@@ -2245,6 +2377,8 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   </table>
                 </div>
               </div>
+                );
+              })()}
             </div>
           )}
         </section>
@@ -2313,7 +2447,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 ))}
               </select>
 
-              <div className="relative flex-1 min-w-[200px]">
+              <div className="relative w-full min-w-0 flex-1 sm:w-auto sm:min-w-[200px]">
                 <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
                 <input
                   type="search"

@@ -55,6 +55,7 @@ import {
   uploadFile,
 } from './lib/api';
 import { getHierarchyLabel, isHeadOfDepartment, isHeadOfSubject } from './lib/hierarchy';
+import { formatOfflineDuration } from './lib/presence';
 import type {
   AttemptResult,
   Department,
@@ -153,6 +154,7 @@ function getTabsForRole(
         { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
         { id: 'reports', label: 'Reports & AI', icon: <BarChart3 className="h-4 w-4" /> },
         { id: 'data-analysis', label: 'Data Analysis', icon: <TrendingUp className="h-4 w-4" /> },
+        { id: 'games', label: 'Game Arcade', icon: <Gamepad2 className="h-4 w-4" /> },
         { id: 'feed', label: 'Campfire Feed', icon: <Sparkles className="h-4 w-4" /> },
         { id: 'certificates', label: 'Certificates', icon: <Award className="h-4 w-4" /> },
         { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-4 w-4" /> },
@@ -178,6 +180,7 @@ function getTabsForRole(
         { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
         { id: 'reports', label: 'Reports & AI', icon: <BarChart3 className="h-4 w-4" /> },
         { id: 'data-analysis', label: 'Data Analysis', icon: <TrendingUp className="h-4 w-4" /> },
+        { id: 'games', label: 'Game Arcade', icon: <Gamepad2 className="h-4 w-4" /> },
         { id: 'feed', label: 'Campfire Feed', icon: <Sparkles className="h-4 w-4" /> },
         { id: 'certificates', label: 'Certificates', icon: <Award className="h-4 w-4" /> },
         { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-4 w-4" /> },
@@ -234,6 +237,7 @@ export default function App() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [realtimeTick, setRealtimeTick] = useState(0);
   const [soloCwTrigger, setSoloCwTrigger] = useState(0);
+  const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
 
   const effectiveUser = inspectedStaff || currentUser;
   const isReadOnlyStaffView = Boolean(inspectedStaff);
@@ -306,71 +310,68 @@ export default function App() {
     }
   }, []);
 
+  const inFlightWorkspaceRef = useRef<{ key: string; token: symbol; promise: Promise<void> } | null>(null);
+
   const loadWorkspaceData = useCallback(
     async (userObj?: UserProfile | null) => {
       const targetUser = userObj || effectiveUser;
       if (!targetUser || !getAuthToken()) return;
-      try {
-        const [
-          schRes,
-          clsRes,
-          ygRes,
-          deptRes,
-          usrRes,
-          subRes,
-          topRes,
-          qRes,
-          unreadRes,
-          assignRes,
-          supRes,
-          tasksRes,
-        ] = await Promise.all([
-          apiRequest<{ schools: School[] }>('/api/schools'),
-          apiRequest<{ classes: SchoolClass[] }>('/api/classes'),
-          apiRequest<{ year_groups: YearGroupConfig[] }>('/api/year-groups').catch(() => ({
-            year_groups: [] as YearGroupConfig[],
-          })),
-          apiRequest<{ departments: Department[] }>('/api/departments'),
-          apiRequest<{ users: UserProfile[] }>('/api/users'),
-          apiRequest<{ subjects: Subject[] }>('/api/subjects'),
-          apiRequest<{ topics: Topic[] }>('/api/topics'),
-          apiRequest<{ questions: MathQuestion[] }>('/api/questions'),
-          apiRequest<{ count: number }>('/api/messages/unread'),
-          targetUser.role === 'teacher'
-            ? apiRequest<{ assignments: QuestionAssignment[] }>('/api/question-assignments')
-            : Promise.resolve({ assignments: [] as QuestionAssignment[] }),
-          apiRequest<{ staff: UserProfile[] }>('/api/hierarchy/staff').catch(() => ({
-            staff: [] as UserProfile[],
-          })),
-          targetUser.role !== 'student' && targetUser.role !== 'parent'
-            ? apiRequest<{ tasks: TeacherTask[] }>('/api/tasks').catch(() => ({
-                tasks: [] as TeacherTask[],
-              }))
-            : Promise.resolve({ tasks: [] as TeacherTask[] }),
-        ]);
-        setSchools(schRes.schools || []);
-        setClasses(clsRes.classes || []);
-        setYearGroups(ygRes.year_groups || []);
-        setDepartments(deptRes.departments || []);
-        setUsers(usrRes.users || []);
-        setSubjects(subRes.subjects || []);
-        setTopics(topRes.topics || []);
-        setQuestions(qRes.questions || []);
-        setUnreadCount(unreadRes.count || 0);
-        setQuestionAssignments(assignRes.assignments || []);
-        setSupervisedStaff(supRes.staff || []);
-        setTasks(tasksRes.tasks || []);
-        void loadPresence();
-
-        if (targetUser.role === 'student') {
-          const attRes = await apiRequest<{ solvedQuestionIds: string[] }>('/api/attempts/mine');
-          setSolvedIds(new Set(attRes.solvedQuestionIds || []));
-        }
-      } catch (err: any) {
-        notify(err.message || 'Could not refresh workspace data.', 'error');
+      const viewKey = `${targetUser.id}:${userObj ? 'explicit' : 'current'}`;
+      if (inFlightWorkspaceRef.current && inFlightWorkspaceRef.current.key === viewKey) {
+        return inFlightWorkspaceRef.current.promise;
       }
+
+      const token = Symbol('workspaceBootstrap');
+      const promise = (async () => {
+        try {
+          const data = await apiRequest<{
+            schools: School[];
+            classes: SchoolClass[];
+            year_groups: YearGroupConfig[];
+            departments: Department[];
+            users: UserProfile[];
+            subjects: Subject[];
+            topics: Topic[];
+            questions: MathQuestion[];
+            unread_count: number;
+            question_assignments: QuestionAssignment[];
+            staff: UserProfile[];
+            tasks: TeacherTask[];
+            presence_users: OnlinePresenceUser[];
+            solved_question_ids: string[];
+          }>('/api/workspace/bootstrap');
+
+          setSchools(data.schools || []);
+          setClasses(data.classes || []);
+          setYearGroups(data.year_groups || []);
+          setDepartments(data.departments || []);
+          setUsers(data.users || []);
+          setSubjects(data.subjects || []);
+          setTopics(data.topics || []);
+          setQuestions(data.questions || []);
+          setUnreadCount(data.unread_count || 0);
+          setQuestionAssignments(data.question_assignments || []);
+          setSupervisedStaff(data.staff || []);
+          setTasks(data.tasks || []);
+          if (Array.isArray(data.presence_users)) {
+            setOnlineUsers(data.presence_users);
+          }
+          if (targetUser.role === 'student') {
+            setSolvedIds(new Set(data.solved_question_ids || []));
+          }
+        } catch (err: any) {
+          notify(err.message || 'Could not refresh workspace data.', 'error');
+        } finally {
+          if (inFlightWorkspaceRef.current?.token === token) {
+            inFlightWorkspaceRef.current = null;
+          }
+        }
+      })();
+
+      inFlightWorkspaceRef.current = { key: viewKey, token, promise };
+      return promise;
     },
-    [effectiveUser, loadPresence, notify],
+    [effectiveUser, notify],
   );
 
   const handleAuthenticated = useCallback(
@@ -425,17 +426,24 @@ export default function App() {
   useEffect(() => {
     if (!currentUser || !getAuthToken()) return;
     const pingAndRefresh = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       try {
-        await apiRequest('/api/presence/ping', { method: 'POST' });
-        await loadPresence();
+        const res = await apiRequest<{ users?: OnlinePresenceUser[] }>('/api/presence/ping', {
+          method: 'POST',
+          skipRateLimitRetry: true,
+        });
+        if (Array.isArray(res?.users)) {
+          setOnlineUsers(res.users);
+        }
       } catch {
         // Ignore transient network ping failure
       }
     };
-    void pingAndRefresh();
-    const timer = setInterval(() => void pingAndRefresh(), 15_000);
+    const timer = setInterval(() => void pingAndRefresh(), 30_000);
     return () => clearInterval(timer);
-  }, [currentUser, loadPresence]);
+  }, [currentUser]);
 
   useEffect(() => {
     if (!currentUser || !getAuthToken()) return;
@@ -526,12 +534,39 @@ export default function App() {
         if (currentUser.role === 'student') {
           notify('Quizzes updated by your teacher.', 'info');
         }
+      } else if (ev.type === 'arcade:updated' && ev.payload?.challenge) {
+        const ch = ev.payload.challenge;
+        if (ch.status === 'pending' && ch.opponent_id === currentUser.id) {
+          notify(`${ch.challenger_name || 'A classmate'} challenged you to race in ${ch.game_title}!`, 'info');
+        } else if (ch.status === 'active' && ch.challenger_id === currentUser.id) {
+          notify(`${ch.opponent_name || 'Opponent'} accepted your ${ch.game_title} Arcade challenge!`, 'success');
+        } else if (
+          ch.status === 'completed' &&
+          (ch.challenger_id === currentUser.id || ch.opponent_id === currentUser.id)
+        ) {
+          notify(
+            ch.winner_id === currentUser.id
+              ? `You finished ${ch.game_title} first and won +25 pts!`
+              : `${ch.winner_name || 'Opponent'} finished ${ch.game_title} first!`,
+            ch.winner_id === currentUser.id ? 'success' : 'info',
+          );
+        }
       }
     });
     return () => disconnect();
   }, [currentUser, notify, refreshUnread]);
 
+  useEffect(() => {
+    if (!presenceOpen) return;
+    setPresenceNowMs(Date.now());
+    const id = window.setInterval(() => setPresenceNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, [presenceOpen]);
+
   const handleSignOut = () => {
+    if (getAuthToken()) {
+      void apiRequest('/api/auth/logout', { method: 'POST', skipRateLimitRetry: true }).catch(() => {});
+    }
     setViewAsUserId(null);
     setInspectedStaff(null);
     setSupervisedStaff([]);
@@ -730,8 +765,10 @@ export default function App() {
         return (
           <GamesGalleryView
             currentUser={effectiveUser}
+            onlineUsers={onlineUsers}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
+            onScoreUpdate={handleScoreUpdate}
             onNotify={notify}
           />
         );
@@ -923,7 +960,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
+    <div className="min-h-screen overflow-x-hidden bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
         <div className="px-5 py-5 border-b border-slate-200 flex items-center gap-3">
@@ -1132,7 +1169,7 @@ export default function App() {
       )}
 
       {/* Main Column */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
+      <div className="flex-1 min-w-0 lg:pl-64 flex flex-col min-h-screen">
         {/* 3-Zone Top Bar */}
         <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           {/* Zone 1: Menu + Active Section */}
@@ -1242,17 +1279,12 @@ export default function App() {
                             </div>
                             <span
                               className={`shrink-0 text-[10px] font-semibold ${
-                                u.online ? 'text-emerald-700' : 'text-slate-400'
+                                u.online ? 'text-emerald-700' : 'text-slate-500'
                               }`}
                             >
                               {u.online
                                 ? 'Online now'
-                                : u.last_seen_at
-                                  ? `Seen ${new Date(u.last_seen_at).toLocaleTimeString([], {
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })}`
-                                  : 'Offline'}
+                                : formatOfflineDuration(u.last_seen_at, u.offline_duration_sec, presenceNowMs)}
                             </span>
                           </div>
                         ))
@@ -1305,7 +1337,7 @@ export default function App() {
         </header>
 
         {/* Main Workspace Canvas */}
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
+        <main className="flex-1 min-w-0 p-3 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
           {activeReminder && (
             <div className="rounded-2xl border border-teal-300 bg-teal-50 px-4 py-3 flex items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 min-w-0">

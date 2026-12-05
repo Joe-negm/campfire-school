@@ -607,7 +607,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
 
               return (
                 <div className="mt-4 space-y-5">
-                  <div className="grid grid-cols-3 items-center rounded-xl bg-slate-50 p-3 text-center">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 items-center rounded-xl bg-slate-50 p-3 text-center">
                     <div>
                       <p className="text-xs text-slate-500">You</p>
                       <p className="font-mono-num text-lg font-bold text-blue-700">{myPts} pts</p>
@@ -799,8 +799,8 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
 
       {/* Crossword Grid Modal (Race & Solo) */}
       {activeCwId && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/60 p-2 sm:p-4 backdrop-blur-sm">
+          <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-4 sm:p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <p className="text-xs font-semibold text-slate-500">
@@ -866,7 +866,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                     </div>
                   )}
 
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
                     {qIds.map((qid) => {
                       const q = questions.find((x) => x.id === qid);
                       if (!q) return null;

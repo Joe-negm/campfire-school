@@ -35,6 +35,7 @@ export interface StoredUser {
   trial_ends_at?: string | null;
   subscription_waived?: boolean;
   avatar_url?: string | null;
+  last_seen_at?: string | null;
   created_at: string;
 }
 
@@ -58,6 +59,7 @@ export interface PublicUser {
   trial_ends_at?: string | null;
   subscription_waived?: boolean;
   avatar_url?: string | null;
+  last_seen_at?: string | null;
   created_at: string;
 }
 
@@ -420,6 +422,39 @@ export interface StoredDatabase {
       url: string;
       name?: string;
     }>;
+    created_at: string;
+  }>;
+  arcade_runs: Array<{
+    id: string;
+    game_id: string;
+    game_title: string;
+    student_id: string;
+    student_name: string;
+    school_id?: string | null;
+    mode: 'solo' | 'challenge';
+    score?: number | null;
+    elapsed_ms?: number | null;
+    won: boolean;
+    opponent_id?: string | null;
+    opponent_name?: string | null;
+    challenge_id?: string | null;
+    finished_at: string;
+  }>;
+  arcade_challenges: Array<{
+    id: string;
+    game_id: string;
+    game_title: string;
+    school_id?: string | null;
+    challenger_id: string;
+    opponent_id: string;
+    status: 'pending' | 'active' | 'completed' | 'declined' | 'cancelled';
+    winner_id: string | null;
+    started_at?: string | null;
+    finished_at?: string | null;
+    challenger_elapsed_ms?: number | null;
+    opponent_elapsed_ms?: number | null;
+    challenger_score?: number | null;
+    opponent_score?: number | null;
     created_at: string;
   }>;
 }
@@ -855,6 +890,8 @@ function createInitialSeed(): StoredDatabase {
     tasks: [],
     chat_groups: [],
     group_messages: [],
+    arcade_runs: [],
+    arcade_challenges: [],
   };
 }
 
@@ -1008,6 +1045,14 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.group_messages)) {
     db.group_messages = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.arcade_runs)) {
+    db.arcade_runs = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.arcade_challenges)) {
+    db.arcade_challenges = [];
     dirty = true;
   }
   return dirty;

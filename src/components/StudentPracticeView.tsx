@@ -249,7 +249,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                 id="practice-subject-select"
                 value={selectedSubjectId}
                 onChange={(e) => setSelectedSubjectId(e.target.value)}
-                className="min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+                className="w-full min-w-0 sm:w-auto sm:min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
               >
                 <option value="all">All Subjects ({topics.length} topics)</option>
                 {subjects.map((sub) => {

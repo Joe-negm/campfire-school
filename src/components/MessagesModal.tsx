@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, uploadFile } from '../lib/api';
 import { isHeadOfSubject } from '../lib/hierarchy';
+import { formatOfflineDuration } from '../lib/presence';
 import { UserAvatar } from './UserAvatar';
 import type {
   ChatGroup,
@@ -127,11 +128,6 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const onlineIdSet = useMemo(
-    () => new Set(onlineUsers.filter((u) => u.online).map((u) => u.id)),
-    [onlineUsers],
-  );
 
   const yearGroupOptions = useMemo(() => {
     const names = new Set<string>();
@@ -572,16 +568,16 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Real-time Messaging & Subject Groups"
     >
-      <div className="flex h-[86vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div className="flex h-[92dvh] sm:h-[86vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         {/* Header + Mode Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-          <div>
-            <h3 className="text-base font-bold text-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-3 sm:px-5 sm:py-3.5">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               Messages &amp; Communications {readOnly ? '(Read-Only Staff View)' : ''}
             </h3>
             <p className="text-xs text-slate-500">
@@ -591,8 +587,8 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+          <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-2">
+            <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
               <button
                 type="button"
                 onClick={() => setMode('direct')}
@@ -643,14 +639,22 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         {/* MODE 1: DIRECT MESSAGES */}
         {mode === 'direct' && (
           <div className="grid flex-1 overflow-hidden sm:grid-cols-12">
-            <div className="overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-r">
+            <div className="max-h-44 sm:max-h-none overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-r">
               {contacts.length === 0 ? (
                 <p className="p-3 text-xs text-slate-500">No contacts available yet.</p>
               ) : (
                 <div className="space-y-1.5">
                   {contacts.map((c) => {
                     const active = c.id === selectedId;
-                    const isOnline = onlineIdSet.has(c.id);
+                    const presence = onlineUsers.find((u) => u.id === c.id);
+                    const isOnline = Boolean(presence?.online);
+                    const statusLabel = presence
+                      ? isOnline
+                        ? 'Online now'
+                        : formatOfflineDuration(presence.last_seen_at, presence.offline_duration_sec)
+                      : c.last_seen_at
+                        ? formatOfflineDuration(c.last_seen_at)
+                        : null;
                     return (
                       <button
                         key={c.id}
@@ -677,6 +681,19 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                               {c.role}
                               {c.year_group ? ` · ${c.year_group}` : c.school_name ? ` · ${c.school_name}` : ''}
                             </p>
+                            {statusLabel && (
+                              <p
+                                className={`truncate text-[10px] font-semibold ${
+                                  active
+                                    ? 'text-teal-50'
+                                    : isOnline
+                                      ? 'text-emerald-700'
+                                      : 'text-slate-400'
+                                }`}
+                              >
+                                {statusLabel}
+                              </p>
+                            )}
                           </div>
                         </div>
                         {Boolean(c.unread_count && c.unread_count > 0 && !active) && (
@@ -692,6 +709,39 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
             </div>
 
             <div className="flex flex-col overflow-hidden sm:col-span-8">
+              {selectedId && (() => {
+                const selectedContact = contacts.find((c) => c.id === selectedId);
+                if (!selectedContact) return null;
+                const presence = onlineUsers.find((u) => u.id === selectedContact.id);
+                const isOnline = Boolean(presence?.online);
+                const statusText = presence
+                  ? isOnline
+                    ? 'Online now'
+                    : formatOfflineDuration(presence.last_seen_at, presence.offline_duration_sec)
+                  : formatOfflineDuration(selectedContact.last_seen_at);
+                return (
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <UserAvatar
+                        name={selectedContact.full_name}
+                        avatarUrl={selectedContact.avatar_url}
+                        size="xs"
+                        online={isOnline}
+                      />
+                      <span className="truncate text-xs font-bold text-slate-900">
+                        {selectedContact.full_name}
+                      </span>
+                    </div>
+                    <span
+                      className={`shrink-0 text-[11px] font-semibold ${
+                        isOnline ? 'text-emerald-700' : 'text-slate-500'
+                      }`}
+                    >
+                      {statusText}
+                    </span>
+                  </div>
+                );
+              })()}
               <div className="flex-1 space-y-3 overflow-y-auto bg-white p-4">
                 {!selectedId ? (
                   <p className="py-12 text-center text-sm text-slate-500">Select a contact to start messaging.</p>
@@ -925,7 +975,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         {/* MODE 3: PRIVATE SUBJECT CHAT GROUPS (UNMONITORED EXCEPT BY OWNER) */}
         {mode === 'groups' && (
           <div className="grid flex-1 overflow-hidden sm:grid-cols-12">
-            <div className="flex flex-col overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-r space-y-3">
+            <div className="max-h-44 sm:max-h-none flex flex-col overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-r space-y-3">
               {canCreatePrivateGroup && (
                 <button
                   type="button"

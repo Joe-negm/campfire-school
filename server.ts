@@ -24,6 +24,7 @@ import {
   type AttendanceStatus,
   type DayOfWeek,
   type MaterialType,
+  type StoredDatabase,
   type StoredUser,
   type UserRole,
   type VirtualPlatform,
@@ -182,9 +183,28 @@ function normalizeStandardsList(raw: unknown): string[] {
 
 const presenceLastSeen = new Map<string, number>();
 
+function getUserLastSeenMs(user: StoredUser): number | null {
+  const memTs = presenceLastSeen.get(user.id);
+  if (typeof memTs === 'number' && Number.isFinite(memTs)) return memTs;
+  if (user.last_seen_at) {
+    const parsed = Date.parse(user.last_seen_at);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
 function recordUserPresence(userId: string): void {
-  if (userId) {
-    presenceLastSeen.set(userId, Date.now());
+  if (!userId) return;
+  const nowMs = Date.now();
+  presenceLastSeen.set(userId, nowMs);
+  const db = getDb();
+  const user = db.users.find((u) => u.id === userId);
+  if (user) {
+    const prevSavedMs = user.last_seen_at ? Date.parse(user.last_seen_at) : 0;
+    if (!user.last_seen_at || !Number.isFinite(prevSavedMs) || nowMs - prevSavedMs > 60_000) {
+      user.last_seen_at = new Date(nowMs).toISOString();
+      saveDb();
+    }
   }
 }
 
@@ -905,18 +925,19 @@ async function startServer(): Promise<void> {
     res.json({ seq: eventSeq, events: matched });
   });
 
-  // --- ONLINE PRESENCE (ROLE-SCOPED) ---
-  const ONLINE_WINDOW_MS = 25_000;
+  // --- ONLINE PRESENCE & WORKSPACE SCOPING HELPERS ---
+  const ONLINE_WINDOW_MS = 45_000;
 
-  app.post('/api/presence/ping', requireAuth, (req: AuthedRequest, res: Response) => {
-    const realActor = req.realAuthUser || req.authUser!;
-    recordUserPresence(realActor.id);
-    res.json({ ok: true, ts: Date.now() });
-  });
-
-  app.get('/api/presence', requireAuth, (req: AuthedRequest, res: Response) => {
+  function isUserOnlineNow(userId: string): boolean {
     const db = getDb();
-    const actor = req.authUser!;
+    const user = db.users.find((u) => u.id === userId);
+    if (!user) return false;
+    const ts = getUserLastSeenMs(user);
+    return Boolean(ts && Date.now() - ts <= ONLINE_WINDOW_MS);
+  }
+
+  function getScopedPresenceUsers(actor: StoredUser) {
+    const db = getDb();
     const nowMs = Date.now();
     const actorRank = getHierarchyRank(actor);
 
@@ -946,9 +967,10 @@ async function startServer(): Promise<void> {
       visibleUsers = [];
     }
 
-    const usersPresence = visibleUsers
+    return visibleUsers
       .map((u) => {
-        const ts = presenceLastSeen.get(u.id) || null;
+        const ts = getUserLastSeenMs(u);
+        const online = Boolean(ts && nowMs - ts <= ONLINE_WINDOW_MS);
         const cls = u.class_id ? db.classes.find((c) => c.id === u.class_id) : null;
         return {
           id: u.id,
@@ -960,13 +982,339 @@ async function startServer(): Promise<void> {
           year_group: resolveUserYearGroup(u),
           avatar_url: u.avatar_url ?? null,
           school_id: u.school_id ?? null,
-          online: Boolean(ts && nowMs - ts <= ONLINE_WINDOW_MS),
+          online,
           last_seen_at: ts ? new Date(ts).toISOString() : null,
+          offline_duration_sec: !online && ts ? Math.max(0, Math.floor((nowMs - ts) / 1000)) : null,
         };
       })
       .sort((a, b) => Number(b.online) - Number(a.online) || a.full_name.localeCompare(b.full_name));
+  }
 
-    res.json({ users: usersPresence });
+  function getScopedSupervisedStaff(leader: StoredUser) {
+    const db = getDb();
+    const supervisedIds = getSupervisedStaffIds(leader);
+    return db.users
+      .filter((u) => supervisedIds.has(u.id))
+      .sort((a, b) => getHierarchyRank(b) - getHierarchyRank(a) || a.full_name.localeCompare(b.full_name))
+      .map(toEnrichedPublicUser);
+  }
+
+  function getScopedSchools(actor: StoredUser) {
+    const db = getDb();
+    if (actor.role === 'owner') return db.schools;
+    return actor.school_id ? db.schools.filter((s) => s.id === actor.school_id) : [];
+  }
+
+  function getScopedYearGroups(actor: StoredUser) {
+    const db = getDb();
+    return db.year_groups.filter(
+      (yg) =>
+        actor.role === 'owner' ||
+        !yg.school_id ||
+        yg.school_id === actor.school_id,
+    );
+  }
+
+  function getScopedClasses(actor: StoredUser) {
+    const db = getDb();
+    let classes = db.classes;
+    if (actor.role === 'teacher') {
+      const teacherClassIds = getTeacherClassIds(actor);
+      classes = classes.filter((c) => teacherClassIds.has(c.id));
+    } else if (actor.role === 'admin') {
+      classes = classes.filter((c) => isSameSchool(actor.school_id, c.school_id));
+    } else if (actor.role === 'student') {
+      classes = classes.filter((c) => c.id === actor.class_id && (!c.school_id || isSameSchool(actor.school_id, c.school_id)));
+    } else if (actor.role === 'parent') {
+      const childClassIds = new Set(
+        db.users.filter((u) => actor.child_ids?.includes(u.id)).map((u) => u.class_id),
+      );
+      classes = classes.filter((c) => childClassIds.has(c.id));
+    }
+    return classes;
+  }
+
+  function getScopedUsers(actor: StoredUser) {
+    const db = getDb();
+    let list = db.users;
+    if (actor.role === 'admin') {
+      list = list.filter((u) => u.role !== 'owner' && isSameSchool(actor.school_id, u.school_id));
+    } else if (actor.role === 'teacher') {
+      const accessibleTeachers = getAccessibleTeacherIds(actor);
+      list = list.filter(
+        (u) =>
+          u.id === actor.id ||
+          accessibleTeachers.has(u.id) ||
+          (u.role === 'admin' && isSameSchool(actor.school_id, u.school_id)) ||
+          (u.role === 'student' && canAccessStudent(actor, u)) ||
+          (u.role === 'parent' &&
+            Boolean(
+              u.child_ids?.some((cid) => {
+                const st = db.users.find((s) => s.id === cid && s.role === 'student');
+                return Boolean(st && canAccessStudent(actor, st));
+              }),
+            )),
+      );
+    } else if (actor.role === 'student') {
+      const teacherIds = getStudentTeacherIds(actor);
+      const myYg = resolveUserYearGroup(actor)?.toLowerCase() || '';
+      list = list.filter(
+        (u) =>
+          (u.role === 'student' &&
+            isSameSchool(actor.school_id, u.school_id) &&
+            (myYg
+              ? resolveUserYearGroup(u)?.toLowerCase() === myYg
+              : !actor.class_id || u.class_id === actor.class_id)) ||
+          teacherIds.has(u.id),
+      );
+    } else if (actor.role === 'parent') {
+      const childTeacherIds = new Set<string>();
+      for (const cid of actor.child_ids || []) {
+        const ch = db.users.find((s) => s.id === cid && s.role === 'student');
+        if (ch) {
+          for (const tid of getStudentTeacherIds(ch)) childTeacherIds.add(tid);
+        }
+      }
+      list = list.filter(
+        (u) =>
+          u.id === actor.id ||
+          actor.child_ids?.includes(u.id) ||
+          childTeacherIds.has(u.id) ||
+          (u.role === 'admin' && isSameSchool(actor.school_id, u.school_id)),
+      );
+    }
+    return list.map(toEnrichedPublicUser);
+  }
+
+  function getScopedDepartments(actor: StoredUser) {
+    const db = getDb();
+    return actor.role === 'owner'
+      ? db.departments
+      : db.departments.filter((d) => isSameSchool(actor.school_id, d.school_id));
+  }
+
+  function getStudentVisibleTopicIds(actor: StoredUser) {
+    const db = getDb();
+    const teacherIds = getStudentTeacherIds(actor);
+    const visibleTopicIds = new Set<string>();
+    for (const q of db.questions) {
+      if (canStudentAccessQuestion(actor, q, teacherIds)) visibleTopicIds.add(q.topic_id);
+    }
+    for (const m of db.materials) {
+      if (
+        m.topic_id &&
+        teacherIds.has(m.teacher_id) &&
+        (!m.class_id || m.class_id === actor.class_id) &&
+        matchesStudentYearGroup(actor, m.target_year_group)
+      ) {
+        visibleTopicIds.add(m.topic_id);
+      }
+    }
+    for (const l of db.lessons) {
+      if (
+        l.topic_id &&
+        teacherIds.has(l.teacher_id) &&
+        (!l.class_id || l.class_id === actor.class_id) &&
+        matchesStudentYearGroup(actor, l.target_year_group)
+      ) {
+        visibleTopicIds.add(l.topic_id);
+      }
+    }
+    for (const qz of db.quizzes) {
+      if (qz.topic_id && canStudentAccessQuiz(actor, qz)) {
+        visibleTopicIds.add(qz.topic_id);
+      }
+    }
+    return { visibleTopicIds, teacherIds };
+  }
+
+  function getScopedSubjects(actor: StoredUser) {
+    const db = getDb();
+    if (actor.role === 'teacher') {
+      const allowedSubjects = getTeacherSubjectIds(actor);
+      return db.subjects.filter((s) => allowedSubjects.has(s.id));
+    }
+    if (actor.role !== 'student') {
+      return db.subjects;
+    }
+    const { visibleTopicIds, teacherIds } = getStudentVisibleTopicIds(actor);
+    const visibleSubjectIds = new Set(
+      db.topics.filter((t) => visibleTopicIds.has(t.id)).map((t) => t.subject_id),
+    );
+    for (const sc of db.schedule) {
+      if (
+        sc.entry_type !== 'duty' &&
+        sc.subject_id &&
+        sc.teacher_id &&
+        teacherIds.has(sc.teacher_id) &&
+        (!actor.class_id || sc.class_id === actor.class_id)
+      ) {
+        visibleSubjectIds.add(sc.subject_id);
+      }
+    }
+    return db.subjects.filter((s) => visibleSubjectIds.has(s.id));
+  }
+
+  function getScopedTopics(actor: StoredUser) {
+    const db = getDb();
+    if (actor.role === 'teacher') {
+      const allowedSubjects = getTeacherSubjectIds(actor);
+      return db.topics.filter((t) => allowedSubjects.has(t.subject_id));
+    }
+    if (actor.role !== 'student') {
+      return db.topics;
+    }
+    const { visibleTopicIds } = getStudentVisibleTopicIds(actor);
+    return db.topics.filter((t) => visibleTopicIds.has(t.id));
+  }
+
+  function getScopedQuestions(actor: StoredUser) {
+    const db = getDb();
+    const canSeeAnswers = actor.role === 'owner' || actor.role === 'admin' || actor.role === 'teacher';
+    let sourceQuestions = db.questions;
+    if (actor.role === 'student') {
+      const teacherIds = getStudentTeacherIds(actor);
+      sourceQuestions = sourceQuestions.filter((q) => canStudentAccessQuestion(actor, q, teacherIds));
+    } else if (actor.role === 'teacher' || actor.role === 'admin') {
+      const allowedTopicIds =
+        actor.role === 'teacher'
+          ? new Set(
+              db.topics.filter((t) => getTeacherSubjectIds(actor).has(t.subject_id)).map((t) => t.id),
+            )
+          : null;
+      sourceQuestions = sourceQuestions.filter((q) => {
+        if (allowedTopicIds && !allowedTopicIds.has(q.topic_id)) return false;
+        const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
+        if (creator && creator.role !== 'owner' && !isSameSchool(actor.school_id, creator.school_id)) {
+          return false;
+        }
+        return true;
+      });
+    }
+    return sourceQuestions.map((q) => {
+      const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
+      return {
+        id: q.id,
+        topic_id: q.topic_id,
+        title: q.title,
+        stage: q.stage,
+        target_year_group: q.target_year_group ?? null,
+        image_url: q.image_url,
+        audio_url: q.audio_url ?? null,
+        audio_name: q.audio_name ?? null,
+        points: q.points,
+        slot_count: q.answer_groups.length,
+        image_width_cm: q.image_width_cm,
+        require_multi: q.require_multi,
+        answer_mode: q.answer_mode || 'short',
+        ...(Array.isArray(q.mcq_options) && q.mcq_options.length > 0 ? { mcq_options: q.mcq_options } : {}),
+        ...(Array.isArray(q.standards) && q.standards.length > 0 ? { standards: q.standards } : {}),
+        created_by: q.created_by ?? null,
+        created_by_name: q.created_by_name ?? null,
+        created_by_role: creator?.role ?? null,
+        created_at: q.created_at,
+        ...(canSeeAnswers ? { answer_groups: q.answer_groups } : {}),
+      };
+    });
+  }
+
+  function getScopedQuestionAssignments(actor: StoredUser) {
+    const db = getDb();
+    let list = db.question_assignments;
+    if (actor.role === 'teacher') {
+      const accessibleTeachers = getAccessibleTeacherIds(actor);
+      list = list.filter((a) => accessibleTeachers.has(a.teacher_id));
+    } else if (actor.role === 'admin') {
+      list = list.filter((a) => {
+        const t = db.users.find((u) => u.id === a.teacher_id);
+        return Boolean(t && isSameSchool(actor.school_id, t.school_id));
+      });
+    }
+    return list;
+  }
+
+  function getScopedTasks(actor: StoredUser) {
+    const db = getDb();
+    if (actor.role === 'student' || actor.role === 'parent') return [];
+    const supervised = getSupervisedStaffIds(actor);
+    let list = db.tasks || [];
+    if (actor.role === 'admin') {
+      list = list.filter((t) => {
+        const assignee = db.users.find((u) => u.id === t.assigned_to);
+        return isSameSchool(actor.school_id, t.school_id ?? assignee?.school_id);
+      });
+    } else if (actor.role === 'teacher') {
+      list = list.filter(
+        (t) =>
+          t.assigned_to === actor.id ||
+          t.created_by === actor.id ||
+          supervised.has(t.assigned_to),
+      );
+    }
+
+    const urgencyWeight: Record<string, number> = {
+      urgent: 0,
+      high: 1,
+      medium: 2,
+      low: 3,
+    };
+
+    return [...list].sort((a, b) => {
+      if (a.status === 'completed' && b.status !== 'completed') return 1;
+      if (a.status !== 'completed' && b.status === 'completed') return -1;
+      const uw = (urgencyWeight[a.urgency] ?? 2) - (urgencyWeight[b.urgency] ?? 2);
+      if (uw !== 0) return uw;
+      return a.due_date.localeCompare(b.due_date) || b.created_at.localeCompare(a.created_at);
+    });
+  }
+
+  function getScopedSolvedQuestionIds(actor: StoredUser) {
+    const db = getDb();
+    return Array.from(
+      new Set(
+        db.attempts
+          .filter((a) => a.student_id === actor.id && a.is_correct)
+          .map((a) => a.question_id),
+      ),
+    );
+  }
+
+  function getUnreadMessageCount(actor: StoredUser) {
+    const db = getDb();
+    return db.messages.filter((m) => m.recipient_id === actor.id && !m.read).length;
+  }
+
+  app.post('/api/presence/ping', requireAuth, (req: AuthedRequest, res: Response) => {
+    const realActor = req.realAuthUser || req.authUser!;
+    recordUserPresence(realActor.id);
+    res.json({ ok: true, ts: Date.now(), users: getScopedPresenceUsers(req.authUser!) });
+  });
+
+  app.get('/api/presence', requireAuth, (req: AuthedRequest, res: Response) => {
+    res.json({ users: getScopedPresenceUsers(req.authUser!) });
+  });
+
+  app.get('/api/workspace/bootstrap', requireAuth, (req: AuthedRequest, res: Response) => {
+    const actor = req.authUser!;
+    const leader = req.realAuthUser || actor;
+    const isTeacher = actor.role === 'teacher';
+    const isStaff = actor.role !== 'student' && actor.role !== 'parent';
+    res.json({
+      schools: getScopedSchools(actor),
+      classes: getScopedClasses(actor),
+      year_groups: getScopedYearGroups(actor),
+      departments: getScopedDepartments(actor),
+      users: getScopedUsers(actor),
+      subjects: getScopedSubjects(actor),
+      topics: getScopedTopics(actor),
+      questions: getScopedQuestions(actor),
+      unread_count: getUnreadMessageCount(actor),
+      question_assignments: isTeacher ? getScopedQuestionAssignments(actor) : [],
+      staff: getScopedSupervisedStaff(leader),
+      tasks: isStaff ? getScopedTasks(actor) : [],
+      presence_users: getScopedPresenceUsers(actor),
+      solved_question_ids: actor.role === 'student' ? getScopedSolvedQuestionIds(actor) : [],
+    });
   });
 
   // --- SCHEDULE EXPIRY & 5-MINUTE LESSON/DUTY REMINDER WORKER ---
@@ -1260,6 +1608,290 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
+  // --- GAME ARCADE: PLAY HISTORY, WINNERS & LIVE ONLINE STUDENT CHALLENGES ---
+  function enrichArcadeChallenge(c: StoredDatabase['arcade_challenges'][number]) {
+    const db = getDb();
+    const challenger = db.users.find((u) => u.id === c.challenger_id);
+    const opponent = db.users.find((u) => u.id === c.opponent_id);
+    const winner = c.winner_id ? db.users.find((u) => u.id === c.winner_id) : null;
+    return {
+      ...c,
+      challenger_name: challenger?.full_name || 'Student',
+      opponent_name: opponent?.full_name || 'Student',
+      winner_name: winner?.full_name || null,
+      challenger_online: isUserOnlineNow(c.challenger_id),
+      opponent_online: isUserOnlineNow(c.opponent_id),
+    };
+  }
+
+  app.get('/api/arcade/state', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const runs = db.arcade_runs
+      .filter((r) => {
+        if (actor.role === 'owner') return true;
+        const player = db.users.find((u) => u.id === r.student_id);
+        const runSchool = r.school_id ?? player?.school_id ?? null;
+        return isSameSchool(actor.school_id, runSchool);
+      })
+      .sort((a, b) => b.finished_at.localeCompare(a.finished_at))
+      .slice(0, 120);
+
+    const challenges = db.arcade_challenges
+      .filter((c) => {
+        if (actor.role === 'owner') return true;
+        const chall = db.users.find((u) => u.id === c.challenger_id);
+        const matchSchool = c.school_id ?? chall?.school_id ?? null;
+        if (!isSameSchool(actor.school_id, matchSchool)) return false;
+        if (actor.role === 'student') {
+          return c.challenger_id === actor.id || c.opponent_id === actor.id || c.status === 'completed';
+        }
+        return true;
+      })
+      .map(enrichArcadeChallenge)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .slice(0, 80);
+
+    res.json({ runs, challenges });
+  });
+
+  app.post('/api/arcade/runs', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const gameId = String(req.body?.game_id || '').trim();
+    const game = db.deployed_games.find((g) => g.id === gameId);
+    if (!game) {
+      res.status(404).json({ error: 'Arcade game not found.' });
+      return;
+    }
+    const rawScore = req.body?.score !== undefined && req.body?.score !== null ? Number(req.body.score) : null;
+    const rawElapsed = req.body?.elapsed_ms !== undefined && req.body?.elapsed_ms !== null ? Number(req.body.elapsed_ms) : null;
+    const won = Boolean(req.body?.won);
+
+    const run = {
+      id: `arun-${crypto.randomUUID()}`,
+      game_id: game.id,
+      game_title: game.title,
+      student_id: actor.id,
+      student_name: actor.full_name,
+      school_id: actor.school_id ?? null,
+      mode: 'solo' as const,
+      score: rawScore !== null && Number.isFinite(rawScore) ? Math.max(0, Math.round(rawScore)) : null,
+      elapsed_ms: rawElapsed !== null && Number.isFinite(rawElapsed) ? Math.max(0, Math.round(rawElapsed)) : null,
+      won,
+      finished_at: new Date().toISOString(),
+    };
+    db.arcade_runs.unshift(run);
+    if (won && actor.role === 'student') {
+      actor.score = (actor.score || 0) + 10;
+    }
+    saveDb();
+    broadcastEvent('arcade:updated', { run_id: run.id });
+    if (won && actor.role === 'student') {
+      broadcastEvent('leaderboard:updated', { student_id: actor.id });
+    }
+    res.json({ run, new_score: actor.score });
+  });
+
+  app.post('/api/arcade/challenges', requireAuth, requireRole('student'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const gameId = String(req.body?.game_id || '').trim();
+    const opponentId = String(req.body?.opponent_id || '').trim();
+    const game = db.deployed_games.find((g) => g.id === gameId);
+    if (!game) {
+      res.status(404).json({ error: 'Select a valid Arcade game to challenge with.' });
+      return;
+    }
+    if (!opponentId || opponentId === actor.id) {
+      res.status(400).json({ error: 'Choose an online classmate to challenge.' });
+      return;
+    }
+    const opponent = db.users.find((u) => u.id === opponentId && u.role === 'student');
+    if (!opponent || !isSameSchool(actor.school_id, opponent.school_id)) {
+      res.status(403).json({ error: 'You can only challenge students in your own school.' });
+      return;
+    }
+    // Both challenger and opponent MUST be online right now
+    const challengerTs = getUserLastSeenMs(actor);
+    const opponentTs = getUserLastSeenMs(opponent);
+    const nowMs = Date.now();
+    if (!challengerTs || nowMs - challengerTs > ONLINE_WINDOW_MS || !opponentTs || nowMs - opponentTs > ONLINE_WINDOW_MS) {
+      res.status(400).json({
+        error: `${opponent.full_name} must be online right now (along with you) to start a live Arcade challenge.`,
+      });
+      return;
+    }
+
+    const existingActiveOrPending = db.arcade_challenges.find(
+      (c) =>
+        (c.status === 'pending' || c.status === 'active') &&
+        ((c.challenger_id === actor.id && c.opponent_id === opponent.id) ||
+          (c.challenger_id === opponent.id && c.opponent_id === actor.id)),
+    );
+    if (existingActiveOrPending) {
+      res.status(409).json({ error: `You already have an open Arcade challenge with ${opponent.full_name}.` });
+      return;
+    }
+
+    const challenge = {
+      id: `ach-${crypto.randomUUID()}`,
+      game_id: game.id,
+      game_title: game.title,
+      school_id: actor.school_id ?? opponent.school_id ?? null,
+      challenger_id: actor.id,
+      opponent_id: opponent.id,
+      status: 'pending' as const,
+      winner_id: null,
+      started_at: null,
+      finished_at: null,
+      challenger_elapsed_ms: null,
+      opponent_elapsed_ms: null,
+      challenger_score: null,
+      opponent_score: null,
+      created_at: new Date().toISOString(),
+    };
+    db.arcade_challenges.unshift(challenge);
+    saveDb();
+    const enriched = enrichArcadeChallenge(challenge);
+    broadcastEvent('arcade:updated', { challenge: enriched });
+    res.json({ challenge: enriched });
+  });
+
+  app.post('/api/arcade/challenges/:id/accept', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const ch = db.arcade_challenges.find((c) => c.id === req.params.id);
+    if (!ch) {
+      res.status(404).json({ error: 'Arcade challenge not found.' });
+      return;
+    }
+    if (ch.opponent_id !== actor.id) {
+      res.status(403).json({ error: 'Only the challenged student can accept this Arcade match.' });
+      return;
+    }
+    if (ch.status !== 'pending') {
+      res.status(400).json({ error: 'This Arcade challenge is no longer pending.' });
+      return;
+    }
+    const challenger = db.users.find((u) => u.id === ch.challenger_id);
+    const challengerTs = challenger ? getUserLastSeenMs(challenger) : null;
+    if (!challengerTs || Date.now() - challengerTs > 65_000) {
+      ch.status = 'cancelled';
+      saveDb();
+      broadcastEvent('arcade:updated', { challenge: enrichArcadeChallenge(ch) });
+      res.status(400).json({ error: 'Challenger went offline before the match started.' });
+      return;
+    }
+    ch.status = 'active';
+    ch.started_at = new Date().toISOString();
+    saveDb();
+    const enriched = enrichArcadeChallenge(ch);
+    broadcastEvent('arcade:updated', { challenge: enriched });
+    res.json({ challenge: enriched });
+  });
+
+  app.post('/api/arcade/challenges/:id/decline', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const ch = db.arcade_challenges.find((c) => c.id === req.params.id);
+    if (!ch) {
+      res.status(404).json({ error: 'Arcade challenge not found.' });
+      return;
+    }
+    if (ch.challenger_id !== actor.id && ch.opponent_id !== actor.id) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+    if (ch.status === 'pending') {
+      ch.status = ch.challenger_id === actor.id ? 'cancelled' : 'declined';
+      saveDb();
+      broadcastEvent('arcade:updated', { challenge: enrichArcadeChallenge(ch) });
+    }
+    res.json({ challenge: enrichArcadeChallenge(ch) });
+  });
+
+  app.post('/api/arcade/challenges/:id/finish', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const ch = db.arcade_challenges.find((c) => c.id === req.params.id);
+    if (!ch) {
+      res.status(404).json({ error: 'Arcade challenge not found.' });
+      return;
+    }
+    if (ch.challenger_id !== actor.id && ch.opponent_id !== actor.id) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+    const rawScore = req.body?.score !== undefined && req.body?.score !== null ? Number(req.body.score) : null;
+    const rawElapsed = req.body?.elapsed_ms !== undefined && req.body?.elapsed_ms !== null ? Number(req.body.elapsed_ms) : null;
+    const computedElapsed =
+      rawElapsed !== null && Number.isFinite(rawElapsed) && rawElapsed >= 0
+        ? Math.round(rawElapsed)
+        : ch.started_at
+          ? Math.max(0, Date.now() - Date.parse(ch.started_at))
+          : null;
+    const cleanScore = rawScore !== null && Number.isFinite(rawScore) ? Math.max(0, Math.round(rawScore)) : null;
+
+    if (actor.id === ch.challenger_id) {
+      if (computedElapsed !== null) ch.challenger_elapsed_ms = computedElapsed;
+      if (cleanScore !== null) ch.challenger_score = cleanScore;
+    } else {
+      if (computedElapsed !== null) ch.opponent_elapsed_ms = computedElapsed;
+      if (cleanScore !== null) ch.opponent_score = cleanScore;
+    }
+
+    // First student to finish wins!
+    if (ch.status !== 'active' || ch.winner_id) {
+      saveDb();
+      res.json({
+        challenge: enrichArcadeChallenge(ch),
+        won: ch.winner_id === actor.id,
+        already_finished: true,
+        new_score: actor.score,
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    ch.status = 'completed';
+    ch.winner_id = actor.id;
+    ch.finished_at = nowIso;
+
+    const opponentUserId = actor.id === ch.challenger_id ? ch.opponent_id : ch.challenger_id;
+    const opponentUser = db.users.find((u) => u.id === opponentUserId);
+
+    actor.score = (actor.score || 0) + 25;
+
+    db.arcade_runs.unshift({
+      id: `arun-${crypto.randomUUID()}`,
+      game_id: ch.game_id,
+      game_title: ch.game_title,
+      student_id: actor.id,
+      student_name: actor.full_name,
+      school_id: ch.school_id ?? actor.school_id ?? null,
+      mode: 'challenge',
+      score: cleanScore,
+      elapsed_ms: computedElapsed,
+      won: true,
+      opponent_id: opponentUserId,
+      opponent_name: opponentUser?.full_name || 'Opponent',
+      challenge_id: ch.id,
+      finished_at: nowIso,
+    });
+
+    saveDb();
+    const enriched = enrichArcadeChallenge(ch);
+    broadcastEvent('arcade:updated', { challenge: enriched });
+    broadcastEvent('leaderboard:updated', { student_id: actor.id });
+    res.json({
+      challenge: enriched,
+      won: true,
+      already_finished: false,
+      new_score: actor.score,
+    });
+  });
+
   // Upload endpoint
   app.post('/api/uploads', requireAuth, (req: AuthedRequest, res: Response) => {
     upload.single('file')(req, res, async (err) => {
@@ -1282,6 +1914,35 @@ async function startServer(): Promise<void> {
         originalName: req.file.originalname,
         mimeType: req.file.mimetype,
       });
+    });
+  });
+
+  app.post('/api/uploads/batch', requireAuth, (req: AuthedRequest, res: Response) => {
+    upload.array('files', 25)(req, res, async (err) => {
+      if (err) {
+        res.status(400).json({ error: err.message || 'Batch upload failed.' });
+        return;
+      }
+      const files = (req.files as Express.Multer.File[] | undefined) || [];
+      if (files.length === 0) {
+        res.status(400).json({ error: 'Select at least one image or file to upload.' });
+        return;
+      }
+      const out: Array<{ url: string; originalName: string; mimeType: string }> = [];
+      for (const f of files) {
+        try {
+          const fileBuf = fs.readFileSync(f.path);
+          await uploadCloudAsset(`uploads/${f.filename}`, fileBuf, f.mimetype);
+        } catch {
+          // Best-effort cloud backup
+        }
+        out.push({
+          url: `/uploads/${f.filename}`,
+          originalName: f.originalname,
+          mimeType: f.mimetype,
+        });
+      }
+      res.json({ files: out });
     });
   });
 
@@ -1442,6 +2103,7 @@ async function startServer(): Promise<void> {
         res.status(401).json({ error: 'Invalid student username or password.' });
         return;
       }
+      recordUserPresence(user.id);
       const token = signSessionToken(user.id, user.role);
       res.json({ token, user: toPublicUser(user) });
       return;
@@ -1453,6 +2115,7 @@ async function startServer(): Promise<void> {
 
     if (!existingOwner && envOwnerPass && password === envOwnerPass && email.includes('@')) {
       const { salt, hash } = hashPassword(password);
+      const nowIso = new Date().toISOString();
       const owner: StoredUser = {
         id: `usr-${crypto.randomUUID()}`,
         role: 'owner',
@@ -1465,10 +2128,12 @@ async function startServer(): Promise<void> {
         score: 0,
         questions_solved: 0,
         subscription_waived: true,
-        created_at: new Date().toISOString(),
+        last_seen_at: nowIso,
+        created_at: nowIso,
       };
       db.users.push(owner);
       saveDb();
+      recordUserPresence(owner.id);
       const token = signSessionToken(owner.id, owner.role);
       res.json({ token, user: toPublicUser(owner) });
       return;
@@ -1484,8 +2149,18 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
+    recordUserPresence(user.id);
     const token = signSessionToken(user.id, user.role);
     res.json({ token, user: toPublicUser(user) });
+  });
+
+  app.post('/api/auth/logout', requireAuth, (req: AuthedRequest, res: Response) => {
+    const actor = req.realAuthUser || req.authUser!;
+    const offlineTs = Date.now() - ONLINE_WINDOW_MS - 1_000;
+    presenceLastSeen.set(actor.id, offlineTs);
+    actor.last_seen_at = new Date(offlineTs).toISOString();
+    saveDb();
+    res.json({ ok: true });
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -1524,25 +2199,13 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/hierarchy/staff', requireAuth, (req: AuthedRequest, res: Response) => {
-    const db = getDb();
     const leader = req.realAuthUser || req.authUser!;
-    const supervisedIds = getSupervisedStaffIds(leader);
-    const staff = db.users
-      .filter((u) => supervisedIds.has(u.id))
-      .sort((a, b) => getHierarchyRank(b) - getHierarchyRank(a) || a.full_name.localeCompare(b.full_name))
-      .map(toEnrichedPublicUser);
-    res.json({ staff });
+    res.json({ staff: getScopedSupervisedStaff(leader) });
   });
 
   // --- SCHOOLS ---
   app.get('/api/schools', requireAuth, (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const actor = req.authUser!;
-    if (actor.role === 'owner') {
-      res.json({ schools: db.schools });
-      return;
-    }
-    res.json({ schools: actor.school_id ? db.schools.filter((s) => s.id === actor.school_id) : [] });
+    res.json({ schools: getScopedSchools(req.authUser!) });
   });
 
   app.post('/api/schools', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
@@ -1604,15 +2267,7 @@ async function startServer(): Promise<void> {
 
   // --- CUSTOMIZABLE YEAR GROUPS ---
   app.get('/api/year-groups', requireAuth, (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const actor = req.authUser!;
-    const list = db.year_groups.filter(
-      (yg) =>
-        actor.role === 'owner' ||
-        !yg.school_id ||
-        yg.school_id === actor.school_id,
-    );
-    res.json({ year_groups: list });
+    res.json({ year_groups: getScopedYearGroups(req.authUser!) });
   });
 
   app.post('/api/year-groups', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -1759,23 +2414,7 @@ async function startServer(): Promise<void> {
 
   // --- CLASSES ---
   app.get('/api/classes', requireAuth, (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const actor = req.authUser!;
-    let classes = db.classes;
-    if (actor.role === 'teacher') {
-      const teacherClassIds = getTeacherClassIds(actor);
-      classes = classes.filter((c) => teacherClassIds.has(c.id));
-    } else if (actor.role === 'admin') {
-      classes = classes.filter((c) => isSameSchool(actor.school_id, c.school_id));
-    } else if (actor.role === 'student') {
-      classes = classes.filter((c) => c.id === actor.class_id && (!c.school_id || isSameSchool(actor.school_id, c.school_id)));
-    } else if (actor.role === 'parent') {
-      const childClassIds = new Set(
-        db.users.filter((u) => actor.child_ids?.includes(u.id)).map((u) => u.class_id),
-      );
-      classes = classes.filter((c) => childClassIds.has(c.id));
-    }
-    res.json({ classes });
+    res.json({ classes: getScopedClasses(req.authUser!) });
   });
 
   app.post('/api/classes', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -1834,56 +2473,7 @@ async function startServer(): Promise<void> {
 
   // --- USERS & RBAC ---
   app.get('/api/users', requireAuth, (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const actor = req.authUser!;
-    let list = db.users;
-    if (actor.role === 'admin') {
-      list = list.filter((u) => u.role !== 'owner' && isSameSchool(actor.school_id, u.school_id));
-    } else if (actor.role === 'teacher') {
-      const accessibleTeachers = getAccessibleTeacherIds(actor);
-      list = list.filter(
-        (u) =>
-          u.id === actor.id ||
-          accessibleTeachers.has(u.id) ||
-          (u.role === 'admin' && isSameSchool(actor.school_id, u.school_id)) ||
-          (u.role === 'student' && canAccessStudent(actor, u)) ||
-          (u.role === 'parent' &&
-            Boolean(
-              u.child_ids?.some((cid) => {
-                const st = db.users.find((s) => s.id === cid && s.role === 'student');
-                return Boolean(st && canAccessStudent(actor, st));
-              }),
-            )),
-      );
-    } else if (actor.role === 'student') {
-      const teacherIds = getStudentTeacherIds(actor);
-      const myYg = resolveUserYearGroup(actor)?.toLowerCase() || '';
-      list = list.filter(
-        (u) =>
-          (u.role === 'student' &&
-            isSameSchool(actor.school_id, u.school_id) &&
-            (myYg
-              ? resolveUserYearGroup(u)?.toLowerCase() === myYg
-              : !actor.class_id || u.class_id === actor.class_id)) ||
-          teacherIds.has(u.id),
-      );
-    } else if (actor.role === 'parent') {
-      const childTeacherIds = new Set<string>();
-      for (const cid of actor.child_ids || []) {
-        const ch = db.users.find((s) => s.id === cid && s.role === 'student');
-        if (ch) {
-          for (const tid of getStudentTeacherIds(ch)) childTeacherIds.add(tid);
-        }
-      }
-      list = list.filter(
-        (u) =>
-          u.id === actor.id ||
-          actor.child_ids?.includes(u.id) ||
-          childTeacherIds.has(u.id) ||
-          (u.role === 'admin' && isSameSchool(actor.school_id, u.school_id)),
-      );
-    }
-    res.json({ users: list.map(toEnrichedPublicUser) });
+    res.json({ users: getScopedUsers(req.authUser!) });
   });
 
   // --- LEADERBOARD (TEACHERS SEE ALL YEAR GROUPS ACROSS PLATFORM ONLY HERE; SCHOOL-SCOPED OTHERWISE) ---
@@ -2453,13 +3043,7 @@ async function startServer(): Promise<void> {
 
   // --- DEPARTMENTS (HEAD OF DEPARTMENT & STAFF) ---
   app.get('/api/departments', requireAuth, (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const actor = req.authUser!;
-    const list =
-      actor.role === 'owner'
-        ? db.departments
-        : db.departments.filter((d) => isSameSchool(actor.school_id, d.school_id));
-    res.json({ departments: list });
+    res.json({ departments: getScopedDepartments(req.authUser!) });
   });
 
   app.post('/api/departments', requireAuth, requireRole('owner', 'admin'), (req: AuthedRequest, res: Response) => {
@@ -2644,62 +3228,7 @@ async function startServer(): Promise<void> {
 
   // --- SUBJECTS, TOPICS & QUESTIONS ---
   app.get('/api/subjects', requireAuth, (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const actor = req.authUser!;
-    if (actor.role === 'teacher') {
-      const allowedSubjects = getTeacherSubjectIds(actor);
-      res.json({ subjects: db.subjects.filter((s) => allowedSubjects.has(s.id)) });
-      return;
-    }
-    if (actor.role !== 'student') {
-      res.json({ subjects: db.subjects });
-      return;
-    }
-    const teacherIds = getStudentTeacherIds(actor);
-    const visibleTopicIds = new Set<string>();
-    for (const q of db.questions) {
-      if (canStudentAccessQuestion(actor, q, teacherIds)) visibleTopicIds.add(q.topic_id);
-    }
-    for (const m of db.materials) {
-      if (
-        m.topic_id &&
-        teacherIds.has(m.teacher_id) &&
-        (!m.class_id || m.class_id === actor.class_id) &&
-        matchesStudentYearGroup(actor, m.target_year_group)
-      ) {
-        visibleTopicIds.add(m.topic_id);
-      }
-    }
-    for (const l of db.lessons) {
-      if (
-        l.topic_id &&
-        teacherIds.has(l.teacher_id) &&
-        (!l.class_id || l.class_id === actor.class_id) &&
-        matchesStudentYearGroup(actor, l.target_year_group)
-      ) {
-        visibleTopicIds.add(l.topic_id);
-      }
-    }
-    for (const qz of db.quizzes) {
-      if (qz.topic_id && canStudentAccessQuiz(actor, qz)) {
-        visibleTopicIds.add(qz.topic_id);
-      }
-    }
-    const visibleSubjectIds = new Set(
-      db.topics.filter((t) => visibleTopicIds.has(t.id)).map((t) => t.subject_id),
-    );
-    for (const sc of db.schedule) {
-      if (
-        sc.entry_type !== 'duty' &&
-        sc.subject_id &&
-        sc.teacher_id &&
-        teacherIds.has(sc.teacher_id) &&
-        (!actor.class_id || sc.class_id === actor.class_id)
-      ) {
-        visibleSubjectIds.add(sc.subject_id);
-      }
-    }
-    res.json({ subjects: db.subjects.filter((s) => visibleSubjectIds.has(s.id)) });
+    res.json({ subjects: getScopedSubjects(req.authUser!) });
   });
 
   app.post('/api/subjects', requireAuth, requireRole('owner', 'admin'), (req: AuthedRequest, res: Response) => {
@@ -2846,48 +3375,7 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/topics', requireAuth, (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const actor = req.authUser!;
-    if (actor.role === 'teacher') {
-      const allowedSubjects = getTeacherSubjectIds(actor);
-      res.json({ topics: db.topics.filter((t) => allowedSubjects.has(t.subject_id)) });
-      return;
-    }
-    if (actor.role !== 'student') {
-      res.json({ topics: db.topics });
-      return;
-    }
-    const teacherIds = getStudentTeacherIds(actor);
-    const visibleTopicIds = new Set<string>();
-    for (const q of db.questions) {
-      if (canStudentAccessQuestion(actor, q, teacherIds)) visibleTopicIds.add(q.topic_id);
-    }
-    for (const m of db.materials) {
-      if (
-        m.topic_id &&
-        teacherIds.has(m.teacher_id) &&
-        (!m.class_id || m.class_id === actor.class_id) &&
-        matchesStudentYearGroup(actor, m.target_year_group)
-      ) {
-        visibleTopicIds.add(m.topic_id);
-      }
-    }
-    for (const l of db.lessons) {
-      if (
-        l.topic_id &&
-        teacherIds.has(l.teacher_id) &&
-        (!l.class_id || l.class_id === actor.class_id) &&
-        matchesStudentYearGroup(actor, l.target_year_group)
-      ) {
-        visibleTopicIds.add(l.topic_id);
-      }
-    }
-    for (const qz of db.quizzes) {
-      if (qz.topic_id && canStudentAccessQuiz(actor, qz)) {
-        visibleTopicIds.add(qz.topic_id);
-      }
-    }
-    res.json({ topics: db.topics.filter((t) => visibleTopicIds.has(t.id)) });
+    res.json({ topics: getScopedTopics(req.authUser!) });
   });
 
   app.post('/api/topics', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -2950,71 +3438,11 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/questions', requireAuth, (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const actor = req.authUser!;
-    const canSeeAnswers = actor.role === 'owner' || actor.role === 'admin' || actor.role === 'teacher';
-    let sourceQuestions = db.questions;
-    if (actor.role === 'student') {
-      const teacherIds = getStudentTeacherIds(actor);
-      sourceQuestions = sourceQuestions.filter((q) => canStudentAccessQuestion(actor, q, teacherIds));
-    } else if (actor.role === 'teacher' || actor.role === 'admin') {
-      const allowedTopicIds =
-        actor.role === 'teacher'
-          ? new Set(
-              db.topics.filter((t) => getTeacherSubjectIds(actor).has(t.subject_id)).map((t) => t.id),
-            )
-          : null;
-      sourceQuestions = sourceQuestions.filter((q) => {
-        if (allowedTopicIds && !allowedTopicIds.has(q.topic_id)) return false;
-        const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
-        if (creator && creator.role !== 'owner' && !isSameSchool(actor.school_id, creator.school_id)) {
-          return false;
-        }
-        return true;
-      });
-    }
-    const questions = sourceQuestions.map((q) => {
-      const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
-      return {
-        id: q.id,
-        topic_id: q.topic_id,
-        title: q.title,
-        stage: q.stage,
-        target_year_group: q.target_year_group ?? null,
-        image_url: q.image_url,
-        audio_url: q.audio_url ?? null,
-        audio_name: q.audio_name ?? null,
-        points: q.points,
-        slot_count: q.answer_groups.length,
-        image_width_cm: q.image_width_cm,
-        require_multi: q.require_multi,
-        answer_mode: q.answer_mode || 'short',
-        ...(Array.isArray(q.mcq_options) && q.mcq_options.length > 0 ? { mcq_options: q.mcq_options } : {}),
-        ...(Array.isArray(q.standards) && q.standards.length > 0 ? { standards: q.standards } : {}),
-        created_by: q.created_by ?? null,
-        created_by_name: q.created_by_name ?? null,
-        created_by_role: creator?.role ?? null,
-        created_at: q.created_at,
-        ...(canSeeAnswers ? { answer_groups: q.answer_groups } : {}),
-      };
-    });
-    res.json({ questions });
+    res.json({ questions: getScopedQuestions(req.authUser!) });
   });
 
   app.get('/api/question-assignments', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const actor = req.authUser!;
-    let list = db.question_assignments;
-    if (actor.role === 'teacher') {
-      const accessibleTeachers = getAccessibleTeacherIds(actor);
-      list = list.filter((a) => accessibleTeachers.has(a.teacher_id));
-    } else if (actor.role === 'admin') {
-      list = list.filter((a) => {
-        const t = db.users.find((u) => u.id === a.teacher_id);
-        return Boolean(t && isSameSchool(actor.school_id, t.school_id));
-      });
-    }
-    res.json({ assignments: list });
+    res.json({ assignments: getScopedQuestionAssignments(req.authUser!) });
   });
 
   app.put('/api/questions/:id/assign', requireAuth, requireRole('teacher'), (req: AuthedRequest, res: Response) => {
@@ -3177,6 +3605,127 @@ async function startServer(): Promise<void> {
     saveDb();
     broadcastEvent('questions:updated', { question_id: q.id });
     res.json({ question: { ...q, slot_count: q.answer_groups.length } });
+  });
+
+  app.post('/api/questions/batch', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const rawItems = Array.isArray(req.body?.questions) ? req.body.questions : [];
+    if (rawItems.length === 0) {
+      res.status(400).json({ error: 'Add at least one question to publish in this batch.' });
+      return;
+    }
+    if (rawItems.length > 30) {
+      res.status(400).json({ error: 'Batch upload supports up to 30 questions at a time.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const teacherAllowedSubjects = actor.role === 'teacher' ? getTeacherSubjectIds(actor) : null;
+    const createdQuestions: StoredDatabase['questions'] = [];
+
+    for (let i = 0; i < rawItems.length; i++) {
+      const item = rawItems[i] || {};
+      const label = `Question #${i + 1}`;
+      const title = String(item.title || '').trim();
+      const topicId = String(item.topic_id || '').trim();
+      const stage = String(item.stage || 'Primary Stage 5');
+      const imageUrl = String(item.image_url || '').trim();
+      const audioUrl = item.audio_url ? String(item.audio_url).trim() : null;
+      const audioName = item.audio_name ? String(item.audio_name).trim() : null;
+      const points = Math.max(1, Math.min(500, Number(item.points) || 10));
+      const widthCm = item.image_width_cm ? Number(item.image_width_cm) : null;
+      const rawAnswerMode = String(item.answer_mode || 'short');
+      const answerMode: 'short' | 'explanation' | 'mcq' =
+        rawAnswerMode === 'explanation' ? 'explanation' : rawAnswerMode === 'mcq' ? 'mcq' : 'short';
+      const rawMcqOptions: string[] = Array.isArray(item.mcq_options)
+        ? item.mcq_options.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+        : [];
+      const rawGroups: Array<{ values: string[] }> = Array.isArray(item.answer_groups)
+        ? item.answer_groups
+            .map((g: any) => ({
+              values: Array.isArray(g?.values)
+                ? g.values.map((v: unknown) => String(v || '').trim()).filter(Boolean)
+                : [],
+            }))
+            .filter((g: { values: string[] }) => g.values.length > 0)
+        : [];
+
+      if (!title || !topicId || rawGroups.length === 0) {
+        res.status(400).json({ error: `${label}: Title, topic, and at least one answer slot/choice are required.` });
+        return;
+      }
+      if (answerMode === 'short' && !imageUrl && !audioUrl) {
+        res.status(400).json({ error: `${label} ("${title}"): Upload an image or audio file.` });
+        return;
+      }
+      if (answerMode === 'mcq') {
+        const uniqueMcq = Array.from(new Set(rawMcqOptions));
+        if (uniqueMcq.length < 2) {
+          res.status(400).json({ error: `${label} ("${title}"): MCQ needs at least 2 distinct options.` });
+          return;
+        }
+        const correctOpt = String(rawGroups[0]?.values?.[0] || '').trim();
+        if (!uniqueMcq.some((opt) => opt.toLowerCase() === correctOpt.toLowerCase())) {
+          res.status(400).json({ error: `${label} ("${title}"): Pick the correct MCQ option.` });
+          return;
+        }
+      }
+      const topic = db.topics.find((t) => t.id === topicId);
+      if (!topic) {
+        res.status(404).json({ error: `${label}: Selected topic not found.` });
+        return;
+      }
+      if (teacherAllowedSubjects && !teacherAllowedSubjects.has(topic.subject_id)) {
+        res.status(403).json({ error: `${label}: Teachers can only upload questions in their assigned subjects.` });
+        return;
+      }
+      if (audioUrl && !canActorAttachAudio(actor, topicId)) {
+        res.status(403).json({ error: `${label}: Audio attachments require English teacher, Admin, or Owner access.` });
+        return;
+      }
+
+      const dedupedMcqOptions = answerMode === 'mcq' ? Array.from(new Set(rawMcqOptions)) : undefined;
+      const normalizedStandards = normalizeStandardsList(item.standards);
+      const normalizedGroups =
+        answerMode === 'mcq'
+          ? [{ values: [String(rawGroups[0]?.values?.[0] || '').trim()] }]
+          : rawGroups;
+
+      const targetYearGroupRaw = item.target_year_group ? String(item.target_year_group).trim() : '';
+      const targetYearGroup =
+        targetYearGroupRaw && targetYearGroupRaw.toLowerCase() !== 'all' ? targetYearGroupRaw : null;
+
+      createdQuestions.push({
+        id: `q-${crypto.randomUUID()}`,
+        topic_id: topicId,
+        title,
+        stage,
+        target_year_group: targetYearGroup,
+        image_url: imageUrl,
+        audio_url: audioUrl,
+        audio_name: audioName,
+        points,
+        require_multi: normalizedGroups.length > 1,
+        image_width_cm: widthCm && widthCm > 0 ? widthCm : null,
+        answer_mode: answerMode,
+        ...(dedupedMcqOptions ? { mcq_options: dedupedMcqOptions } : {}),
+        ...(normalizedStandards.length > 0 ? { standards: normalizedStandards } : {}),
+        answer_groups: normalizedGroups,
+        created_by: actor.id,
+        created_by_name: actor.full_name,
+        created_at: nowIso,
+      });
+    }
+
+    for (let i = createdQuestions.length - 1; i >= 0; i--) {
+      db.questions.unshift(createdQuestions[i]);
+    }
+    saveDb();
+    broadcastEvent('questions:updated', { batch_count: createdQuestions.length });
+    res.json({
+      questions: createdQuestions.map((q) => ({ ...q, slot_count: q.answer_groups.length })),
+    });
   });
 
   app.patch('/api/questions/:id/standards', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -3588,15 +4137,7 @@ async function startServer(): Promise<void> {
 
   // --- ATTEMPTS ---
   app.get('/api/attempts/mine', requireAuth, (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const solvedIds = Array.from(
-      new Set(
-        db.attempts
-          .filter((a) => a.student_id === req.authUser!.id && a.is_correct)
-          .map((a) => a.question_id),
-      ),
-    );
-    res.json({ solvedQuestionIds: solvedIds });
+    res.json({ solvedQuestionIds: getScopedSolvedQuestionIds(req.authUser!) });
   });
 
   app.post('/api/attempts', requireAuth, async (req: AuthedRequest, res: Response) => {
@@ -5329,9 +5870,7 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/messages/unread', requireAuth, (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const count = db.messages.filter((m) => m.recipient_id === req.authUser!.id && !m.read).length;
-    res.json({ count });
+    res.json({ count: getUnreadMessageCount(req.authUser!) });
   });
 
   app.get('/api/messages/thread/:otherId', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -6705,41 +7244,7 @@ async function startServer(): Promise<void> {
     requireAuth,
     requireRole('owner', 'admin', 'teacher'),
     (req: AuthedRequest, res: Response) => {
-      const db = getDb();
-      const actor = req.authUser!;
-      const supervised = getSupervisedStaffIds(actor);
-
-      let list = db.tasks || [];
-      if (actor.role === 'admin') {
-        list = list.filter((t) => {
-          const assignee = db.users.find((u) => u.id === t.assigned_to);
-          return isSameSchool(actor.school_id, t.school_id ?? assignee?.school_id);
-        });
-      } else if (actor.role === 'teacher') {
-        list = list.filter(
-          (t) =>
-            t.assigned_to === actor.id ||
-            t.created_by === actor.id ||
-            supervised.has(t.assigned_to),
-        );
-      }
-
-      const urgencyWeight: Record<string, number> = {
-        urgent: 0,
-        high: 1,
-        medium: 2,
-        low: 3,
-      };
-
-      const tasks = [...list].sort((a, b) => {
-        if (a.status === 'completed' && b.status !== 'completed') return 1;
-        if (a.status !== 'completed' && b.status === 'completed') return -1;
-        const uw = (urgencyWeight[a.urgency] ?? 2) - (urgencyWeight[b.urgency] ?? 2);
-        if (uw !== 0) return uw;
-        return a.due_date.localeCompare(b.due_date) || b.created_at.localeCompare(a.created_at);
-      });
-
-      res.json({ tasks });
+      res.json({ tasks: getScopedTasks(req.authUser!) });
     },
   );
 

@@ -14,7 +14,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { apiRequest, uploadFile } from '../lib/api';
+import { apiRequest, uploadFile, uploadFilesBatch } from '../lib/api';
 import { UserAvatar } from './UserAvatar';
 import {
   getAccessibleSubjectIds,
@@ -45,6 +45,25 @@ import type {
   UserRole,
   YearGroupConfig,
 } from '../types';
+
+interface BatchDraftItem {
+  localId: string;
+  imageFile: File | null;
+  previewUrl: string | null;
+  audioFile: File | null;
+  title: string;
+  topicId: string;
+  stage: string;
+  targetYearGroup: string;
+  points: number;
+  widthCm: string;
+  standardsRaw: string;
+  answerMode: 'short' | 'mcq' | 'explanation';
+  shortSlots: string[];
+  mcqOptions: string[];
+  mcqCorrectIdx: number;
+  explanationText: string;
+}
 
 interface SchoolAdminOwnerViewProps {
   tab: 'schools' | 'questions' | 'teachers' | 'classroom';
@@ -131,6 +150,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [subName, setSubName] = useState('');
   const [subIcon, setSubIcon] = useState('📚');
   const [subDesc, setSubDesc] = useState('');
+  const [creatingSubject, setCreatingSubject] = useState(false);
 
   // Topic divider form (Owner, Admin & Subject Teacher)
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
@@ -138,6 +158,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [topicIcon, setTopicIcon] = useState('📌');
   const [topicStage, setTopicStage] = useState('Primary & Lower Secondary');
   const [topicDesc, setTopicDesc] = useState('');
+  const [creatingTopic, setCreatingTopic] = useState(false);
 
   // Question builder form
   const [qTopicId, setQTopicId] = useState(topics[0]?.id || '');
@@ -161,6 +182,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [qFilterTopic, setQFilterTopic] = useState('all');
   const [qFilterOrigin, setQFilterOrigin] = useState<'all' | 'owner' | 'mine'>('all');
   const [publishingQ, setPublishingQ] = useState(false);
+  const [qPublishMode, setQPublishMode] = useState<'single' | 'batch'>('single');
+  const [batchItems, setBatchItems] = useState<BatchDraftItem[]>([]);
+  const [publishingBatch, setPublishingBatch] = useState(false);
   const [editingStdQId, setEditingStdQId] = useState<string | null>(null);
   const [draftStdInput, setDraftStdInput] = useState('');
   const [savingStd, setSavingStd] = useState(false);
@@ -411,6 +435,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
   const handleCreateSubject = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creatingSubject) return;
+    setCreatingSubject(true);
     try {
       const res = await apiRequest<{ subject: Subject }>('/api/subjects', {
         method: 'POST',
@@ -427,15 +453,19 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       await onRefresh();
     } catch (err: any) {
       onNotify(err.message, 'error');
+    } finally {
+      setCreatingSubject(false);
     }
   };
 
   const handleCreateTopic = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creatingTopic) return;
     if (!activeSubjectId) {
       onNotify('Select a subject first.', 'error');
       return;
     }
+    setCreatingTopic(true);
     try {
       await apiRequest('/api/topics', {
         method: 'POST',
@@ -453,6 +483,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       await onRefresh();
     } catch (err: any) {
       onNotify(err.message, 'error');
+    } finally {
+      setCreatingTopic(false);
     }
   };
 
@@ -547,6 +579,235 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       onNotify(err.message, 'error');
     } finally {
       setPublishingQ(false);
+    }
+  };
+
+  const makeBatchItemFromFile = (file: File | null, indexOffset: number): BatchDraftItem => {
+    const allowedSet = new Set(editableSubjects.map((s) => s.id));
+    const allowedTopics = topics.filter((t) => allowedSet.has(t.subject_id));
+    const defaultTopicId = allowedTopics.find((t) => t.id === qTopicId)?.id || allowedTopics[0]?.id || '';
+    const baseName = file
+      ? file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim()
+      : `Question ${indexOffset + 1}`;
+    return {
+      localId: `b-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      imageFile: file,
+      previewUrl: file ? URL.createObjectURL(file) : null,
+      audioFile: null,
+      title: baseName || `Question ${indexOffset + 1}`,
+      topicId: defaultTopicId,
+      stage: qStage,
+      targetYearGroup: qTargetYearGroup,
+      points: qPoints || 10,
+      widthCm: '',
+      standardsRaw: qStandardsRaw,
+      answerMode: 'short',
+      shortSlots: [''],
+      mcqOptions: ['', '', '', ''],
+      mcqCorrectIdx: 0,
+      explanationText: '',
+    };
+  };
+
+  const handleBatchAddFiles = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const incoming = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (incoming.length === 0) {
+      onNotify('Select image files (PNG, JPG, WEBP, SVG) for batch questions.', 'error');
+      return;
+    }
+    setBatchItems((prev) => {
+      const remainingSlots = Math.max(0, 25 - prev.length);
+      if (remainingSlots === 0) {
+        onNotify('Maximum 25 pictures per batch. Publish this batch first!', 'info');
+        return prev;
+      }
+      const sliced = incoming.slice(0, remainingSlots);
+      if (sliced.length < incoming.length) {
+        onNotify(`Added first ${sliced.length} pictures (limit 25 per batch).`, 'info');
+      }
+      const next = sliced.map((f, idx) => makeBatchItemFromFile(f, prev.length + idx));
+      return [...prev, ...next];
+    });
+  };
+
+  const removeBatchItem = (localId: string) => {
+    setBatchItems((prev) => {
+      const target = prev.find((x) => x.localId === localId);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((x) => x.localId !== localId);
+    });
+  };
+
+  const clearBatchItems = () => {
+    setBatchItems((prev) => {
+      prev.forEach((x) => {
+        if (x.previewUrl) URL.revokeObjectURL(x.previewUrl);
+      });
+      return [];
+    });
+  };
+
+  const applyDefaultsToBatch = () => {
+    const allowedSet = new Set(editableSubjects.map((s) => s.id));
+    const allowedTopics = topics.filter((t) => allowedSet.has(t.subject_id));
+    const defaultTopicId = allowedTopics.find((t) => t.id === qTopicId)?.id || allowedTopics[0]?.id || '';
+    setBatchItems((prev) =>
+      prev.map((item) => ({
+        ...item,
+        topicId: defaultTopicId || item.topicId,
+        stage: qStage,
+        targetYearGroup: qTargetYearGroup,
+        points: qPoints || 10,
+        ...(qStandardsRaw.trim() ? { standardsRaw: qStandardsRaw } : {}),
+      })),
+    );
+    onNotify('Applied shared Topic, Stage, Year Group & Points defaults to all batch cards.', 'info');
+  };
+
+  const handlePublishBatch = async () => {
+    if (publishingBatch) return;
+    if (batchItems.length === 0) {
+      onNotify('Select at least one picture or add a question card to publish.', 'error');
+      return;
+    }
+
+    const allowedSet = new Set(editableSubjects.map((s) => s.id));
+    const allowedTopics = topics.filter((t) => allowedSet.has(t.subject_id));
+    const fallbackTopicId = allowedTopics.find((t) => t.id === qTopicId)?.id || allowedTopics[0]?.id || '';
+
+    // Pre-validate every card before uploading files
+    const preparedMeta: Array<{
+      item: BatchDraftItem;
+      resolvedTopicId: string;
+      resolvedGroups: AnswerGroup[];
+      resolvedMcq?: string[];
+      parsedStandards: string[];
+    }> = [];
+
+    for (let i = 0; i < batchItems.length; i++) {
+      const item = batchItems[i];
+      const numLabel = `Card #${i + 1}`;
+      const resolvedTopicId = item.topicId || fallbackTopicId;
+      if (!resolvedTopicId) {
+        onNotify(`${numLabel}: Select a valid topic first.`, 'error');
+        return;
+      }
+      if (!item.title.trim()) {
+        onNotify(`${numLabel}: Enter a question title.`, 'error');
+        return;
+      }
+      if (item.answerMode === 'short' && !item.imageFile && !item.audioFile) {
+        onNotify(`${numLabel} ("${item.title}"): Attach a picture or listening audio.`, 'error');
+        return;
+      }
+
+      let resolvedGroups: AnswerGroup[] = [];
+      let resolvedMcq: string[] | undefined;
+
+      if (item.answerMode === 'mcq') {
+        const uniqueOpts = Array.from(new Set(item.mcqOptions.map((o) => o.trim()).filter(Boolean)));
+        const selectedCorrect = (item.mcqOptions[item.mcqCorrectIdx] || '').trim();
+        if (uniqueOpts.length < 2) {
+          onNotify(`${numLabel} ("${item.title}"): MCQ needs at least 2 distinct options.`, 'error');
+          return;
+        }
+        if (!selectedCorrect || !uniqueOpts.some((o) => o.toLowerCase() === selectedCorrect.toLowerCase())) {
+          onNotify(`${numLabel} ("${item.title}"): Choose the correct MCQ option.`, 'error');
+          return;
+        }
+        resolvedMcq = uniqueOpts;
+        resolvedGroups = [{ values: [selectedCorrect] }];
+      } else if (item.answerMode === 'explanation') {
+        if (!item.explanationText.trim()) {
+          onNotify(`${numLabel} ("${item.title}"): Enter the model explanation.`, 'error');
+          return;
+        }
+        resolvedGroups = [{ values: [item.explanationText.trim()] }];
+      } else {
+        const parsedSlots = item.shortSlots
+          .map((raw) => ({
+            values: raw
+              .split(',')
+              .map((v) => v.trim())
+              .filter(Boolean),
+          }))
+          .filter((g) => g.values.length > 0);
+        if (parsedSlots.length === 0) {
+          onNotify(`${numLabel} ("${item.title}"): Fill in at least one answer slot under the picture.`, 'error');
+          return;
+        }
+        resolvedGroups = parsedSlots;
+      }
+
+      const parsedStandards = Array.from(
+        new Set(
+          item.standardsRaw
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        ),
+      );
+      preparedMeta.push({ item, resolvedTopicId, resolvedGroups, resolvedMcq, parsedStandards });
+    }
+
+    setPublishingBatch(true);
+    try {
+      // Upload all image files in ONE batch request
+      const imageEntries = preparedMeta
+        .map((m, idx) => ({ idx, file: m.item.imageFile }))
+        .filter((e): e is { idx: number; file: File } => Boolean(e.file));
+
+      const imageUrlsByIdx = new Map<number, string>();
+      if (imageEntries.length > 0) {
+        const uploaded = await uploadFilesBatch(imageEntries.map((e) => e.file));
+        imageEntries.forEach((entry, uIdx) => {
+          const fileMeta = uploaded.files[uIdx];
+          if (fileMeta?.url) imageUrlsByIdx.set(entry.idx, fileMeta.url);
+        });
+      }
+
+      // Upload any audio files sequentially (typically rare, at most a few)
+      const audioByIdx = new Map<number, { url: string; originalName: string }>();
+      for (let idx = 0; idx < preparedMeta.length; idx++) {
+        const af = preparedMeta[idx].item.audioFile;
+        if (af) {
+          const up = await uploadFile(af);
+          audioByIdx.set(idx, { url: up.url, originalName: up.originalName });
+        }
+      }
+
+      const payloadQuestions = preparedMeta.map((m, idx) => {
+        const aud = audioByIdx.get(idx);
+        return {
+          topic_id: m.resolvedTopicId,
+          title: m.item.title.trim(),
+          stage: m.item.stage,
+          target_year_group: m.item.targetYearGroup || null,
+          image_url: imageUrlsByIdx.get(idx) || '',
+          audio_url: aud?.url || null,
+          audio_name: aud?.originalName || null,
+          points: m.item.points,
+          image_width_cm: m.item.widthCm ? Number(m.item.widthCm) : null,
+          answer_mode: m.item.answerMode,
+          ...(m.resolvedMcq ? { mcq_options: m.resolvedMcq } : {}),
+          ...(m.parsedStandards.length > 0 ? { standards: m.parsedStandards } : {}),
+          answer_groups: m.resolvedGroups,
+        };
+      });
+
+      await apiRequest('/api/questions/batch', {
+        method: 'POST',
+        body: JSON.stringify({ questions: payloadQuestions }),
+      });
+
+      clearBatchItems();
+      onNotify(`Published ${payloadQuestions.length} question(s) in batch!`, 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not publish batch questions.', 'error');
+    } finally {
+      setPublishingBatch(false);
     }
   };
 
@@ -1758,14 +2019,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
             {isOwnerOrAdmin && !readOnly && (
               <form onSubmit={handleCreateSubject} className="space-y-2.5 border-b border-slate-200 pb-4">
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
                   <input
                     type="text"
                     required
                     placeholder="Subject name (e.g. Biology, History)"
                     value={subName}
                     onChange={(e) => setSubName(e.target.value)}
-                    className="col-span-3 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="sm:col-span-3 rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                   <input
                     type="text"
@@ -1784,10 +2045,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 />
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+                  disabled={creatingSubject}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Add Subject
+                  {creatingSubject ? 'Adding…' : 'Add Subject'}
                 </button>
               </form>
             )}
@@ -1871,14 +2133,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
             {!readOnly && (
               <form onSubmit={handleCreateTopic} className="space-y-2.5 border-b border-slate-200 pb-4">
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
                   <input
                     type="text"
                     required
                     placeholder={activeSubjectObj ? `New topic in ${activeSubjectObj.name}…` : 'Topic name'}
                     value={topicName}
                     onChange={(e) => setTopicName(e.target.value)}
-                    className="col-span-3 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="sm:col-span-3 rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                   <input
                     type="text"
@@ -1905,11 +2167,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </div>
                 <button
                   type="submit"
-                  disabled={!activeSubjectId}
+                  disabled={!activeSubjectId || creatingTopic}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Add Topic to {activeSubjectObj?.name || 'Subject'}
+                  {creatingTopic ? 'Adding…' : `Add Topic to ${activeSubjectObj?.name || 'Subject'}`}
                 </button>
               </form>
             )}
@@ -1955,24 +2217,534 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </div>
         </div>
 
-        {/* Row 2: Publish Visual Question + Bank */}
+        {/* Row 2: Publish Visual Question (Single or Batch) + Bank */}
         <div className="grid gap-6 lg:grid-cols-12">
-          {!readOnly && (
+          {!readOnly && qPublishMode === 'batch' && (
+            <div className="lg:col-span-12 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Batch Upload Questions (Multiple Pictures + Answer Slots / MCQ)
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Select multiple question pictures at once, then write each answer underneath in as many slots as you need or switch any card to Multiple Choice (MCQ).
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setQPublishMode('single')}
+                    className="rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    Single Question
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQPublishMode('batch')}
+                    className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 shadow-sm cursor-pointer"
+                  >
+                    Batch Upload ({batchItems.length})
+                  </button>
+                </div>
+              </div>
+
+              {/* Shared Batch Defaults & Multi-File Picker */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-800 uppercase tracking-wide">
+                    1. Shared Batch Defaults (applied to newly added pictures)
+                  </p>
+                  {batchItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={applyDefaultsToBatch}
+                      className="rounded-lg border border-teal-300 bg-white px-3 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-50 cursor-pointer"
+                    >
+                      Apply Defaults to All {batchItems.length} Card(s)
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <select
+                    value={editableTopics.some((t) => t.id === qTopicId) ? qTopicId : editableTopics[0]?.id || ''}
+                    onChange={(e) => setQTopicId(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                  >
+                    {editableTopics.map((t) => {
+                      const subName = subjects.find((s) => s.id === t.subject_id)?.name;
+                      return (
+                        <option key={t.id} value={t.id}>
+                          {subName ? `${subName} — ${t.name}` : t.name}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <select
+                    value={qStage}
+                    onChange={(e) => setQStage(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                  >
+                    {[1, 2, 3, 4, 5, 6].map((n) => (
+                      <option key={n} value={`Primary Stage ${n}`}>
+                        Primary Stage {n}
+                      </option>
+                    ))}
+                    {[7, 8, 9].map((n) => (
+                      <option key={n} value={`Lower Secondary Stage ${n}`}>
+                        Lower Secondary Stage {n}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={qTargetYearGroup}
+                    onChange={(e) => setQTargetYearGroup(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value="">All Year Groups</option>
+                    {yearGroupOptions.map((yg) => (
+                      <option key={yg} value={yg}>
+                        Only {yg}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={qPoints}
+                    onChange={(e) => setQPoints(Number(e.target.value))}
+                    placeholder="Points"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Default Standards (optional)"
+                    value={qStandardsRaw}
+                    onChange={(e) => setQStandardsRaw(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <label className="inline-flex items-center gap-2 rounded-xl border-2 border-dashed border-teal-400 bg-white px-4 py-2.5 text-xs font-bold text-teal-800 hover:bg-teal-50 cursor-pointer">
+                    <Upload className="h-4 w-4 text-teal-600" />
+                    <span>Select Pictures (Batch — up to 25)</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*"
+                      onChange={(e) => {
+                        handleBatchAddFiles(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBatchItems((prev) =>
+                        prev.length >= 25 ? prev : [...prev, makeBatchItemFromFile(null, prev.length)],
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Card Without Image
+                  </button>
+                  {batchItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearBatchItems}
+                      className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer ml-auto"
+                    >
+                      Clear Batch ({batchItems.length})
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Per-Picture Answer Editor Cards */}
+              {batchItems.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-8 text-center">
+                  <p className="text-sm font-semibold text-slate-700">
+                    No pictures selected yet.
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Click &ldquo;Select Pictures (Batch — up to 25)&rdquo; above to load your question diagrams. Under every picture you can enter any number of answer slots, Multiple Choice (MCQ) options, or AI explanations.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid gap-5 md:grid-cols-2">
+                  {batchItems.map((item, idx) => {
+                    const updateItem = (patch: Partial<BatchDraftItem>) => {
+                      setBatchItems((prev) =>
+                        prev.map((x) => (x.localId === item.localId ? { ...x, ...patch } : x)),
+                      );
+                    };
+                    const allowAudio =
+                      isOwnerOrAdmin ||
+                      subjects.some(
+                        (s) =>
+                          s.id === 'sub-english' ||
+                          /\b(?:english|esl|ela|literacy|listening|phonics)\b/i.test(s.name),
+                      );
+                    return (
+                      <div
+                        key={item.localId}
+                        className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 shadow-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-teal-800 uppercase tracking-wide">
+                            Question #{idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => removeBatchItem(item.localId)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" /> Remove
+                          </button>
+                        </div>
+
+                        {item.previewUrl ? (
+                          <div className="space-y-1.5">
+                            <img
+                              src={item.previewUrl}
+                              alt={item.title || `Question ${idx + 1}`}
+                              onClick={() => onOpenZoom(item.previewUrl!)}
+                              className="h-44 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-slate-50 object-contain"
+                            />
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenMeasure(
+                                    item.previewUrl!,
+                                    'protractor',
+                                    item.widthCm ? Number(item.widthCm) : null,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 cursor-pointer"
+                              >
+                                <Compass className="h-3 w-3" /> Protractor
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenMeasure(
+                                    item.previewUrl!,
+                                    'ruler',
+                                    item.widthCm ? Number(item.widthCm) : null,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 cursor-pointer"
+                              >
+                                <Ruler className="h-3 w-3" /> Ruler
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-xs text-slate-600">
+                            <label className="font-semibold text-slate-700 block mb-1">
+                              Attach Diagram Image (Optional)
+                            </label>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0] || null;
+                                if (!f) return;
+                                updateItem({
+                                  imageFile: f,
+                                  previewUrl: URL.createObjectURL(f),
+                                });
+                              }}
+                              className="w-full text-xs"
+                            />
+                          </div>
+                        )}
+
+                        <div className="grid gap-2 sm:grid-cols-12">
+                          <input
+                            type="text"
+                            placeholder="Question Title"
+                            value={item.title}
+                            onChange={(e) => updateItem({ title: e.target.value })}
+                            className="sm:col-span-6 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold"
+                          />
+                          <select
+                            value={item.topicId}
+                            onChange={(e) => updateItem({ topicId: e.target.value })}
+                            className="sm:col-span-4 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                          >
+                            {editableTopics.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.name}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            min={1}
+                            max={500}
+                            title="Points"
+                            value={item.points}
+                            onChange={(e) => updateItem({ points: Math.max(1, Number(e.target.value) || 10) })}
+                            className="sm:col-span-2 rounded-lg border border-slate-300 px-2 py-1.5 text-xs text-center tabular-nums font-semibold"
+                          />
+                        </div>
+
+                        <div className="grid gap-2 sm:grid-cols-3">
+                          <input
+                            type="text"
+                            placeholder="Standards (e.g. 5.NF.A.1)"
+                            value={item.standardsRaw}
+                            onChange={(e) => updateItem({ standardsRaw: e.target.value })}
+                            className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                          />
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0.5"
+                            placeholder="Ruler cm (optional)"
+                            value={item.widthCm}
+                            onChange={(e) => updateItem({ widthCm: e.target.value })}
+                            className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                          />
+                          <select
+                            value={item.targetYearGroup}
+                            onChange={(e) => updateItem({ targetYearGroup: e.target.value })}
+                            className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                          >
+                            <option value="">All Year Groups</option>
+                            {yearGroupOptions.map((yg) => (
+                              <option key={yg} value={yg}>
+                                {yg}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {allowAudio && (
+                          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-teal-200 bg-teal-50/40 px-2.5 py-1.5 text-[11px]">
+                            <Headphones className="h-3.5 w-3.5 text-teal-700 shrink-0" />
+                            <span className="font-semibold text-teal-900">Audio:</span>
+                            <input
+                              type="file"
+                              accept="audio/*,.mp3,.wav,.m4a,.ogg"
+                              onChange={(e) => updateItem({ audioFile: e.target.files?.[0] || null })}
+                              className="flex-1 min-w-0 text-[11px]"
+                            />
+                          </div>
+                        )}
+
+                        {/* Per-Card Answer Mode Switcher */}
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-slate-700">Answer Type</span>
+                            <div className="flex flex-wrap gap-1">
+                              {(
+                                [
+                                  { id: 'short', label: 'Answer Slots' },
+                                  { id: 'mcq', label: 'MCQ' },
+                                  { id: 'explanation', label: 'Explanation (AI)' },
+                                ] as const
+                              ).map((m) => (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => updateItem({ answerMode: m.id })}
+                                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold border cursor-pointer ${
+                                    item.answerMode === m.id
+                                      ? 'border-blue-600 bg-blue-600 text-white'
+                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {m.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {item.answerMode === 'short' && (
+                            <div className="space-y-2">
+                              {item.shortSlots.map((slotVal, sIdx) => (
+                                <div key={sIdx} className="flex items-center gap-2">
+                                  <span className="w-12 shrink-0 text-[11px] font-bold text-slate-600">
+                                    Slot {sIdx + 1}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    placeholder={
+                                      sIdx === 0
+                                        ? 'Answer (e.g. 60, 60°, sixty)'
+                                        : `Slot ${sIdx + 1} accepted answers`
+                                    }
+                                    value={slotVal}
+                                    onChange={(e) => {
+                                      const next = [...item.shortSlots];
+                                      next[sIdx] = e.target.value;
+                                      updateItem({ shortSlots: next });
+                                    }}
+                                    className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                                  />
+                                  {item.shortSlots.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateItem({
+                                          shortSlots: item.shortSlots.filter((_, k) => k !== sIdx),
+                                        })
+                                      }
+                                      className="text-[11px] font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
+                                    >
+                                      Remove
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => updateItem({ shortSlots: [...item.shortSlots, ''] })}
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                              >
+                                <Plus className="h-3 w-3" /> Add Slot ({item.shortSlots.length})
+                              </button>
+                            </div>
+                          )}
+
+                          {item.answerMode === 'mcq' && (
+                            <div className="space-y-2">
+                              {item.mcqOptions.map((opt, oIdx) => {
+                                const isCorrect = item.mcqCorrectIdx === oIdx;
+                                return (
+                                  <div key={oIdx} className="flex items-center gap-2">
+                                    <input
+                                      type="radio"
+                                      name={`batch-mcq-${item.localId}`}
+                                      checked={isCorrect}
+                                      onChange={() => updateItem({ mcqCorrectIdx: oIdx })}
+                                      className="h-4 w-4 accent-indigo-600 cursor-pointer shrink-0"
+                                    />
+                                    <span className="w-4 text-[11px] font-bold text-slate-500">
+                                      {String.fromCharCode(65 + oIdx)}.
+                                    </span>
+                                    <input
+                                      type="text"
+                                      placeholder={`Choice ${String.fromCharCode(65 + oIdx)}`}
+                                      value={opt}
+                                      onChange={(e) => {
+                                        const next = [...item.mcqOptions];
+                                        next[oIdx] = e.target.value;
+                                        updateItem({ mcqOptions: next });
+                                      }}
+                                      className={`flex-1 min-w-0 rounded-lg border px-2.5 py-1 text-xs bg-white ${
+                                        isCorrect ? 'border-indigo-500 ring-1 ring-indigo-200' : 'border-slate-300'
+                                      }`}
+                                    />
+                                    {item.mcqOptions.length > 2 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const nextOpts = item.mcqOptions.filter((_, k) => k !== oIdx);
+                                          const nextIdx =
+                                            item.mcqCorrectIdx === oIdx
+                                              ? 0
+                                              : item.mcqCorrectIdx > oIdx
+                                                ? item.mcqCorrectIdx - 1
+                                                : item.mcqCorrectIdx;
+                                          updateItem({ mcqOptions: nextOpts, mcqCorrectIdx: nextIdx });
+                                        }}
+                                        className="text-[11px] font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
+                                      >
+                                        Remove
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                              {item.mcqOptions.length < 8 && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateItem({ mcqOptions: [...item.mcqOptions, ''] })}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                >
+                                  <Plus className="h-3 w-3" /> Add Choice
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          {item.answerMode === 'explanation' && (
+                            <textarea
+                              rows={2}
+                              placeholder="Model answer / key meaning (AI grades student response for meaning)"
+                              value={item.explanationText}
+                              onChange={(e) => updateItem({ explanationText: e.target.value })}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {batchItems.length > 0 && (
+                <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-4">
+                  <button
+                    type="button"
+                    disabled={publishingBatch || editableTopics.length === 0}
+                    onClick={handlePublishBatch}
+                    className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Upload className="h-4 w-4" />
+                    {publishingBatch
+                      ? 'Uploading Batch…'
+                      : `Publish Batch (${batchItems.length} Question${batchItems.length === 1 ? '' : 's'})`}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!readOnly && qPublishMode === 'single' && (
           <form
             onSubmit={handlePublishQuestion}
-            className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5"
+            className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-5"
           >
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Publish Visual Practice Question</h3>
-              <p className="mt-0.5 text-xs text-slate-500">
-                {isOwner
-                  ? 'Questions you add appear for teachers only, who can assign them to all students or selected students.'
-                  : isOwnerOrAdmin
-                    ? 'Upload questions to any subject topic. As Admin you can also remove questions.'
-                    : 'Upload questions inside your assigned subjects and use the Protractor or Ruler to measure angles.'}
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Publish Visual Practice Question</h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {isOwner
+                    ? 'Questions you add appear for teachers only, who can assign them to all students or selected students.'
+                    : isOwnerOrAdmin
+                      ? 'Upload questions to any subject topic. As Admin you can also remove questions.'
+                      : 'Upload questions inside your assigned subjects and use the Protractor or Ruler to measure angles.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setQPublishMode('single')}
+                  className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-900 shadow-sm cursor-pointer"
+                >
+                  Single
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQPublishMode('batch')}
+                  className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Batch Upload
+                </button>
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <select
                 value={editableTopics.some((t) => t.id === qTopicId) ? qTopicId : editableTopics[0]?.id || ''}
                 onChange={(e) => setQTopicId(e.target.value)}
@@ -2016,14 +2788,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </option>
               ))}
             </select>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <input
                 type="text"
                 required
                 placeholder="Question Title"
                 value={qTitle}
                 onChange={(e) => setQTitle(e.target.value)}
-                className="col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
               <input
                 type="number"
@@ -2361,7 +3133,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </form>
           )}
 
-          <div className={`rounded-xl border border-slate-200 bg-white p-5 ${readOnly ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
+          <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 ${readOnly || qPublishMode === 'batch' ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-base font-bold text-slate-900">Published Questions ({filteredQs.length})</h3>
               <div className="flex flex-wrap gap-2">
@@ -2745,7 +3517,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Students</p>
           <p className="mt-1 font-mono-num text-2xl font-bold text-slate-900">{students.length}</p>

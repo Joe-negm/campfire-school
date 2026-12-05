@@ -20,6 +20,7 @@ export interface UserProfile {
   trial_ends_at?: string | null;
   subscription_waived?: boolean;
   avatar_url?: string | null;
+  last_seen_at?: string | null;
   created_at: string;
 }
 
@@ -498,6 +499,7 @@ export interface OnlinePresenceUser {
   school_id?: string | null;
   online: boolean;
   last_seen_at: string | null;
+  offline_duration_sec?: number | null;
 }
 
 export interface StudentNote {
@@ -533,6 +535,46 @@ export interface DeployedGame {
   file_name: string;
   deployed_by: string;
   deployed_by_name?: string;
+  created_at: string;
+}
+
+export interface ArcadeRun {
+  id: string;
+  game_id: string;
+  game_title: string;
+  student_id: string;
+  student_name: string;
+  school_id?: string | null;
+  mode: 'solo' | 'challenge';
+  score?: number | null;
+  elapsed_ms?: number | null;
+  won: boolean;
+  opponent_id?: string | null;
+  opponent_name?: string | null;
+  challenge_id?: string | null;
+  finished_at: string;
+}
+
+export interface ArcadeChallenge {
+  id: string;
+  game_id: string;
+  game_title: string;
+  school_id?: string | null;
+  challenger_id: string;
+  challenger_name?: string;
+  opponent_id: string;
+  opponent_name?: string;
+  challenger_online?: boolean;
+  opponent_online?: boolean;
+  status: 'pending' | 'active' | 'completed' | 'declined' | 'cancelled';
+  winner_id: string | null;
+  winner_name?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  challenger_elapsed_ms?: number | null;
+  opponent_elapsed_ms?: number | null;
+  challenger_score?: number | null;
+  opponent_score?: number | null;
   created_at: string;
 }
 

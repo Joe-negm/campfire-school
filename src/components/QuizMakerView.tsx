@@ -1641,7 +1641,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           </div>
                         )}
                         {dq.audio_url && (
-                          <div className="flex flex-1 min-w-[220px] items-center gap-2 rounded-lg border border-teal-200 bg-white p-2">
+                          <div className="flex w-full min-w-0 flex-1 sm:w-auto sm:min-w-[220px] items-center gap-2 rounded-lg border border-teal-200 bg-white p-2">
                             <audio controls preload="metadata" src={dq.audio_url} className="h-8 w-full" />
                             {canEditQuiz && (
                               <button
