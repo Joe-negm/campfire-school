@@ -67,3 +67,29 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.anti-cheat-protected {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.anti-cheat-protected input,
+.anti-cheat-protected textarea,
+.anti-cheat-protected select {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  user-select: text;
+}
+
+.anti-cheat-protected img {
+  -webkit-user-drag: none;
+  user-drag: none;
+}
+
+@media print {
+  .anti-cheat-protected {
+    display: none !important;
+  }
+}

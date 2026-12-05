@@ -38,6 +38,7 @@ import { DataAnalysisView } from './components/DataAnalysisView';
 import { GamesGalleryView } from './components/GamesGalleryView';
 import { MaterialsLessonsView } from './components/MaterialsLessonsView';
 import { MeasuringToolsModal } from './components/MeasuringToolsModal';
+import { ProtectedWatermarkOverlay } from './components/AntiCheatShield';
 import { MessagesModal } from './components/MessagesModal';
 import { QuizMakerView } from './components/QuizMakerView';
 import { QuizMarksAndReportsView } from './components/QuizMarksAndReportsView';
@@ -1419,23 +1420,36 @@ export default function App() {
           onClick={() => setZoomImageUrl(null)}
         >
           <div
-            className="relative max-w-4xl w-full bg-white rounded-2xl p-4 shadow-2xl"
+            className={`relative max-w-4xl w-full bg-white rounded-2xl p-4 shadow-2xl ${
+              effectiveUser?.role === 'student' ? 'anti-cheat-protected' : ''
+            }`}
             onClick={(e) => e.stopPropagation()}
+            onContextMenu={effectiveUser?.role === 'student' ? (e) => e.preventDefault() : undefined}
+            onDragStart={effectiveUser?.role === 'student' ? (e) => e.preventDefault() : undefined}
           >
             <button
               type="button"
               onClick={() => setZoomImageUrl(null)}
-              className="absolute top-3 right-3 p-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+              className="absolute top-3 right-3 z-10 p-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
               aria-label="Close zoomed image"
             >
               <X className="h-4 w-4" />
             </button>
-            <img
-              src={zoomImageUrl}
-              alt="Enlarged diagram"
-              referrerPolicy="no-referrer"
-              className="w-full max-h-[80vh] object-contain rounded-xl bg-slate-50"
-            />
+            <div className="relative overflow-hidden rounded-xl bg-slate-50">
+              <img
+                src={zoomImageUrl}
+                alt="Enlarged diagram"
+                draggable={effectiveUser?.role !== 'student'}
+                referrerPolicy="no-referrer"
+                className="w-full max-h-[80vh] object-contain rounded-xl bg-slate-50 select-none"
+              />
+              {effectiveUser?.role === 'student' && (
+                <ProtectedWatermarkOverlay
+                  enabled={true}
+                  label={`${effectiveUser.full_name} · ${effectiveUser.id.slice(-6)}`}
+                />
+              )}
+            </div>
           </div>
         </div>
       )}

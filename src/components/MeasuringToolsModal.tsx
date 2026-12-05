@@ -234,10 +234,11 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#0F2942]/90 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#0F2942]/90 p-4 backdrop-blur-sm anti-cheat-protected"
       role="dialog"
       aria-modal="true"
       aria-label="Measuring tools"
+      onContextMenu={(e) => e.preventDefault()}
     >
       <div className="flex flex-wrap items-center justify-center gap-2">
         <button

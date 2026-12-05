@@ -108,8 +108,9 @@ export interface StoredDatabase {
     image_width_cm: number | null;
     audio_url?: string | null;
     audio_name?: string | null;
-    answer_mode?: 'short' | 'explanation' | 'mcq';
+    answer_mode?: 'short' | 'explanation' | 'mcq' | 'match';
     mcq_options?: string[];
+    match_pairs?: Array<{ left: string; right: string }>;
     standards?: string[];
     answer_groups: Array<{ values: string[] }>;
     created_by?: string | null;
@@ -206,12 +207,15 @@ export interface StoredDatabase {
     topic_id?: string | null;
     published?: boolean;
     time_limit_min?: number | null;
+    anti_cheat_enabled?: boolean;
+    max_tab_switches?: number | null;
     questions?: Array<{
       id: string;
       prompt: string;
-      answer_mode: 'mcq' | 'short' | 'explanation';
+      answer_mode: 'mcq' | 'short' | 'explanation' | 'match';
       points: number;
       mcq_options?: string[];
+      match_pairs?: Array<{ left: string; right: string }>;
       correct_answer: string;
       standards?: string[];
       image_url?: string | null;
@@ -243,7 +247,39 @@ export interface StoredDatabase {
     }>;
     total_score: number;
     max_mark: number;
+    integrity_summary?: {
+      tab_switches: number;
+      window_blurs: number;
+      copy_attempts: number;
+      paste_attempts: number;
+      shortcut_attempts: number;
+      right_clicks: number;
+      total_flags: number;
+      auto_locked: boolean;
+      auto_lock_reason?: string | null;
+      events: Array<{
+        type: string;
+        detail?: string;
+        created_at: string;
+      }>;
+    };
     submitted_at: string;
+  }>;
+  quiz_integrity_logs: Array<{
+    id: string;
+    quiz_id: string;
+    student_id: string;
+    school_id?: string | null;
+    event_type:
+      | 'tab_switch'
+      | 'window_blur'
+      | 'copy_attempt'
+      | 'paste_attempt'
+      | 'shortcut_attempt'
+      | 'right_click'
+      | 'print_attempt';
+    detail?: string;
+    created_at: string;
   }>;
   posts: Array<{
     id: string;
@@ -892,6 +928,7 @@ function createInitialSeed(): StoredDatabase {
     group_messages: [],
     arcade_runs: [],
     arcade_challenges: [],
+    quiz_integrity_logs: [],
   };
 }
 
@@ -1053,6 +1090,10 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.arcade_challenges)) {
     db.arcade_challenges = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.quiz_integrity_logs)) {
+    db.quiz_integrity_logs = [];
     dirty = true;
   }
   return dirty;
@@ -1378,6 +1419,121 @@ export function checkMcqAnswer(expectedChoice: string, rawAnswer: string): boole
   const exp = normalizeAnswerText(expectedChoice);
   const sub = normalizeAnswerText(submitted);
   return Boolean(exp && sub && exp === sub);
+}
+
+export function shuffleStrings(items: string[]): string[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function parseSubmittedMatchMap(
+  expectedLefts: string[],
+  rawAnswer: string,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!rawAnswer) return result;
+  try {
+    const parsed = JSON.parse(rawAnswer);
+    if (Array.isArray(parsed)) {
+      if (parsed.every((item) => item && typeof item === 'object' && 'left' in item && 'right' in item)) {
+        for (const item of parsed) {
+          const leftKey = String((item as { left?: unknown }).left ?? '').trim();
+          const rightVal = String((item as { right?: unknown }).right ?? '').trim();
+          if (leftKey) result[leftKey] = rightVal;
+        }
+      } else {
+        expectedLefts.forEach((leftKey, idx) => {
+          const val = parsed[idx];
+          if (val !== undefined && val !== null) {
+            result[leftKey] = String(val).trim();
+          }
+        });
+      }
+    } else if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        result[String(k).trim()] = String(v ?? '').trim();
+      }
+    }
+  } catch {
+    // Support fallback formatted text like "Left1 -> Right1; Left2 -> Right2"
+    const segments = rawAnswer.split(';').map((s) => s.trim()).filter(Boolean);
+    for (const seg of segments) {
+      const arrowIdx = seg.indexOf('->');
+      if (arrowIdx > 0) {
+        const l = seg.slice(0, arrowIdx).trim();
+        const r = seg.slice(arrowIdx + 2).trim();
+        if (l) result[l] = r;
+      }
+    }
+  }
+  return result;
+}
+
+export function evaluateMatchAnswer(
+  expectedPairs: Array<{ left: string; right: string }>,
+  rawAnswer: string,
+): { totalPairs: number; matchedCount: number; isCorrect: boolean } {
+  if (!Array.isArray(expectedPairs) || expectedPairs.length === 0) {
+    return { totalPairs: 0, matchedCount: 0, isCorrect: false };
+  }
+  const submittedMap = parseSubmittedMatchMap(
+    expectedPairs.map((p) => p.left),
+    rawAnswer,
+  );
+  // Build normalized lookup so slight spacing/casing differences on keys still resolve cleanly
+  const normalizedSubmittedByLeft = new Map<string, string>();
+  for (const [k, v] of Object.entries(submittedMap)) {
+    normalizedSubmittedByLeft.set(normalizeAnswerText(k), v);
+  }
+
+  let matchedCount = 0;
+  for (const pair of expectedPairs) {
+    const chosenRight =
+      submittedMap[pair.left] ?? normalizedSubmittedByLeft.get(normalizeAnswerText(pair.left)) ?? '';
+    const expNorm = normalizeAnswerText(pair.right);
+    const subNorm = normalizeAnswerText(chosenRight);
+    if (expNorm && subNorm && expNorm === subNorm) {
+      matchedCount += 1;
+    }
+  }
+  return {
+    totalPairs: expectedPairs.length,
+    matchedCount,
+    isCorrect: matchedCount === expectedPairs.length,
+  };
+}
+
+export function checkMatchAnswer(
+  expectedPairs: Array<{ left: string; right: string }>,
+  rawAnswer: string,
+): boolean {
+  return evaluateMatchAnswer(expectedPairs, rawAnswer).isCorrect;
+}
+
+export function formatMatchSubmission(
+  expectedPairs: Array<{ left: string; right: string }>,
+  rawAnswer: string,
+): string {
+  if (!Array.isArray(expectedPairs) || expectedPairs.length === 0) return rawAnswer;
+  const submittedMap = parseSubmittedMatchMap(
+    expectedPairs.map((p) => p.left),
+    rawAnswer,
+  );
+  const normalizedSubmittedByLeft = new Map<string, string>();
+  for (const [k, v] of Object.entries(submittedMap)) {
+    normalizedSubmittedByLeft.set(normalizeAnswerText(k), v);
+  }
+  return expectedPairs
+    .map((p) => {
+      const val =
+        submittedMap[p.left] ?? normalizedSubmittedByLeft.get(normalizeAnswerText(p.left)) ?? '';
+      return `${p.left} -> ${val || '—'}`;
+    })
+    .join('; ');
 }
 
 export function isTeacherActive(user: StoredUser): boolean {

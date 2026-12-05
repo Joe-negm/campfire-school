@@ -13,15 +13,30 @@ import {
   RotateCcw,
   Save,
   Send,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import { apiRequest, uploadFile } from '../lib/api';
 import { getAccessibleSubjectIds } from '../lib/hierarchy';
+import {
+  AntiCheatShield,
+  ExamFocusCurtain,
+  ProtectedWatermarkOverlay,
+  useExamFocusMonitor,
+} from './AntiCheatShield';
+import {
+  isMatchAnswerComplete,
+  MatchPairsEditor,
+  MatchQuestionPlayer,
+} from './MatchQuestionPlayer';
 import type {
   Department,
+  MatchPair,
   MathQuestion,
   Quiz,
+  QuizIntegrityEventType,
   QuizQuestion,
   QuizSubmission,
   SchoolClass,
@@ -49,10 +64,11 @@ interface QuizMakerViewProps {
 interface DraftQuizQuestion {
   id: string;
   prompt: string;
-  answer_mode: 'mcq' | 'short' | 'explanation';
+  answer_mode: 'mcq' | 'short' | 'explanation' | 'match';
   points: number;
   mcq_options: string[];
   correct_idx: number;
+  match_pairs: MatchPair[];
   correct_answer: string;
   standardsText: string;
   image_url: string | null;
@@ -60,14 +76,18 @@ interface DraftQuizQuestion {
   audio_name: string | null;
 }
 
-function makeEmptyQuestion(mode: 'mcq' | 'short' | 'explanation'): DraftQuizQuestion {
+function makeEmptyQuestion(mode: 'mcq' | 'short' | 'explanation' | 'match'): DraftQuizQuestion {
   return {
     id: `qq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     prompt: '',
     answer_mode: mode,
-    points: 2,
+    points: mode === 'match' ? 4 : 2,
     mcq_options: ['', '', '', ''],
     correct_idx: 0,
+    match_pairs: [
+      { left: '', right: '' },
+      { left: '', right: '' },
+    ],
     correct_answer: '',
     standardsText: '',
     image_url: null,
@@ -78,6 +98,29 @@ function makeEmptyQuestion(mode: 'mcq' | 'short' | 'explanation'): DraftQuizQues
 
 function quizQuestionToDraft(q: QuizQuestion): DraftQuizQuestion {
   const standardsText = Array.isArray(q.standards) ? q.standards.join(', ') : '';
+  if (q.answer_mode === 'match') {
+    const pairs =
+      q.match_pairs && q.match_pairs.length >= 2
+        ? q.match_pairs.map((p) => ({ left: p.left, right: p.right }))
+        : [
+            { left: '', right: '' },
+            { left: '', right: '' },
+          ];
+    return {
+      id: q.id,
+      prompt: q.prompt,
+      answer_mode: 'match',
+      points: q.points || 2,
+      mcq_options: ['', '', '', ''],
+      correct_idx: 0,
+      match_pairs: pairs,
+      correct_answer: q.correct_answer || '',
+      standardsText,
+      image_url: q.image_url ?? null,
+      audio_url: q.audio_url ?? null,
+      audio_name: q.audio_name ?? null,
+    };
+  }
   if (q.answer_mode === 'mcq') {
     const opts = q.mcq_options && q.mcq_options.length >= 2 ? [...q.mcq_options] : ['', '', '', ''];
     const foundIdx = opts.findIndex(
@@ -90,6 +133,10 @@ function quizQuestionToDraft(q: QuizQuestion): DraftQuizQuestion {
       points: q.points || 1,
       mcq_options: opts,
       correct_idx: foundIdx >= 0 ? foundIdx : 0,
+      match_pairs: [
+        { left: '', right: '' },
+        { left: '', right: '' },
+      ],
       correct_answer: q.correct_answer || '',
       standardsText,
       image_url: q.image_url ?? null,
@@ -104,6 +151,10 @@ function quizQuestionToDraft(q: QuizQuestion): DraftQuizQuestion {
     points: q.points || 1,
     mcq_options: ['', '', '', ''],
     correct_idx: 0,
+    match_pairs: [
+      { left: '', right: '' },
+      { left: '', right: '' },
+    ],
     correct_answer: q.correct_answer || '',
     standardsText,
     image_url: q.image_url ?? null,
@@ -172,20 +223,25 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   }, [studentAnswers]);
 
   const submitStudentQuiz = useCallback(
-    async (quiz: Quiz, isAutoSubmit = false) => {
+    async (quiz: Quiz, isAutoSubmit = false, autoLockReason?: string) => {
       setSubmittingQuiz(true);
       setConfirmBlankSubmit(false);
       quizEndTimeRef.current = null;
       try {
         const res = await apiRequest<{ submission: QuizSubmission }>(`/api/quizzes/${quiz.id}/submit`, {
           method: 'POST',
-          body: JSON.stringify({ answers: studentAnswersRef.current }),
+          body: JSON.stringify({
+            answers: studentAnswersRef.current,
+            ...(autoLockReason ? { auto_locked: true, auto_lock_reason: autoLockReason } : {}),
+          }),
         });
         onNotify(
-          isAutoSubmit
-            ? `Time is up! Quiz submitted automatically. Score: ${res.submission.total_score} / ${res.submission.max_mark}`
-            : `Quiz submitted! Score: ${res.submission.total_score} / ${res.submission.max_mark}`,
-          'success',
+          autoLockReason
+            ? `Quiz auto-submitted (${autoLockReason}). Score: ${res.submission.total_score} / ${res.submission.max_mark}`
+            : isAutoSubmit
+              ? `Time is up! Quiz submitted automatically. Score: ${res.submission.total_score} / ${res.submission.max_mark}`
+              : `Quiz submitted! Score: ${res.submission.total_score} / ${res.submission.max_mark}`,
+          autoLockReason ? 'error' : 'success',
         );
         await loadQuizzes();
         setActiveTakeQuizId(null);
@@ -200,6 +256,42 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
     },
     [loadQuizzes, onNotify],
   );
+
+  const reportQuizIntegrityEvent = useCallback(
+    async (eventType: QuizIntegrityEventType, detail?: string) => {
+      const target = activeTakeQuizRef.current;
+      if (!target || currentUser.role !== 'student') return;
+      try {
+        return await apiRequest<{ should_auto_submit?: boolean }>(
+          `/api/quizzes/${target.id}/integrity-event`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ event_type: eventType, detail }),
+          },
+        );
+      } catch {
+        return undefined;
+      }
+    },
+    [currentUser.role],
+  );
+
+  const focusMonitor = useExamFocusMonitor({
+    active:
+      currentUser.role === 'student' &&
+      Boolean(activeTakeQuiz) &&
+      activeTakeQuiz?.anti_cheat_enabled !== false,
+    maxTabSwitches: activeTakeQuiz?.max_tab_switches ?? null,
+    onReportEvent: reportQuizIntegrityEvent,
+    onAutoSubmit: (reason) => {
+      const target = activeTakeQuizRef.current;
+      if (target && !autoSubmittedRef.current) {
+        autoSubmittedRef.current = true;
+        void submitStudentQuiz(target, true, reason);
+      }
+    },
+    onWarn: (msg) => onNotify(msg, 'error'),
+  });
 
   useEffect(() => {
     const quizId = activeTakeQuiz?.id;
@@ -256,6 +348,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   const [qTopicId, setQTopicId] = useState('');
   const [qTimeLimit, setQTimeLimit] = useState('15');
   const [qHasTimer, setQHasTimer] = useState(false);
+  const [qAntiCheat, setQAntiCheat] = useState(true);
+  const [qMaxTabSwitches, setQMaxTabSwitches] = useState('');
   const [qPublished, setQPublished] = useState(true);
   const [draftQuestions, setDraftQuestions] = useState<DraftQuizQuestion[]>([makeEmptyQuestion('mcq')]);
   const [uploadingKey, setUploadingKey] = useState<string | null>(null);
@@ -282,6 +376,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
       setQTopicId('');
       setQHasTimer(false);
       setQTimeLimit('15');
+      setQAntiCheat(true);
+      setQMaxTabSwitches('');
       setQPublished(true);
       setDraftQuestions([makeEmptyQuestion('mcq')]);
       return;
@@ -296,6 +392,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
     const hasTimer = Boolean(quiz.time_limit_min && quiz.time_limit_min > 0);
     setQHasTimer(hasTimer);
     setQTimeLimit(hasTimer ? String(quiz.time_limit_min) : '15');
+    setQAntiCheat(quiz.anti_cheat_enabled !== false);
+    setQMaxTabSwitches(quiz.max_tab_switches && quiz.max_tab_switches > 0 ? String(quiz.max_tab_switches) : '');
     setQPublished(quiz.published !== false);
     setDraftQuestions(
       quiz.questions && quiz.questions.length > 0
@@ -323,12 +421,25 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
 
     if (activeTakeQuiz) {
       const qList = activeTakeQuiz.questions || [];
-      const answeredCount = qList.filter((qq) => Boolean((studentAnswers[qq.id] || '').trim())).length;
+      const answeredCount = qList.filter((qq) =>
+        qq.answer_mode === 'match'
+          ? isMatchAnswerComplete(qq.match_left_items, studentAnswers[qq.id])
+          : Boolean((studentAnswers[qq.id] || '').trim()),
+      ).length;
       const mins = secondsLeft !== null ? Math.floor(secondsLeft / 60) : null;
       const secs = secondsLeft !== null ? secondsLeft % 60 : null;
 
+      const isProtected = activeTakeQuiz.anti_cheat_enabled !== false;
+      const watermarkLabel = `${currentUser.full_name} · ${currentUser.id.slice(-6)}`;
+
       return (
         <div className="space-y-5">
+          <ExamFocusCurtain
+            visible={isProtected && focusMonitor.focusLost}
+            tabSwitches={focusMonitor.counts.tabSwitches}
+            maxTabSwitches={activeTakeQuiz.max_tab_switches ?? null}
+            onResume={focusMonitor.dismissFocusLost}
+          />
           <div className="sticky top-14 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-sm backdrop-blur-sm">
             <div className="flex items-center gap-3 min-w-0">
               <button
@@ -336,6 +447,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                 onClick={() => {
                   quizEndTimeRef.current = null;
                   autoSubmittedRef.current = false;
+                  focusMonitor.resetMonitor();
                   setActiveTakeQuizId(null);
                   setSecondsLeft(null);
                   setConfirmBlankSubmit(false);
@@ -349,6 +461,11 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                 <h2 className="truncate text-base font-bold text-slate-900">{activeTakeQuiz.title}</h2>
                 <p className="text-xs text-slate-500 tabular-nums">
                   {answeredCount} of {qList.length} answered · Total {activeTakeQuiz.max_mark} pts
+                  {isProtected && focusMonitor.counts.totalFlags > 0 && (
+                    <span className="ml-2 font-bold text-rose-600">
+                      · {focusMonitor.counts.totalFlags} integrity flag{focusMonitor.counts.totalFlags === 1 ? '' : 's'}
+                    </span>
+                  )}
                 </p>
               </div>
             </div>
@@ -366,6 +483,17 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
             )}
           </div>
 
+          <AntiCheatShield
+            enabled={isProtected}
+            blockPaste={isProtected}
+            studentWatermark={watermarkLabel}
+            badgeLabel={
+              activeTakeQuiz.max_tab_switches
+                ? `Exam Lock Active — Copy/paste disabled · Auto-submits after ${activeTakeQuiz.max_tab_switches} tab switches`
+                : 'Exam Lock Active — Copy, right-click, print, tab-switch & external paste monitored'
+            }
+            onViolation={focusMonitor.recordViolation}
+          >
           {activeTakeQuiz.description && (
             <div className="rounded-xl border border-teal-200 bg-teal-50/50 px-4 py-3 text-sm text-teal-950">
               {activeTakeQuiz.description}
@@ -382,11 +510,13 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       Question {idx + 1} of {qList.length}
                     </span>
                     <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
-                      {qq.answer_mode === 'mcq'
-                        ? 'Multiple Choice'
-                        : qq.answer_mode === 'explanation'
-                          ? 'Explanation (AI Meaning Check)'
-                          : 'Short Answer'}{' '}
+                      {qq.answer_mode === 'match'
+                        ? 'Match Pairs'
+                        : qq.answer_mode === 'mcq'
+                          ? 'Multiple Choice'
+                          : qq.answer_mode === 'explanation'
+                            ? 'Explanation (AI Meaning Check)'
+                            : 'Short Answer'}{' '}
                       · {qq.points} pts
                     </span>
                   </div>
@@ -397,14 +527,16 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenZoom(qq.image_url!)}
-                      className="block rounded-xl border border-slate-200 bg-slate-50 p-2 hover:bg-slate-100 cursor-zoom-in"
+                      className="relative block overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2 hover:bg-slate-100 cursor-zoom-in"
                     >
                       <img
                         src={qq.image_url}
                         alt={`Question ${idx + 1} visual`}
+                        draggable={false}
                         referrerPolicy="no-referrer"
-                        className="max-h-60 rounded object-contain"
+                        className="max-h-60 rounded object-contain select-none"
                       />
+                      <ProtectedWatermarkOverlay enabled={isProtected} label={watermarkLabel} />
                     </button>
                   )}
 
@@ -418,7 +550,21 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     </div>
                   )}
 
-                  {qq.answer_mode === 'mcq' && qq.mcq_options && qq.mcq_options.length > 0 ? (
+                  {qq.answer_mode === 'match' &&
+                  qq.match_left_items &&
+                  qq.match_left_items.length > 0 &&
+                  qq.match_right_items &&
+                  qq.match_right_items.length > 0 ? (
+                    <MatchQuestionPlayer
+                      leftItems={qq.match_left_items}
+                      rightItems={qq.match_right_items}
+                      valueJson={currentAns}
+                      disabled={submittingQuiz}
+                      onChange={(nextJson) =>
+                        setStudentAnswers((prev) => ({ ...prev, [qq.id]: nextJson }))
+                      }
+                    />
+                  ) : qq.answer_mode === 'mcq' && qq.mcq_options && qq.mcq_options.length > 0 ? (
                     <div className="space-y-2 pt-1">
                       {qq.mcq_options.map((opt, oIdx) => {
                         const selected = currentAns === opt;
@@ -528,6 +674,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
               </button>
             )}
           </div>
+          </AntiCheatShield>
         </div>
       );
     }
@@ -535,6 +682,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
     if (activeReviewQuiz) {
       const sub = subByQuizId.get(activeReviewQuiz.id);
       const pct = sub && sub.max_mark > 0 ? Math.round((sub.total_score / sub.max_mark) * 100) : 0;
+      const reviewProtected = activeReviewQuiz.anti_cheat_enabled !== false;
       return (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -553,6 +701,12 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
             )}
           </div>
 
+          <AntiCheatShield
+            enabled={reviewProtected}
+            blockPaste={false}
+            studentWatermark={`${currentUser.full_name} · ${currentUser.id.slice(-6)}`}
+            badgeLabel="Review Protection — Copying or printing quiz questions is disabled"
+          >
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
             <h2 className="text-xl font-bold text-slate-900">{activeReviewQuiz.title}</h2>
             <p className="mt-0.5 text-xs text-slate-500">
@@ -614,6 +768,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
               );
             })}
           </div>
+          </AntiCheatShield>
         </div>
       );
     }
@@ -721,9 +876,16 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     {qz.description && (
                       <p className="mt-1 text-xs text-slate-600 line-clamp-2">{qz.description}</p>
                     )}
-                    <p className="mt-2 text-xs font-medium text-slate-500 tabular-nums">
-                      {qCount} Question{qCount === 1 ? '' : 's'} · {qz.max_mark} pts · Due {qz.quiz_date}
-                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500 tabular-nums">
+                      <span>
+                        {qCount} Question{qCount === 1 ? '' : 's'} · {qz.max_mark} pts · Due {qz.quiz_date}
+                      </span>
+                      {qz.anti_cheat_enabled !== false && (
+                        <span className="inline-flex items-center gap-1 rounded bg-teal-50 px-1.5 py-0.5 text-[11px] font-semibold text-teal-800">
+                          <ShieldCheck className="h-3 w-3" /> Anti-AI Lock
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-end border-t border-slate-100 pt-3">
@@ -745,6 +907,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           setStudentAnswers(fresh);
                           setConfirmBlankSubmit(false);
                           autoSubmittedRef.current = false;
+                          focusMonitor.resetMonitor();
                           if (qz.time_limit_min && qz.time_limit_min > 0) {
                             quizEndTimeRef.current = Date.now() + qz.time_limit_min * 60 * 1000;
                             setSecondsLeft(qz.time_limit_min * 60);
@@ -812,16 +975,25 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   };
 
   const handleImportFromBank = (bq: MathQuestion) => {
-    const mode: 'mcq' | 'short' | 'explanation' =
-      bq.answer_mode === 'mcq'
-        ? 'mcq'
-        : bq.answer_mode === 'explanation'
-          ? 'explanation'
-          : 'short';
+    const mode: 'mcq' | 'short' | 'explanation' | 'match' =
+      bq.answer_mode === 'match'
+        ? 'match'
+        : bq.answer_mode === 'mcq'
+          ? 'mcq'
+          : bq.answer_mode === 'explanation'
+            ? 'explanation'
+            : 'short';
     const opts =
       mode === 'mcq' && bq.mcq_options && bq.mcq_options.length >= 2
         ? [...bq.mcq_options]
         : ['', '', '', ''];
+    const pairs: MatchPair[] =
+      mode === 'match' && bq.match_pairs && bq.match_pairs.length >= 2
+        ? bq.match_pairs.map((p) => ({ left: p.left, right: p.right }))
+        : [
+            { left: '', right: '' },
+            { left: '', right: '' },
+          ];
     const correctChoice = bq.answer_groups?.[0]?.values?.[0] || '';
     const cIdx =
       mode === 'mcq'
@@ -844,7 +1016,13 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         points: bq.points || 2,
         mcq_options: opts,
         correct_idx: cIdx,
-        correct_answer: mode === 'mcq' ? opts[cIdx] || '' : shortVal,
+        match_pairs: pairs,
+        correct_answer:
+          mode === 'match'
+            ? pairs.map((p) => `${p.left} -> ${p.right}`).join('; ')
+            : mode === 'mcq'
+              ? opts[cIdx] || ''
+              : shortVal,
         standardsText: Array.isArray(bq.standards) ? bq.standards.join(', ') : '',
         image_url: bq.image_url || null,
         audio_url: bq.audio_url || null,
@@ -881,7 +1059,41 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
             .filter(Boolean),
         ),
       );
-      if (dq.answer_mode === 'mcq') {
+      if (dq.answer_mode === 'match') {
+        const cleanedPairs: MatchPair[] = [];
+        const seenLeft = new Set<string>();
+        for (const p of dq.match_pairs) {
+          const left = p.left.trim();
+          const right = p.right.trim();
+          if (!left && !right) continue;
+          if (!left || !right) {
+            onNotify(`Question #${i + 1}: every matching row needs both a left prompt and right match.`, 'error');
+            return;
+          }
+          if (seenLeft.has(left.toLowerCase())) {
+            onNotify(`Question #${i + 1}: duplicate left prompt "${left}".`, 'error');
+            return;
+          }
+          seenLeft.add(left.toLowerCase());
+          cleanedPairs.push({ left, right });
+        }
+        if (cleanedPairs.length < 2) {
+          onNotify(`Question #${i + 1} (Match) requires at least 2 complete pairs.`, 'error');
+          return;
+        }
+        formattedQuestions.push({
+          id: dq.id,
+          prompt: dq.prompt.trim(),
+          answer_mode: 'match',
+          points: Math.max(0.5, Number(dq.points) || 1),
+          match_pairs: cleanedPairs,
+          correct_answer: cleanedPairs.map((p) => `${p.left} -> ${p.right}`).join('; '),
+          ...(parsedStandards.length > 0 ? { standards: parsedStandards } : {}),
+          image_url: dq.image_url,
+          audio_url: dq.audio_url,
+          audio_name: dq.audio_name,
+        });
+      } else if (dq.answer_mode === 'mcq') {
         const cleanOpts = Array.from(new Set(dq.mcq_options.map((o) => o.trim()).filter(Boolean)));
         const chosen = (dq.mcq_options[dq.correct_idx] || '').trim();
         if (cleanOpts.length < 2) {
@@ -948,6 +1160,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         target_year_group: qYearGroup || null,
         topic_id: qTopicId || null,
         time_limit_min: resolvedTimeLimit,
+        anti_cheat_enabled: qAntiCheat,
+        max_tab_switches: qAntiCheat && qMaxTabSwitches ? Number(qMaxTabSwitches) : null,
         published: qPublished,
         questions: formattedQuestions,
       };
@@ -1185,13 +1399,35 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                 selectedQuizSubmissions.map((sub) => {
                   const isExp = expandedSubId === sub.id;
                   const pct = sub.max_mark > 0 ? Math.round((sub.total_score / sub.max_mark) * 100) : 0;
+                  const integ = sub.integrity_summary;
+                  const flagCount = integ?.total_flags || 0;
                   return (
                     <div key={sub.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <p className="text-sm font-bold text-slate-900">{sub.student_name || 'Student'}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-bold text-slate-900">{sub.student_name || 'Student'}</p>
+                            {integ?.auto_locked ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-800">
+                                <ShieldAlert className="h-3 w-3" /> Auto-Locked ({integ.tab_switches} tab switches)
+                              </span>
+                            ) : flagCount > 0 ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                                <ShieldAlert className="h-3 w-3" /> {flagCount} Integrity Flag{flagCount === 1 ? '' : 's'}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                <ShieldCheck className="h-3 w-3" /> Verified Clean
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-slate-500">
                             Submitted {new Date(sub.submitted_at).toLocaleString()}
+                            {integ && flagCount > 0 && (
+                              <span className="ml-2 text-amber-800 font-medium">
+                                ({integ.tab_switches} tab switch · {integ.copy_attempts} copy · {integ.paste_attempts} paste · {integ.shortcut_attempts + integ.right_clicks} shortcut/menu)
+                              </span>
+                            )}
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -1210,6 +1446,22 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
 
                       {isExp && (
                         <div className="space-y-2.5 border-t border-slate-200 pt-3">
+                          {integ && integ.events.length > 0 && (
+                            <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs space-y-1">
+                              <p className="font-bold text-amber-950 flex items-center gap-1.5">
+                                <ShieldAlert className="h-3.5 w-3.5 text-amber-700" />
+                                Recorded Integrity Activity ({integ.events.length})
+                              </p>
+                              <div className="max-h-28 overflow-y-auto space-y-0.5 text-[11px] text-amber-900">
+                                {integ.events.map((ev, eIdx) => (
+                                  <p key={eIdx}>
+                                    • <strong>{ev.type.replace(/_/g, ' ')}</strong>
+                                    {ev.detail ? ` — ${ev.detail}` : ''} ({new Date(ev.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})
+                                  </p>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                           {(selectedQuiz.questions || []).map((qq, idx) => {
                             const ans = sub.answers.find((a) => a.question_id === qq.id);
                             const ptsVal =
@@ -1461,20 +1713,53 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
-                <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    disabled={!canEditQuiz}
-                    checked={qPublished}
-                    onChange={(e) => setQPublished(e.target.checked)}
-                    className="h-4 w-4 accent-teal-600"
-                  />
-                  <span>Published (visible for students to take online)</span>
-                </label>
-                <span className="font-mono-num font-bold text-teal-800">
-                  {draftQuestions.length} Question{draftQuestions.length === 1 ? '' : 's'} · Total {totalDraftPoints} pts
-                </span>
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={!canEditQuiz}
+                      checked={qPublished}
+                      onChange={(e) => setQPublished(e.target.checked)}
+                      className="h-4 w-4 accent-teal-600"
+                    />
+                    <span>Published (visible for students to take online)</span>
+                  </label>
+                  <span className="font-mono-num font-bold text-teal-800">
+                    {draftQuestions.length} Question{draftQuestions.length === 1 ? '' : 's'} · Total {totalDraftPoints} pts
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-2.5">
+                  <label className="inline-flex items-center gap-2 font-semibold text-teal-950 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={!canEditQuiz}
+                      checked={qAntiCheat}
+                      onChange={(e) => setQAntiCheat(e.target.checked)}
+                      className="h-4 w-4 accent-teal-600"
+                    />
+                    <ShieldCheck className="h-4 w-4 text-teal-700" />
+                    <span>Anti-AI Exam Lock (blocks copy, paste, right-click, print &amp; hides questions on tab switch)</span>
+                  </label>
+
+                  {qAntiCheat && (
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-700">Tab-Switch Action:</span>
+                      <select
+                        disabled={!canEditQuiz}
+                        value={qMaxTabSwitches}
+                        onChange={(e) => setQMaxTabSwitches(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
+                      >
+                        <option value="">Log &amp; Flag Teacher Only</option>
+                        <option value="2">Auto-Submit after 2 switches</option>
+                        <option value="3">Auto-Submit after 3 switches</option>
+                        <option value="5">Auto-Submit after 5 switches</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Quiz Questions List */}
@@ -1493,7 +1778,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           disabled={!canEditQuiz}
                           value={dq.answer_mode}
                           onChange={(e) => {
-                            const nextMode = e.target.value as 'mcq' | 'short' | 'explanation';
+                            const nextMode = e.target.value as 'mcq' | 'short' | 'explanation' | 'match';
                             setDraftQuestions((prev) =>
                               prev.map((item, i) =>
                                 i === idx ? { ...item, answer_mode: nextMode } : item,
@@ -1504,6 +1789,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         >
                           <option value="mcq">Multiple Choice (MCQ)</option>
                           <option value="short">Short Answer / Number</option>
+                          <option value="match">Match Pairs</option>
                           <option value="explanation">Explanation (AI Meaning Check)</option>
                         </select>
                         <label className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700">
@@ -1664,7 +1950,20 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     )}
 
                     {/* Answer Editor by Question Type */}
-                    {dq.answer_mode === 'mcq' ? (
+                    {dq.answer_mode === 'match' ? (
+                      <MatchPairsEditor
+                        compact
+                        disabled={!canEditQuiz}
+                        pairs={dq.match_pairs}
+                        onChange={(nextPairs) =>
+                          setDraftQuestions((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, match_pairs: nextPairs } : item,
+                            ),
+                          )
+                        }
+                      />
+                    ) : dq.answer_mode === 'mcq' ? (
                       <div className="space-y-2 rounded-xl border border-indigo-200 bg-white p-3">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-indigo-950">
@@ -1845,6 +2144,14 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => setDraftQuestions((prev) => [...prev, makeEmptyQuestion('match')])}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Match Question
+                    </button>
+                    <button
+                      type="button"
                       onClick={() =>
                         setDraftQuestions((prev) => [...prev, makeEmptyQuestion('explanation')])
                       }
@@ -1893,11 +2200,13 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           >
                             <span className="truncate font-semibold text-slate-900">{bq.title}</span>
                             <span className="shrink-0 text-[11px] font-semibold text-teal-700">
-                              {bq.answer_mode === 'mcq'
-                                ? 'MCQ'
-                                : bq.answer_mode === 'explanation'
-                                  ? 'Explanation'
-                                  : 'Short'}{' '}
+                              {bq.answer_mode === 'match'
+                                ? 'Match'
+                                : bq.answer_mode === 'mcq'
+                                  ? 'MCQ'
+                                  : bq.answer_mode === 'explanation'
+                                    ? 'Explanation'
+                                    : 'Short'}{' '}
                               · +{bq.points} pts
                             </span>
                           </button>

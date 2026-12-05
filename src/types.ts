@@ -96,6 +96,11 @@ export interface AnswerGroup {
   values: string[];
 }
 
+export interface MatchPair {
+  left: string;
+  right: string;
+}
+
 export interface MathQuestion {
   id: string;
   topic_id: string;
@@ -109,8 +114,11 @@ export interface MathQuestion {
   slot_count: number;
   image_width_cm?: number | null;
   require_multi?: boolean;
-  answer_mode?: 'short' | 'explanation' | 'mcq';
+  answer_mode?: 'short' | 'explanation' | 'mcq' | 'match';
   mcq_options?: string[];
+  match_pairs?: MatchPair[];
+  match_left_items?: string[];
+  match_right_items?: string[];
   standards?: string[];
   answer_groups?: AnswerGroup[];
   created_by?: string | null;
@@ -238,9 +246,12 @@ export interface VirtualLesson {
 export interface QuizQuestion {
   id: string;
   prompt: string;
-  answer_mode: 'mcq' | 'short' | 'explanation';
+  answer_mode: 'mcq' | 'short' | 'explanation' | 'match';
   points: number;
   mcq_options?: string[];
+  match_pairs?: MatchPair[];
+  match_left_items?: string[];
+  match_right_items?: string[];
   correct_answer?: string;
   standards?: string[];
   image_url?: string | null;
@@ -264,8 +275,36 @@ export interface Quiz {
   topic_name?: string;
   published?: boolean;
   time_limit_min?: number | null;
+  anti_cheat_enabled?: boolean;
+  max_tab_switches?: number | null;
   questions?: QuizQuestion[];
   created_at: string;
+}
+
+export type QuizIntegrityEventType =
+  | 'tab_switch'
+  | 'window_blur'
+  | 'copy_attempt'
+  | 'paste_attempt'
+  | 'shortcut_attempt'
+  | 'right_click'
+  | 'print_attempt';
+
+export interface QuizIntegritySummary {
+  tab_switches: number;
+  window_blurs: number;
+  copy_attempts: number;
+  paste_attempts: number;
+  shortcut_attempts: number;
+  right_clicks: number;
+  total_flags: number;
+  auto_locked: boolean;
+  auto_lock_reason?: string | null;
+  events: Array<{
+    type: string;
+    detail?: string;
+    created_at: string;
+  }>;
 }
 
 export interface QuizSubmissionAnswer {
@@ -286,6 +325,7 @@ export interface QuizSubmission {
   answers: QuizSubmissionAnswer[];
   total_score: number;
   max_mark: number;
+  integrity_summary?: QuizIntegritySummary;
   submitted_at: string;
 }
 

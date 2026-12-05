@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { ArrowLeft, CheckCircle2, Headphones, HelpCircle, Ruler, Sparkles, TriangleRight } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { AntiCheatShield, ProtectedWatermarkOverlay } from './AntiCheatShield';
+import { isMatchAnswerComplete, MatchQuestionPlayer } from './MatchQuestionPlayer';
 import type { AttemptResult, MathQuestion, Subject, Topic, UserProfile } from '../types';
 
 interface StudentPracticeViewProps {
@@ -68,10 +70,21 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
 
   const handleSubmitAnswer = async (e: React.FormEvent, q: MathQuestion) => {
     e.preventDefault();
-    const arr = getSlots(q).map((s) => s.trim());
-    if (arr.some((x) => !x)) {
-      onNotify('Please fill in every answer box.', 'error');
-      return;
+    let payloadAnswer = '';
+    if (q.answer_mode === 'match') {
+      const rawJson = slotValues[q.id]?.[0] || '{}';
+      if (!isMatchAnswerComplete(q.match_left_items, rawJson)) {
+        onNotify('Match every item on the left before checking your answer.', 'error');
+        return;
+      }
+      payloadAnswer = rawJson;
+    } else {
+      const arr = getSlots(q).map((s) => s.trim());
+      if (arr.some((x) => !x)) {
+        onNotify('Please fill in every answer box.', 'error');
+        return;
+      }
+      payloadAnswer = JSON.stringify(arr);
     }
     setSubmittingAnswerId(q.id);
     try {
@@ -79,7 +92,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
         method: 'POST',
         body: JSON.stringify({
           question_id: q.id,
-          answer: JSON.stringify(arr),
+          answer: payloadAnswer,
         }),
       });
       if (result.ai_unavailable) {
@@ -342,36 +355,48 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
               No questions match this filter.
             </div>
           ) : (
-            <div className="grid gap-5 md:grid-cols-2">
-              {filteredQuestions.map((q) => {
-                const solved = solvedIds.has(q.id);
-                const slots = getSlots(q);
-                const fb = feedbackMap[q.id];
-                const hintData = hintContentMap[q.id];
-                const hintLevel = hintLevelMap[q.id] || 0;
-                const gradeResult = gradeResultMap[q.id];
+            <AntiCheatShield
+              enabled={currentUser.role === 'student'}
+              blockPaste={currentUser.role === 'student'}
+              studentWatermark={`${currentUser.full_name} · ${currentUser.id.slice(-6)}`}
+              badgeLabel="Practice Integrity Guard — Copying questions & pasting external answers is disabled"
+              onWarn={(msg) => onNotify(msg, 'info')}
+            >
+              <div className="grid gap-5 md:grid-cols-2">
+                {filteredQuestions.map((q) => {
+                  const solved = solvedIds.has(q.id);
+                  const slots = getSlots(q);
+                  const fb = feedbackMap[q.id];
+                  const hintData = hintContentMap[q.id];
+                  const hintLevel = hintLevelMap[q.id] || 0;
+                  const gradeResult = gradeResultMap[q.id];
 
-                return (
-                  <article
-                    key={q.id}
-                    className={`flex flex-col overflow-hidden rounded-xl border bg-white ${
-                      solved ? 'border-emerald-300' : 'border-slate-200'
-                    }`}
-                  >
-                    {q.image_url && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenZoom(q.image_url)}
-                        className="flex h-56 w-full items-center justify-center border-b border-slate-200 bg-slate-50 p-3 hover:bg-slate-100"
-                      >
-                        <img
-                          src={q.image_url}
-                          alt={q.title}
-                          referrerPolicy="no-referrer"
-                          className="max-h-full max-w-full rounded object-contain"
-                        />
-                      </button>
-                    )}
+                  return (
+                    <article
+                      key={q.id}
+                      className={`flex flex-col overflow-hidden rounded-xl border bg-white ${
+                        solved ? 'border-emerald-300' : 'border-slate-200'
+                      }`}
+                    >
+                      {q.image_url && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenZoom(q.image_url)}
+                          className="relative flex h-56 w-full items-center justify-center border-b border-slate-200 bg-slate-50 p-3 hover:bg-slate-100 overflow-hidden"
+                        >
+                          <img
+                            src={q.image_url}
+                            alt={q.title}
+                            draggable={false}
+                            referrerPolicy="no-referrer"
+                            className="max-h-full max-w-full rounded object-contain select-none"
+                          />
+                          <ProtectedWatermarkOverlay
+                            enabled={currentUser.role === 'student'}
+                            label={`${currentUser.full_name} · ${currentUser.id.slice(-6)}`}
+                          />
+                        </button>
+                      )}
 
                     <div className="flex flex-1 flex-col justify-between p-5">
                       <div>
@@ -504,7 +529,21 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                             Explanation Question — write in your own words (AI checks that your meaning matches).
                           </p>
                         )}
-                        {q.answer_mode === 'mcq' && q.mcq_options && q.mcq_options.length > 0 ? (
+                        {q.answer_mode === 'match' &&
+                        q.match_left_items &&
+                        q.match_left_items.length > 0 &&
+                        q.match_right_items &&
+                        q.match_right_items.length > 0 ? (
+                          <MatchQuestionPlayer
+                            leftItems={q.match_left_items}
+                            rightItems={q.match_right_items}
+                            valueJson={slotValues[q.id]?.[0] || '{}'}
+                            disabled={solved || submittingAnswerId === q.id}
+                            onChange={(nextJson) =>
+                              setSlotValues((prev) => ({ ...prev, [q.id]: [nextJson] }))
+                            }
+                          />
+                        ) : q.answer_mode === 'mcq' && q.mcq_options && q.mcq_options.length > 0 ? (
                           <div className="space-y-2">
                             <p className="text-xs font-semibold text-slate-700">Choose the correct answer:</p>
                             <div className="space-y-1.5">
@@ -604,7 +643,8 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                   </article>
                 );
               })}
-            </div>
+              </div>
+            </AntiCheatShield>
           )}
         </div>
       )}

@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Grid3X3, Headphones, Ruler, Search, Swords, TriangleRight, Trophy, X } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { AntiCheatShield, ProtectedWatermarkOverlay } from './AntiCheatShield';
+import {
+  isMatchAnswerComplete,
+  MatchQuestionPlayer,
+  parseMatchAnswerMap,
+} from './MatchQuestionPlayer';
 import type { Challenge, CrosswordChallenge, MathQuestion, UserProfile } from '../types';
 
 interface ChallengesViewProps {
@@ -225,12 +231,23 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
         ? activeChallenge.challenger_question_id
         : activeChallenge.opponent_question_id;
     const q = questions.find((x) => x.id === qId);
-    const count = Math.max(1, q?.slot_count || 1);
     const sourceArr = steal ? stealInputs : ownInputs;
-    const answers = Array.from({ length: count }, (_, i) => (sourceArr[i] || '').trim());
-    if (answers.some((a) => !a)) {
-      onNotify('Fill in every answer box.', 'error');
-      return;
+    let payloadAnswer = '';
+    if (q?.answer_mode === 'match') {
+      const rawJson = sourceArr[0] || '{}';
+      if (!isMatchAnswerComplete(q.match_left_items, rawJson)) {
+        onNotify('Match every item on the left before submitting.', 'error');
+        return;
+      }
+      payloadAnswer = rawJson;
+    } else {
+      const count = Math.max(1, q?.slot_count || 1);
+      const answers = Array.from({ length: count }, (_, i) => (sourceArr[i] || '').trim());
+      if (answers.some((a) => !a)) {
+        onNotify('Fill in every answer box.', 'error');
+        return;
+      }
+      payloadAnswer = JSON.stringify(answers);
     }
 
     try {
@@ -240,7 +257,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
         new_score: number;
       }>(`/api/challenges/${activeChallenge.id}/answer`, {
         method: 'POST',
-        body: JSON.stringify({ steal, answer: JSON.stringify(answers) }),
+        body: JSON.stringify({ steal, answer: payloadAnswer }),
       });
       if (res.is_correct) {
         onNotify(
@@ -606,6 +623,13 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                 Boolean(oppQ);
 
               return (
+                <AntiCheatShield
+                  enabled={currentUser.role === 'student'}
+                  blockPaste={true}
+                  studentWatermark={`${currentUser.full_name} · ${currentUser.id.slice(-6)}`}
+                  badgeLabel="Challenge Shield — Copy, right-click & paste disabled"
+                  onWarn={(msg) => onNotify(msg, 'info')}
+                >
                 <div className="mt-4 space-y-5">
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 items-center rounded-xl bg-slate-50 p-3 text-center">
                     <div>
@@ -642,13 +666,20 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                           <span className="font-semibold text-amber-700">+{myQ.points} pts</span>
                         </div>
                         {myQ.image_url && (
-                          <img
-                            src={myQ.image_url}
-                            alt={myQ.title}
-                            referrerPolicy="no-referrer"
-                            onClick={() => onOpenZoom(myQ.image_url)}
-                            className="mx-auto max-h-52 cursor-zoom-in rounded object-contain"
-                          />
+                          <div className="relative overflow-hidden rounded bg-slate-50">
+                            <img
+                              src={myQ.image_url}
+                              alt={myQ.title}
+                              draggable={false}
+                              referrerPolicy="no-referrer"
+                              onClick={() => onOpenZoom(myQ.image_url)}
+                              className="mx-auto max-h-52 cursor-zoom-in rounded object-contain select-none"
+                            />
+                            <ProtectedWatermarkOverlay
+                              enabled={currentUser.role === 'student'}
+                              label={`${currentUser.full_name} · ${currentUser.id.slice(-6)}`}
+                            />
+                          </div>
                         )}
                         {myQ.audio_url && (
                           <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-2.5">
@@ -678,7 +709,18 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                           </div>
                         )}
                         <form onSubmit={(e) => submitChallengeAnswer(e, false)} className="space-y-2">
-                          {myQ.answer_mode === 'mcq' && myQ.mcq_options && myQ.mcq_options.length > 0 ? (
+                          {myQ.answer_mode === 'match' &&
+                          myQ.match_left_items &&
+                          myQ.match_left_items.length > 0 &&
+                          myQ.match_right_items &&
+                          myQ.match_right_items.length > 0 ? (
+                            <MatchQuestionPlayer
+                              leftItems={myQ.match_left_items}
+                              rightItems={myQ.match_right_items}
+                              valueJson={ownInputs[0] || '{}'}
+                              onChange={(nextJson) => setOwnInputs([nextJson])}
+                            />
+                          ) : myQ.answer_mode === 'mcq' && myQ.mcq_options && myQ.mcq_options.length > 0 ? (
                             <div className="space-y-1.5">
                               {myQ.mcq_options.map((opt, oIdx) => {
                                 const selected = ownInputs[0] === opt;
@@ -744,7 +786,19 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                         <audio controls preload="metadata" src={oppQ.audio_url} className="h-8 w-full" />
                       )}
                       <form onSubmit={(e) => submitChallengeAnswer(e, true)} className="space-y-2">
-                        {oppQ.answer_mode === 'mcq' && oppQ.mcq_options && oppQ.mcq_options.length > 0 ? (
+                        {oppQ.answer_mode === 'match' &&
+                        oppQ.match_left_items &&
+                        oppQ.match_left_items.length > 0 &&
+                        oppQ.match_right_items &&
+                        oppQ.match_right_items.length > 0 ? (
+                          <MatchQuestionPlayer
+                            accent="amber"
+                            leftItems={oppQ.match_left_items}
+                            rightItems={oppQ.match_right_items}
+                            valueJson={stealInputs[0] || '{}'}
+                            onChange={(nextJson) => setStealInputs([nextJson])}
+                          />
+                        ) : oppQ.answer_mode === 'mcq' && oppQ.mcq_options && oppQ.mcq_options.length > 0 ? (
                           <div className="space-y-1.5">
                             {oppQ.mcq_options.map((opt, oIdx) => {
                               const selected = stealInputs[0] === opt;
@@ -791,6 +845,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                     </div>
                   )}
                 </div>
+                </AntiCheatShield>
               );
             })()}
           </div>
@@ -838,6 +893,13 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                 cwMode === 'solo' ? soloStatus !== 'active' : activeCrossword?.status !== 'active';
 
               return (
+                <AntiCheatShield
+                  enabled={currentUser.role === 'student'}
+                  blockPaste={true}
+                  studentWatermark={`${currentUser.full_name} · ${currentUser.id.slice(-6)}`}
+                  badgeLabel="Crossword Integrity Guard — Copy, right-click & paste disabled"
+                  onWarn={(msg) => onNotify(msg, 'info')}
+                >
                 <div className="mt-4 space-y-4">
                   <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-2.5 text-sm font-semibold">
                     <span>
@@ -884,13 +946,20 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                           }`}
                         >
                           {q.image_url ? (
-                            <img
-                              src={q.image_url}
-                              alt={q.title}
-                              referrerPolicy="no-referrer"
-                              onClick={() => onOpenZoom(q.image_url)}
-                              className="h-24 w-full cursor-zoom-in bg-slate-50 object-contain p-1"
-                            />
+                            <div className="relative h-24 w-full overflow-hidden bg-slate-50">
+                              <img
+                                src={q.image_url}
+                                alt={q.title}
+                                draggable={false}
+                                referrerPolicy="no-referrer"
+                                onClick={() => onOpenZoom(q.image_url)}
+                                className="h-24 w-full cursor-zoom-in object-contain p-1 select-none"
+                              />
+                              <ProtectedWatermarkOverlay
+                                enabled={currentUser.role === 'student'}
+                                label={`${currentUser.full_name} · ${currentUser.id.slice(-6)}`}
+                              />
+                            </div>
                           ) : (
                             <div className="flex h-24 w-full flex-col items-center justify-center gap-1 bg-teal-50/50 p-2 text-center">
                               <span className="text-[11px] font-semibold text-teal-900 line-clamp-1">{q.title}</span>
@@ -900,7 +969,52 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                             </div>
                           )}
                           <div className="flex border-t border-slate-200">
-                            {q.answer_mode === 'mcq' && q.mcq_options && q.mcq_options.length > 0 ? (
+                            {q.answer_mode === 'match' &&
+                            q.match_left_items &&
+                            q.match_left_items.length > 0 &&
+                            q.match_right_items &&
+                            q.match_right_items.length > 0 ? (
+                              <div className="w-full space-y-1 bg-white p-1.5">
+                                {isSolvedByMe ? (
+                                  <div className="py-1 text-center text-xs font-semibold text-emerald-700">
+                                    Matched ✓
+                                  </div>
+                                ) : (
+                                  q.match_left_items.map((leftItem, lIdx) => {
+                                    const currentMap = parseMatchAnswerMap(cwCellInputs[qid]);
+                                    return (
+                                      <div key={`${leftItem}-${lIdx}`} className="flex items-center gap-1">
+                                        <span className="max-w-[45%] truncate text-[10px] font-semibold text-slate-700">
+                                          {leftItem}
+                                        </span>
+                                        <select
+                                          disabled={disabledGrid}
+                                          value={currentMap[leftItem] || ''}
+                                          onChange={(e) => {
+                                            const nextMap = { ...currentMap };
+                                            if (e.target.value) nextMap[leftItem] = e.target.value;
+                                            else delete nextMap[leftItem];
+                                            const serialized = JSON.stringify(nextMap);
+                                            setCwCellInputs((prev) => ({ ...prev, [qid]: serialized }));
+                                            if (isMatchAnswerComplete(q.match_left_items, serialized)) {
+                                              submitCrosswordCell(qid, serialized);
+                                            }
+                                          }}
+                                          className="min-w-0 flex-1 rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[10px] focus:border-blue-600 focus:outline-none"
+                                        >
+                                          <option value="">Match…</option>
+                                          {q.match_right_items!.map((rOpt, rIdx) => (
+                                            <option key={`${rOpt}-${rIdx}`} value={rOpt}>
+                                              {rOpt}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+                                    );
+                                  })
+                                )}
+                              </div>
+                            ) : q.answer_mode === 'mcq' && q.mcq_options && q.mcq_options.length > 0 ? (
                               <select
                                 disabled={isSolvedByMe || disabledGrid}
                                 value={cwCellInputs[qid] || ''}
@@ -942,6 +1056,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                     })}
                   </div>
                 </div>
+                </AntiCheatShield>
               );
             })()}
           </div>

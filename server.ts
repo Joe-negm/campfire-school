@@ -9,14 +9,18 @@ import { checkSemanticAnswerWithAi, generateReportComment, generateStudentHint, 
 import { deleteCloudAsset, downloadCloudAsset, uploadCloudAsset } from './server/cloudSync.ts';
 import {
   checkAnswerGroups,
+  checkMatchAnswer,
   checkMcqAnswer,
+  evaluateMatchAnswer,
   flushCloudSync,
+  formatMatchSubmission,
   getDb,
   hashPassword,
   initStore,
   isTeacherActive,
   parseNumericOrWordValue,
   saveDb,
+  shuffleStrings,
   signSessionToken,
   toPublicUser,
   verifyPassword,
@@ -1168,6 +1172,37 @@ async function startServer(): Promise<void> {
     return db.topics.filter((t) => visibleTopicIds.has(t.id));
   }
 
+  function sanitizeMatchPairsInput(
+    rawPairs: unknown,
+  ): { ok: true; pairs: Array<{ left: string; right: string }> } | { ok: false; error: string } {
+    if (!Array.isArray(rawPairs)) {
+      return { ok: false, error: 'Match questions require at least 2 matching pairs.' };
+    }
+    const pairs: Array<{ left: string; right: string }> = [];
+    const seenLeft = new Set<string>();
+    for (const item of rawPairs) {
+      const left = String((item as { left?: unknown })?.left ?? '').trim();
+      const right = String((item as { right?: unknown })?.right ?? '').trim();
+      if (!left && !right) continue;
+      if (!left || !right) {
+        return { ok: false, error: 'Every matching row must include both a left prompt and a right match.' };
+      }
+      const key = left.toLowerCase();
+      if (seenLeft.has(key)) {
+        return { ok: false, error: `Duplicate left-column item "${left}" is not allowed in Match questions.` };
+      }
+      seenLeft.add(key);
+      pairs.push({ left, right });
+    }
+    if (pairs.length < 2) {
+      return { ok: false, error: 'Match questions require at least 2 complete pairs.' };
+    }
+    if (pairs.length > 10) {
+      return { ok: false, error: 'Match questions support up to 10 pairs.' };
+    }
+    return { ok: true, pairs };
+  }
+
   function getScopedQuestions(actor: StoredUser) {
     const db = getDb();
     const canSeeAnswers = actor.role === 'owner' || actor.role === 'admin' || actor.role === 'teacher';
@@ -1193,6 +1228,8 @@ async function startServer(): Promise<void> {
     }
     return sourceQuestions.map((q) => {
       const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
+      const mode = q.answer_mode || 'short';
+      const pairs = mode === 'match' && Array.isArray(q.match_pairs) ? q.match_pairs : [];
       return {
         id: q.id,
         topic_id: q.topic_id,
@@ -1206,14 +1243,25 @@ async function startServer(): Promise<void> {
         slot_count: q.answer_groups.length,
         image_width_cm: q.image_width_cm,
         require_multi: q.require_multi,
-        answer_mode: q.answer_mode || 'short',
+        answer_mode: mode,
         ...(Array.isArray(q.mcq_options) && q.mcq_options.length > 0 ? { mcq_options: q.mcq_options } : {}),
+        ...(pairs.length > 0
+          ? {
+              match_left_items: pairs.map((p) => p.left),
+              match_right_items: shuffleStrings(pairs.map((p) => p.right)),
+            }
+          : {}),
         ...(Array.isArray(q.standards) && q.standards.length > 0 ? { standards: q.standards } : {}),
         created_by: q.created_by ?? null,
         created_by_name: q.created_by_name ?? null,
         created_by_role: creator?.role ?? null,
         created_at: q.created_at,
-        ...(canSeeAnswers ? { answer_groups: q.answer_groups } : {}),
+        ...(canSeeAnswers
+          ? {
+              answer_groups: q.answer_groups,
+              ...(pairs.length > 0 ? { match_pairs: pairs } : {}),
+            }
+          : {}),
       };
     });
   }
@@ -3529,19 +3577,35 @@ async function startServer(): Promise<void> {
     const points = Math.max(1, Math.min(500, Number(req.body?.points) || 10));
     const widthCm = req.body?.image_width_cm ? Number(req.body.image_width_cm) : null;
     const rawAnswerMode = String(req.body?.answer_mode || 'short');
-    const answerMode: 'short' | 'explanation' | 'mcq' =
-      rawAnswerMode === 'explanation' ? 'explanation' : rawAnswerMode === 'mcq' ? 'mcq' : 'short';
+    const answerMode: 'short' | 'explanation' | 'mcq' | 'match' =
+      rawAnswerMode === 'explanation'
+        ? 'explanation'
+        : rawAnswerMode === 'mcq'
+          ? 'mcq'
+          : rawAnswerMode === 'match'
+            ? 'match'
+            : 'short';
     const rawMcqOptions: string[] = Array.isArray(req.body?.mcq_options)
       ? req.body.mcq_options.map((x: unknown) => String(x || '').trim()).filter(Boolean)
       : [];
     const groups = Array.isArray(req.body?.answer_groups) ? req.body.answer_groups : [];
 
-    if (!title || !topicId || groups.length === 0) {
+    let sanitizedMatchPairs: Array<{ left: string; right: string }> | undefined;
+    if (answerMode === 'match') {
+      const checked = sanitizeMatchPairsInput(req.body?.match_pairs);
+      if (!checked.ok) {
+        res.status(400).json({ error: checked.error });
+        return;
+      }
+      sanitizedMatchPairs = checked.pairs;
+    }
+
+    if (!title || !topicId || (answerMode !== 'match' && groups.length === 0)) {
       res.status(400).json({ error: 'Title, topic, and at least one answer are required.' });
       return;
     }
     if (answerMode === 'short' && !imageUrl && !audioUrl) {
-      res.status(400).json({ error: 'Short-answer visual questions require an image or listening audio file (or choose Multiple Choice / Explanation).' });
+      res.status(400).json({ error: 'Short-answer visual questions require an image or listening audio file (or choose Multiple Choice / Match / Explanation).' });
       return;
     }
     if (answerMode === 'mcq') {
@@ -3573,9 +3637,11 @@ async function startServer(): Promise<void> {
     const dedupedMcqOptions = answerMode === 'mcq' ? Array.from(new Set(rawMcqOptions)) : undefined;
     const normalizedStandards = normalizeStandardsList(req.body?.standards);
     const normalizedGroups =
-      answerMode === 'mcq'
-        ? [{ values: [String(groups[0]?.values?.[0] || '').trim()] }]
-        : groups;
+      answerMode === 'match' && sanitizedMatchPairs
+        ? sanitizedMatchPairs.map((p) => ({ values: [p.right] }))
+        : answerMode === 'mcq'
+          ? [{ values: [String(groups[0]?.values?.[0] || '').trim()] }]
+          : groups;
 
     const targetYearGroupRaw = req.body?.target_year_group ? String(req.body.target_year_group).trim() : '';
     const targetYearGroup =
@@ -3591,10 +3657,11 @@ async function startServer(): Promise<void> {
       audio_url: audioUrl,
       audio_name: audioName,
       points,
-      require_multi: normalizedGroups.length > 1,
+      require_multi: answerMode !== 'match' && normalizedGroups.length > 1,
       image_width_cm: widthCm && widthCm > 0 ? widthCm : null,
       answer_mode: answerMode,
       ...(dedupedMcqOptions ? { mcq_options: dedupedMcqOptions } : {}),
+      ...(sanitizedMatchPairs ? { match_pairs: sanitizedMatchPairs } : {}),
       ...(normalizedStandards.length > 0 ? { standards: normalizedStandards } : {}),
       answer_groups: normalizedGroups,
       created_by: actor.id,
@@ -3604,7 +3671,18 @@ async function startServer(): Promise<void> {
     db.questions.unshift(q);
     saveDb();
     broadcastEvent('questions:updated', { question_id: q.id });
-    res.json({ question: { ...q, slot_count: q.answer_groups.length } });
+    res.json({
+      question: {
+        ...q,
+        slot_count: q.answer_groups.length,
+        ...(sanitizedMatchPairs
+          ? {
+              match_left_items: sanitizedMatchPairs.map((p) => p.left),
+              match_right_items: shuffleStrings(sanitizedMatchPairs.map((p) => p.right)),
+            }
+          : {}),
+      },
+    });
   });
 
   app.post('/api/questions/batch', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -3636,8 +3714,14 @@ async function startServer(): Promise<void> {
       const points = Math.max(1, Math.min(500, Number(item.points) || 10));
       const widthCm = item.image_width_cm ? Number(item.image_width_cm) : null;
       const rawAnswerMode = String(item.answer_mode || 'short');
-      const answerMode: 'short' | 'explanation' | 'mcq' =
-        rawAnswerMode === 'explanation' ? 'explanation' : rawAnswerMode === 'mcq' ? 'mcq' : 'short';
+      const answerMode: 'short' | 'explanation' | 'mcq' | 'match' =
+        rawAnswerMode === 'explanation'
+          ? 'explanation'
+          : rawAnswerMode === 'mcq'
+            ? 'mcq'
+            : rawAnswerMode === 'match'
+              ? 'match'
+              : 'short';
       const rawMcqOptions: string[] = Array.isArray(item.mcq_options)
         ? item.mcq_options.map((x: unknown) => String(x || '').trim()).filter(Boolean)
         : [];
@@ -3651,8 +3735,18 @@ async function startServer(): Promise<void> {
             .filter((g: { values: string[] }) => g.values.length > 0)
         : [];
 
-      if (!title || !topicId || rawGroups.length === 0) {
-        res.status(400).json({ error: `${label}: Title, topic, and at least one answer slot/choice are required.` });
+      let sanitizedMatchPairs: Array<{ left: string; right: string }> | undefined;
+      if (answerMode === 'match') {
+        const checked = sanitizeMatchPairsInput(item.match_pairs);
+        if (!checked.ok) {
+          res.status(400).json({ error: `${label}${title ? ` ("${title}")` : ''}: ${checked.error}` });
+          return;
+        }
+        sanitizedMatchPairs = checked.pairs;
+      }
+
+      if (!title || !topicId || (answerMode !== 'match' && rawGroups.length === 0)) {
+        res.status(400).json({ error: `${label}: Title, topic, and at least one answer slot/choice/pair are required.` });
         return;
       }
       if (answerMode === 'short' && !imageUrl && !audioUrl) {
@@ -3688,9 +3782,11 @@ async function startServer(): Promise<void> {
       const dedupedMcqOptions = answerMode === 'mcq' ? Array.from(new Set(rawMcqOptions)) : undefined;
       const normalizedStandards = normalizeStandardsList(item.standards);
       const normalizedGroups =
-        answerMode === 'mcq'
-          ? [{ values: [String(rawGroups[0]?.values?.[0] || '').trim()] }]
-          : rawGroups;
+        answerMode === 'match' && sanitizedMatchPairs
+          ? sanitizedMatchPairs.map((p) => ({ values: [p.right] }))
+          : answerMode === 'mcq'
+            ? [{ values: [String(rawGroups[0]?.values?.[0] || '').trim()] }]
+            : rawGroups;
 
       const targetYearGroupRaw = item.target_year_group ? String(item.target_year_group).trim() : '';
       const targetYearGroup =
@@ -3706,10 +3802,11 @@ async function startServer(): Promise<void> {
         audio_url: audioUrl,
         audio_name: audioName,
         points,
-        require_multi: normalizedGroups.length > 1,
+        require_multi: answerMode !== 'match' && normalizedGroups.length > 1,
         image_width_cm: widthCm && widthCm > 0 ? widthCm : null,
         answer_mode: answerMode,
         ...(dedupedMcqOptions ? { mcq_options: dedupedMcqOptions } : {}),
+        ...(sanitizedMatchPairs ? { match_pairs: sanitizedMatchPairs } : {}),
         ...(normalizedStandards.length > 0 ? { standards: normalizedStandards } : {}),
         answer_groups: normalizedGroups,
         created_by: actor.id,
@@ -3724,7 +3821,16 @@ async function startServer(): Promise<void> {
     saveDb();
     broadcastEvent('questions:updated', { batch_count: createdQuestions.length });
     res.json({
-      questions: createdQuestions.map((q) => ({ ...q, slot_count: q.answer_groups.length })),
+      questions: createdQuestions.map((q) => ({
+        ...q,
+        slot_count: q.answer_groups.length,
+        ...(q.answer_mode === 'match' && Array.isArray(q.match_pairs)
+          ? {
+              match_left_items: q.match_pairs.map((p) => p.left),
+              match_right_items: shuffleStrings(q.match_pairs.map((p) => p.right)),
+            }
+          : {}),
+      })),
     });
   });
 
@@ -4164,14 +4270,24 @@ async function startServer(): Promise<void> {
     const subject = topic ? db.subjects.find((s) => s.id === topic.subject_id) : null;
     const answerMode = question.answer_mode || 'short';
 
-    let isCorrect =
-      answerMode === 'mcq'
-        ? checkMcqAnswer(question.answer_groups[0]?.values?.[0] || '', answer)
-        : checkAnswerGroups(question.answer_groups, answer);
+    let isCorrect = false;
     let aiFeedback = '';
     let aiUnavailable = false;
 
-    if (!isCorrect && answerMode !== 'mcq') {
+    if (answerMode === 'match') {
+      const matchRes = evaluateMatchAnswer(question.match_pairs || [], answer);
+      isCorrect = matchRes.isCorrect;
+      if (!isCorrect && matchRes.totalPairs > 0) {
+        aiFeedback = `${matchRes.matchedCount} of ${matchRes.totalPairs} pairs matched correctly — adjust your matches and try again.`;
+      }
+    } else {
+      isCorrect =
+        answerMode === 'mcq'
+          ? checkMcqAnswer(question.answer_groups[0]?.values?.[0] || '', answer)
+          : checkAnswerGroups(question.answer_groups, answer);
+    }
+
+    if (!isCorrect && answerMode !== 'mcq' && answerMode !== 'match') {
       let submittedSingle = answer;
       try {
         const parsed = JSON.parse(answer);
@@ -4606,9 +4722,10 @@ async function startServer(): Promise<void> {
     questions: Array<{
       id: string;
       prompt: string;
-      answer_mode: 'mcq' | 'short' | 'explanation';
+      answer_mode: 'mcq' | 'short' | 'explanation' | 'match';
       points: number;
       mcq_options?: string[];
+      match_pairs?: Array<{ left: string; right: string }>;
       correct_answer: string;
       standards?: string[];
       image_url?: string | null;
@@ -4622,9 +4739,10 @@ async function startServer(): Promise<void> {
     const normalized: Array<{
       id: string;
       prompt: string;
-      answer_mode: 'mcq' | 'short' | 'explanation';
+      answer_mode: 'mcq' | 'short' | 'explanation' | 'match';
       points: number;
       mcq_options?: string[];
+      match_pairs?: Array<{ left: string; right: string }>;
       correct_answer: string;
       standards?: string[];
       image_url?: string | null;
@@ -4636,8 +4754,14 @@ async function startServer(): Promise<void> {
       const item = rawQuestions[i] as Record<string, unknown>;
       const prompt = String(item?.prompt || '').trim();
       const rawMode = String(item?.answer_mode || 'mcq');
-      const answerMode: 'mcq' | 'short' | 'explanation' =
-        rawMode === 'short' ? 'short' : rawMode === 'explanation' ? 'explanation' : 'mcq';
+      const answerMode: 'mcq' | 'short' | 'explanation' | 'match' =
+        rawMode === 'short'
+          ? 'short'
+          : rawMode === 'explanation'
+            ? 'explanation'
+            : rawMode === 'match'
+              ? 'match'
+              : 'mcq';
       const points = Math.max(0.5, Number(item?.points) || 1);
       const correctAnswer = String(item?.correct_answer || '').trim();
       const standards = normalizeStandardsList(item?.standards);
@@ -4651,7 +4775,25 @@ async function startServer(): Promise<void> {
       if (audioUrl && !canActorAttachAudio(actor, topicId)) {
         return { ok: false, error: 'Listening audio can only be added by English teachers, Admins, or Owners.' };
       }
-      if (answerMode === 'mcq') {
+      if (answerMode === 'match') {
+        const checked = sanitizeMatchPairsInput(item?.match_pairs);
+        if (!checked.ok) {
+          return { ok: false, error: `Question #${i + 1}: ${checked.error}` };
+        }
+        const canonicalCorrect = checked.pairs.map((p) => `${p.left} -> ${p.right}`).join('; ');
+        normalized.push({
+          id: item?.id ? String(item.id) : `qq-${crypto.randomUUID()}`,
+          prompt,
+          answer_mode: 'match',
+          points,
+          match_pairs: checked.pairs,
+          correct_answer: canonicalCorrect,
+          ...(standards.length > 0 ? { standards } : {}),
+          image_url: imageUrl,
+          audio_url: audioUrl,
+          audio_name: audioName,
+        });
+      } else if (answerMode === 'mcq') {
         const opts = Array.isArray(item?.mcq_options)
           ? Array.from(new Set(item.mcq_options.map((x) => String(x || '').trim()).filter(Boolean)))
           : [];
@@ -4706,6 +4848,77 @@ async function startServer(): Promise<void> {
     return db.users.find((u) => u.id === q.teacher_id)?.school_id ?? null;
   }
 
+  function summarizeQuizIntegrityLogs(
+    quizId: string,
+    studentId: string,
+    existing?: Partial<NonNullable<StoredDatabase['quiz_submissions'][number]['integrity_summary']>>,
+  ): NonNullable<StoredDatabase['quiz_submissions'][number]['integrity_summary']> {
+    const db = getDb();
+    const logs = (db.quiz_integrity_logs || []).filter(
+      (l) => l.quiz_id === quizId && l.student_id === studentId,
+    );
+    if (logs.length === 0 && existing) {
+      return {
+        tab_switches: existing.tab_switches || 0,
+        window_blurs: existing.window_blurs || 0,
+        copy_attempts: existing.copy_attempts || 0,
+        paste_attempts: existing.paste_attempts || 0,
+        shortcut_attempts: existing.shortcut_attempts || 0,
+        right_clicks: existing.right_clicks || 0,
+        total_flags: existing.total_flags || 0,
+        auto_locked: Boolean(existing.auto_locked),
+        auto_lock_reason: existing.auto_lock_reason ?? null,
+        events: existing.events || [],
+      };
+    }
+    let tabSwitches = 0;
+    let windowBlurs = 0;
+    let copyAttempts = 0;
+    let pasteAttempts = 0;
+    let shortcutAttempts = 0;
+    let rightClicks = 0;
+    for (const log of logs) {
+      if (log.event_type === 'tab_switch') tabSwitches += 1;
+      else if (log.event_type === 'window_blur') windowBlurs += 1;
+      else if (log.event_type === 'copy_attempt') copyAttempts += 1;
+      else if (log.event_type === 'paste_attempt') pasteAttempts += 1;
+      else if (log.event_type === 'shortcut_attempt' || log.event_type === 'print_attempt') shortcutAttempts += 1;
+      else if (log.event_type === 'right_click') rightClicks += 1;
+    }
+    const mergedTabSwitches = Math.max(tabSwitches, existing?.tab_switches || 0);
+    const mergedWindowBlurs = Math.max(windowBlurs, existing?.window_blurs || 0);
+    const mergedCopyAttempts = Math.max(copyAttempts, existing?.copy_attempts || 0);
+    const mergedPasteAttempts = Math.max(pasteAttempts, existing?.paste_attempts || 0);
+    const mergedShortcutAttempts = Math.max(shortcutAttempts, existing?.shortcut_attempts || 0);
+    const mergedRightClicks = Math.max(rightClicks, existing?.right_clicks || 0);
+    const totalFlags =
+      mergedTabSwitches +
+      mergedWindowBlurs +
+      mergedCopyAttempts +
+      mergedPasteAttempts +
+      mergedShortcutAttempts +
+      mergedRightClicks;
+    return {
+      tab_switches: mergedTabSwitches,
+      window_blurs: mergedWindowBlurs,
+      copy_attempts: mergedCopyAttempts,
+      paste_attempts: mergedPasteAttempts,
+      shortcut_attempts: mergedShortcutAttempts,
+      right_clicks: mergedRightClicks,
+      total_flags: totalFlags,
+      auto_locked: Boolean(existing?.auto_locked),
+      auto_lock_reason: existing?.auto_lock_reason ?? null,
+      events:
+        logs.length > 0
+          ? logs.map((l) => ({
+              type: l.event_type,
+              ...(l.detail ? { detail: l.detail } : {}),
+              created_at: l.created_at,
+            }))
+          : existing?.events || [],
+    };
+  }
+
   app.get('/api/quizzes', requireAuth, (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
@@ -4741,24 +4954,36 @@ async function startServer(): Promise<void> {
       const className = q.class_id ? db.classes.find((c) => c.id === q.class_id)?.name || 'Class' : 'All Students';
       const topicName = q.topic_id ? db.topics.find((t) => t.id === q.topic_id)?.name || '' : '';
       const safeQuestions = Array.isArray(q.questions)
-        ? q.questions.map((qq) =>
-            isStaff
-              ? qq
+        ? q.questions.map((qq) => {
+            const matchPairs =
+              qq.answer_mode === 'match' && Array.isArray(qq.match_pairs) ? qq.match_pairs : [];
+            const matchFields =
+              matchPairs.length > 0
+                ? {
+                    match_left_items: matchPairs.map((p) => p.left),
+                    match_right_items: shuffleStrings(matchPairs.map((p) => p.right)),
+                  }
+                : {};
+            return isStaff
+              ? { ...qq, ...matchFields }
               : {
                   id: qq.id,
                   prompt: qq.prompt,
                   answer_mode: qq.answer_mode,
                   points: qq.points,
                   ...(qq.mcq_options ? { mcq_options: qq.mcq_options } : {}),
+                  ...matchFields,
                   ...(qq.standards?.length ? { standards: qq.standards } : {}),
                   image_url: qq.image_url ?? null,
                   audio_url: qq.audio_url ?? null,
                   audio_name: qq.audio_name ?? null,
-                },
-          )
+                };
+          })
         : undefined;
       return {
         ...q,
+        anti_cheat_enabled: q.anti_cheat_enabled !== false,
+        max_tab_switches: q.max_tab_switches ?? null,
         teacher_name: teacherName,
         class_name: className,
         topic_name: topicName,
@@ -4789,6 +5014,9 @@ async function startServer(): Promise<void> {
         return {
           ...s,
           student_name: db.users.find((u) => u.id === s.student_id)?.full_name || 'Student',
+          ...(actor.role !== 'student'
+            ? { integrity_summary: summarizeQuizIntegrityLogs(s.quiz_id, s.student_id, s.integrity_summary) }
+            : {}),
           answers: s.answers.map((ans) => {
             const qq = qz?.questions?.find((item) => item.id === ans.question_id);
             return {
@@ -4854,6 +5082,11 @@ async function startServer(): Promise<void> {
       rawTimeLimitInput !== undefined && rawTimeLimitInput !== null && rawTimeLimitInput !== ''
         ? Number(rawTimeLimitInput)
         : null;
+    const rawMaxTabSwitches = req.body?.max_tab_switches;
+    const maxTabSwitchesNum =
+      rawMaxTabSwitches !== undefined && rawMaxTabSwitches !== null && rawMaxTabSwitches !== ''
+        ? Number(rawMaxTabSwitches)
+        : null;
     const quiz = {
       id: `qz-${crypto.randomUUID()}`,
       teacher_id: actor.id,
@@ -4867,6 +5100,11 @@ async function startServer(): Promise<void> {
       topic_id: topicId,
       published: hasInteractiveQuestions ? req.body?.published !== false : false,
       time_limit_min: timeLimitNum !== null && Number.isFinite(timeLimitNum) && timeLimitNum > 0 ? Math.min(180, Math.round(timeLimitNum)) : null,
+      anti_cheat_enabled: req.body?.anti_cheat_enabled !== false,
+      max_tab_switches:
+        maxTabSwitchesNum !== null && Number.isFinite(maxTabSwitchesNum) && maxTabSwitchesNum > 0
+          ? Math.max(1, Math.min(20, Math.round(maxTabSwitchesNum)))
+          : null,
       ...(hasInteractiveQuestions ? { questions: validated.questions } : {}),
       created_at: new Date().toISOString(),
     };
@@ -4960,6 +5198,17 @@ async function startServer(): Promise<void> {
         quiz.time_limit_min = Number.isFinite(tl) && tl > 0 ? Math.min(180, Math.round(tl)) : null;
       }
     }
+    if (req.body?.anti_cheat_enabled !== undefined) {
+      quiz.anti_cheat_enabled = Boolean(req.body.anti_cheat_enabled);
+    }
+    if (req.body?.max_tab_switches !== undefined) {
+      if (req.body.max_tab_switches === null || req.body.max_tab_switches === '') {
+        quiz.max_tab_switches = null;
+      } else {
+        const mts = Number(req.body.max_tab_switches);
+        quiz.max_tab_switches = Number.isFinite(mts) && mts > 0 ? Math.max(1, Math.min(20, Math.round(mts))) : null;
+      }
+    }
     quiz.questions = hasInteractiveQuestions ? validated.questions : undefined;
 
     saveDb();
@@ -4986,9 +5235,73 @@ async function startServer(): Promise<void> {
     db.quizzes = db.quizzes.filter((q) => q.id !== req.params.id);
     db.quiz_marks = db.quiz_marks.filter((m) => m.quiz_id !== req.params.id);
     db.quiz_submissions = db.quiz_submissions.filter((s) => s.quiz_id !== req.params.id);
+    db.quiz_integrity_logs = db.quiz_integrity_logs.filter((l) => l.quiz_id !== req.params.id);
     saveDb();
     broadcastEvent('quizzes:updated', { quiz_id: req.params.id });
     res.json({ ok: true });
+  });
+
+  app.post('/api/quizzes/:id/integrity-event', requireAuth, requireRole('student'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const quiz = db.quizzes.find((q) => q.id === req.params.id);
+    if (!quiz || !canStudentAccessQuiz(actor, quiz)) {
+      res.status(404).json({ error: 'Quiz is not available.' });
+      return;
+    }
+    const existingSub = db.quiz_submissions.find(
+      (s) => s.quiz_id === quiz.id && s.student_id === actor.id,
+    );
+    if (existingSub) {
+      res.json({ ok: true, already_submitted: true, should_auto_submit: false });
+      return;
+    }
+    const allowedEvents = new Set([
+      'tab_switch',
+      'window_blur',
+      'copy_attempt',
+      'paste_attempt',
+      'shortcut_attempt',
+      'right_click',
+      'print_attempt',
+    ]);
+    const rawType = String(req.body?.event_type || '').trim();
+    if (!allowedEvents.has(rawType)) {
+      res.status(400).json({ error: 'Invalid integrity event type.' });
+      return;
+    }
+    const eventType = rawType as StoredDatabase['quiz_integrity_logs'][number]['event_type'];
+    const detail = req.body?.detail ? String(req.body.detail).slice(0, 180) : undefined;
+    const studentLogsCount = db.quiz_integrity_logs.filter(
+      (l) => l.quiz_id === quiz.id && l.student_id === actor.id,
+    ).length;
+    if (studentLogsCount < 100) {
+      db.quiz_integrity_logs.push({
+        id: `qil-${crypto.randomUUID()}`,
+        quiz_id: quiz.id,
+        student_id: actor.id,
+        school_id: actor.school_id ?? null,
+        event_type: eventType,
+        ...(detail ? { detail } : {}),
+        created_at: new Date().toISOString(),
+      });
+      if (db.quiz_integrity_logs.length > 5000) {
+        db.quiz_integrity_logs = db.quiz_integrity_logs.slice(-5000);
+      }
+      saveDb();
+    }
+    const summary = summarizeQuizIntegrityLogs(quiz.id, actor.id);
+    const maxTabs = quiz.max_tab_switches ?? null;
+    const shouldAutoSubmit = Boolean(
+      quiz.anti_cheat_enabled !== false &&
+        maxTabs &&
+        maxTabs > 0 &&
+        summary.tab_switches >= maxTabs,
+    );
+    if (eventType === 'tab_switch' || eventType === 'copy_attempt' || eventType === 'paste_attempt') {
+      broadcastEvent('quizzes:updated', { quiz_id: quiz.id, student_id: actor.id, integrity_flag: true });
+    }
+    res.json({ ok: true, summary, should_auto_submit: shouldAutoSubmit });
   });
 
   app.post('/api/quizzes/:id/submit', requireAuth, requireRole('student'), async (req: AuthedRequest, res: Response) => {
@@ -5027,11 +5340,24 @@ async function startServer(): Promise<void> {
     for (const qq of quiz.questions || []) {
       const submitted = String(answerMap[qq.id] ?? '').trim();
       let isCorrect = false;
+      let pointsAwarded = 0;
+      let displaySubmitted = submitted;
       let aiFeedback = '';
 
       if (submitted) {
-        if (qq.answer_mode === 'mcq') {
+        if (qq.answer_mode === 'match') {
+          const pairs = qq.match_pairs || [];
+          const matchRes = evaluateMatchAnswer(pairs, submitted);
+          isCorrect = matchRes.isCorrect;
+          pointsAwarded =
+            matchRes.totalPairs > 0
+              ? Math.round((matchRes.matchedCount / matchRes.totalPairs) * qq.points * 10) / 10
+              : 0;
+          displaySubmitted = formatMatchSubmission(pairs, submitted);
+          aiFeedback = `${matchRes.matchedCount} of ${matchRes.totalPairs} pairs matched`;
+        } else if (qq.answer_mode === 'mcq') {
           isCorrect = checkMcqAnswer(qq.correct_answer, submitted);
+          pointsAwarded = isCorrect ? qq.points : 0;
         } else if (qq.answer_mode === 'short') {
           const accepted = qq.correct_answer
             .split(',')
@@ -5054,6 +5380,7 @@ async function startServer(): Promise<void> {
               aiFeedback = aiRes.feedback;
             }
           }
+          pointsAwarded = isCorrect ? qq.points : 0;
         } else {
           const aiRes = await checkSemanticAnswerWithAi({
             questionTitle: qq.prompt,
@@ -5066,14 +5393,15 @@ async function startServer(): Promise<void> {
           aiFeedback = aiRes.unavailable
             ? 'AI meaning check was busy — your teacher can review this explanation.'
             : aiRes.feedback;
+          pointsAwarded = isCorrect ? qq.points : 0;
         }
       }
 
       gradedAnswers.push({
         question_id: qq.id,
-        answer: submitted,
+        answer: displaySubmitted,
         is_correct: isCorrect,
-        points_awarded: isCorrect ? qq.points : 0,
+        points_awarded: pointsAwarded,
         max_points: qq.points,
         correct_answer: qq.correct_answer,
         ...(aiFeedback ? { ai_feedback: aiFeedback } : {}),
@@ -5082,6 +5410,12 @@ async function startServer(): Promise<void> {
 
     const totalScore = Math.round(gradedAnswers.reduce((sum, a) => sum + a.points_awarded, 0) * 10) / 10;
     const now = new Date().toISOString();
+    const autoLocked = Boolean(req.body?.auto_locked);
+    const autoLockReason = req.body?.auto_lock_reason ? String(req.body.auto_lock_reason).slice(0, 180) : null;
+    const integritySummary = summarizeQuizIntegrityLogs(quiz.id, actor.id, {
+      auto_locked: autoLocked,
+      auto_lock_reason: autoLockReason,
+    });
     const submissionRecord = {
       id: `qsub-${crypto.randomUUID()}`,
       quiz_id: quiz.id,
@@ -5089,14 +5423,18 @@ async function startServer(): Promise<void> {
       answers: gradedAnswers.map(({ correct_answer: _ca, ...rest }) => rest),
       total_score: totalScore,
       max_mark: quiz.max_mark,
+      integrity_summary: integritySummary,
       submitted_at: now,
     };
     db.quiz_submissions.unshift(submissionRecord);
 
     const existingMark = db.quiz_marks.find((m) => m.quiz_id === quiz.id && m.student_id === actor.id);
+    const defaultNote = autoLocked
+      ? `Auto-submitted (${autoLockReason || 'tab-switch limit reached'})`
+      : 'Online quiz auto-graded';
     if (existingMark) {
       existingMark.mark = totalScore;
-      existingMark.note = existingMark.note || 'Online quiz auto-graded';
+      existingMark.note = autoLocked ? defaultNote : existingMark.note || defaultNote;
       existingMark.updated_at = now;
     } else {
       db.quiz_marks.push({
@@ -5104,7 +5442,7 @@ async function startServer(): Promise<void> {
         quiz_id: quiz.id,
         student_id: actor.id,
         mark: totalScore,
-        note: 'Online quiz auto-graded',
+        note: defaultNote,
         ai_feedback: null,
         updated_at: now,
       });
@@ -5208,6 +5546,9 @@ async function startServer(): Promise<void> {
     }
     db.quiz_submissions = db.quiz_submissions.filter((s) => s.id !== sub.id);
     db.quiz_marks = db.quiz_marks.filter((m) => !(m.quiz_id === quiz.id && m.student_id === sub.student_id));
+    db.quiz_integrity_logs = db.quiz_integrity_logs.filter(
+      (l) => !(l.quiz_id === quiz.id && l.student_id === sub.student_id),
+    );
     saveDb();
     broadcastEvent('quizzes:updated', { quiz_id: quiz.id, student_id: sub.student_id });
     res.json({ ok: true });
@@ -5566,7 +5907,11 @@ async function startServer(): Promise<void> {
         res.status(400).json({ error: 'Please provide student workings or response text to grade.' });
         return;
       }
-      const expected = q ? q.answer_groups.map((g) => g.values[0]).filter(Boolean) : undefined;
+      const expected = q
+        ? q.answer_mode === 'match' && Array.isArray(q.match_pairs)
+          ? q.match_pairs.map((p) => `${p.left} -> ${p.right}`)
+          : q.answer_groups.map((g) => g.values[0]).filter(Boolean)
+        : undefined;
       const result = await gradeStudentWork({
         questionTitle: String(req.body?.title || q?.title || 'Subject Assessment'),
         stage: String(req.body?.stage || q?.stage || 'Primary & Lower Secondary'),
@@ -6447,10 +6792,12 @@ async function startServer(): Promise<void> {
       return;
     }
     let ok =
-      q.answer_mode === 'mcq'
-        ? checkMcqAnswer(q.answer_groups[0]?.values?.[0] || '', answer)
-        : checkAnswerGroups(q.answer_groups, answer);
-    if (!ok && q.answer_mode !== 'mcq') {
+      q.answer_mode === 'match'
+        ? checkMatchAnswer(q.match_pairs || [], answer)
+        : q.answer_mode === 'mcq'
+          ? checkMcqAnswer(q.answer_groups[0]?.values?.[0] || '', answer)
+          : checkAnswerGroups(q.answer_groups, answer);
+    if (!ok && q.answer_mode !== 'mcq' && q.answer_mode !== 'match') {
       const subNum = parseNumericOrWordValue(answer);
       const allExpectedNumeric =
         q.answer_groups.length === 1 &&
@@ -6630,9 +6977,11 @@ async function startServer(): Promise<void> {
       return;
     }
     const isCorrect =
-      q.answer_mode === 'mcq'
-        ? checkMcqAnswer(q.answer_groups[0]?.values?.[0] || '', rawAnswer)
-        : checkAnswerGroups(q.answer_groups, rawAnswer);
+      q.answer_mode === 'match'
+        ? checkMatchAnswer(q.match_pairs || [], rawAnswer)
+        : q.answer_mode === 'mcq'
+          ? checkMcqAnswer(q.answer_groups[0]?.values?.[0] || '', rawAnswer)
+          : checkAnswerGroups(q.answer_groups, rawAnswer);
     let wonGame = false;
 
     if (isCorrect) {
@@ -6662,9 +7011,11 @@ async function startServer(): Promise<void> {
       return;
     }
     const isCorrect =
-      q.answer_mode === 'mcq'
-        ? checkMcqAnswer(q.answer_groups[0]?.values?.[0] || '', rawAnswer)
-        : checkAnswerGroups(q.answer_groups, rawAnswer);
+      q.answer_mode === 'match'
+        ? checkMatchAnswer(q.match_pairs || [], rawAnswer)
+        : q.answer_mode === 'mcq'
+          ? checkMcqAnswer(q.answer_groups[0]?.values?.[0] || '', rawAnswer)
+          : checkAnswerGroups(q.answer_groups, rawAnswer);
     res.json({ is_correct: isCorrect });
   });
 

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, uploadFile, uploadFilesBatch } from '../lib/api';
 import { UserAvatar } from './UserAvatar';
+import { MatchPairsEditor } from './MatchQuestionPlayer';
 import {
   getAccessibleSubjectIds,
   getDepartmentSubjectIds,
@@ -35,6 +36,7 @@ import {
 import type {
   AnswerGroup,
   Department,
+  MatchPair,
   MathQuestion,
   QuestionAssignment,
   School,
@@ -58,10 +60,11 @@ interface BatchDraftItem {
   points: number;
   widthCm: string;
   standardsRaw: string;
-  answerMode: 'short' | 'mcq' | 'explanation';
+  answerMode: 'short' | 'mcq' | 'explanation' | 'match';
   shortSlots: string[];
   mcqOptions: string[];
   mcqCorrectIdx: number;
+  matchPairs: MatchPair[];
   explanationText: string;
 }
 
@@ -171,9 +174,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [qPreviewUrl, setQPreviewUrl] = useState<string | null>(null);
   const [qAudioFile, setQAudioFile] = useState<File | null>(null);
     const [qAudioPreviewUrl, setQAudioPreviewUrl] = useState<string | null>(null);
-  const [qAnswerMode, setQAnswerMode] = useState<'short' | 'explanation' | 'mcq'>('short');
+  const [qAnswerMode, setQAnswerMode] = useState<'short' | 'explanation' | 'mcq' | 'match'>('short');
   const [mcqOptions, setMcqOptions] = useState<string[]>(['', '', '', '']);
   const [mcqCorrectIdx, setMcqCorrectIdx] = useState<number>(0);
+  const [matchPairs, setMatchPairs] = useState<MatchPair[]>([
+    { left: '', right: '' },
+    { left: '', right: '' },
+  ]);
   const [explanationModelText, setExplanationModelText] = useState('');
   const [qStandardsRaw, setQStandardsRaw] = useState('');
   const [newGroupRaw, setNewGroupRaw] = useState('');
@@ -505,8 +512,33 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
     let resolvedGroups = answerGroups;
     let resolvedMcqOptions: string[] | undefined;
+    let resolvedMatchPairs: MatchPair[] | undefined;
 
-    if (qAnswerMode === 'mcq') {
+    if (qAnswerMode === 'match') {
+      const cleaned: MatchPair[] = [];
+      const seenLeft = new Set<string>();
+      for (const p of matchPairs) {
+        const left = p.left.trim();
+        const right = p.right.trim();
+        if (!left && !right) continue;
+        if (!left || !right) {
+          onNotify('Every matching row must include both a left prompt and a right match.', 'error');
+          return;
+        }
+        if (seenLeft.has(left.toLowerCase())) {
+          onNotify(`Duplicate left prompt "${left}" is not allowed.`, 'error');
+          return;
+        }
+        seenLeft.add(left.toLowerCase());
+        cleaned.push({ left, right });
+      }
+      if (cleaned.length < 2) {
+        onNotify('Match questions require at least 2 complete pairs.', 'error');
+        return;
+      }
+      resolvedMatchPairs = cleaned;
+      resolvedGroups = cleaned.map((p) => ({ values: [p.right] }));
+    } else if (qAnswerMode === 'mcq') {
       const uniqueOpts = Array.from(new Set(mcqOptions.map((o) => o.trim()).filter(Boolean)));
       const selectedCorrect = (mcqOptions[mcqCorrectIdx] || '').trim();
       if (uniqueOpts.length < 2) {
@@ -558,6 +590,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           image_width_cm: qWidthCm ? Number(qWidthCm) : null,
           answer_mode: qAnswerMode,
           ...(resolvedMcqOptions ? { mcq_options: resolvedMcqOptions } : {}),
+          ...(resolvedMatchPairs ? { match_pairs: resolvedMatchPairs } : {}),
           ...(parsedStandards.length > 0 ? { standards: parsedStandards } : {}),
           answer_groups: resolvedGroups,
         }),
@@ -571,6 +604,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       setQStandardsRaw('');
       setMcqOptions(['', '', '', '']);
       setMcqCorrectIdx(0);
+      setMatchPairs([
+        { left: '', right: '' },
+        { left: '', right: '' },
+      ]);
       setNewGroupRaw('');
       setAnswerGroups([]);
       onNotify('Question published to the bank!', 'success');
@@ -605,6 +642,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       shortSlots: [''],
       mcqOptions: ['', '', '', ''],
       mcqCorrectIdx: 0,
+      matchPairs: [
+        { left: '', right: '' },
+        { left: '', right: '' },
+      ],
       explanationText: '',
     };
   };
@@ -682,6 +723,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       resolvedTopicId: string;
       resolvedGroups: AnswerGroup[];
       resolvedMcq?: string[];
+      resolvedMatchPairs?: MatchPair[];
       parsedStandards: string[];
     }> = [];
 
@@ -704,8 +746,33 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
       let resolvedGroups: AnswerGroup[] = [];
       let resolvedMcq: string[] | undefined;
+      let resolvedMatchPairs: MatchPair[] | undefined;
 
-      if (item.answerMode === 'mcq') {
+      if (item.answerMode === 'match') {
+        const cleaned: MatchPair[] = [];
+        const seenLeft = new Set<string>();
+        for (const p of item.matchPairs) {
+          const left = p.left.trim();
+          const right = p.right.trim();
+          if (!left && !right) continue;
+          if (!left || !right) {
+            onNotify(`${numLabel} ("${item.title}"): Fill both left and right in every matching pair.`, 'error');
+            return;
+          }
+          if (seenLeft.has(left.toLowerCase())) {
+            onNotify(`${numLabel} ("${item.title}"): Duplicate left prompt "${left}".`, 'error');
+            return;
+          }
+          seenLeft.add(left.toLowerCase());
+          cleaned.push({ left, right });
+        }
+        if (cleaned.length < 2) {
+          onNotify(`${numLabel} ("${item.title}"): Match questions need at least 2 pairs.`, 'error');
+          return;
+        }
+        resolvedMatchPairs = cleaned;
+        resolvedGroups = cleaned.map((p) => ({ values: [p.right] }));
+      } else if (item.answerMode === 'mcq') {
         const uniqueOpts = Array.from(new Set(item.mcqOptions.map((o) => o.trim()).filter(Boolean)));
         const selectedCorrect = (item.mcqOptions[item.mcqCorrectIdx] || '').trim();
         if (uniqueOpts.length < 2) {
@@ -748,7 +815,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             .filter(Boolean),
         ),
       );
-      preparedMeta.push({ item, resolvedTopicId, resolvedGroups, resolvedMcq, parsedStandards });
+      preparedMeta.push({
+        item,
+        resolvedTopicId,
+        resolvedGroups,
+        resolvedMcq,
+        resolvedMatchPairs,
+        parsedStandards,
+      });
     }
 
     setPublishingBatch(true);
@@ -791,6 +865,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           image_width_cm: m.item.widthCm ? Number(m.item.widthCm) : null,
           answer_mode: m.item.answerMode,
           ...(m.resolvedMcq ? { mcq_options: m.resolvedMcq } : {}),
+          ...(m.resolvedMatchPairs ? { match_pairs: m.resolvedMatchPairs } : {}),
           ...(m.parsedStandards.length > 0 ? { standards: m.parsedStandards } : {}),
           answer_groups: m.resolvedGroups,
         };
@@ -2549,6 +2624,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 [
                                   { id: 'short', label: 'Answer Slots' },
                                   { id: 'mcq', label: 'MCQ' },
+                                  { id: 'match', label: 'Match' },
                                   { id: 'explanation', label: 'Explanation (AI)' },
                                 ] as const
                               ).map((m) => (
@@ -2675,6 +2751,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 </button>
                               )}
                             </div>
+                          )}
+
+                          {item.answerMode === 'match' && (
+                            <MatchPairsEditor
+                              compact
+                              pairs={item.matchPairs}
+                              onChange={(nextPairs) => updateItem({ matchPairs: nextPairs })}
+                            />
                           )}
 
                           {item.answerMode === 'explanation' && (
@@ -2901,7 +2985,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                   How Should Student Answers Be Checked?
                 </label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -2933,6 +3017,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      setQAnswerMode('match');
+                      setAnswerGroups([]);
+                    }}
+                    className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                      qAnswerMode === 'match'
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    Match Pairs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       setQAnswerMode('explanation');
                       setAnswerGroups([]);
                     }}
@@ -2947,7 +3045,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </div>
               </div>
 
-              {qAnswerMode === 'mcq' ? (
+              {qAnswerMode === 'match' ? (
+                <MatchPairsEditor pairs={matchPairs} onChange={setMatchPairs} />
+              ) : qAnswerMode === 'mcq' ? (
                 <div className="space-y-2.5 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-indigo-950">
@@ -3216,11 +3316,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         {q.stage}
                         {q.target_year_group ? ` · ${q.target_year_group}` : ''} · {q.points} pts
                         {q.audio_url ? ' · Listening Audio' : ''}
-                        {q.answer_mode === 'mcq'
-                          ? ' · Multiple Choice'
-                          : q.answer_mode === 'explanation'
-                            ? ' · AI Meaning Check'
-                            : ''}
+                        {q.answer_mode === 'match'
+                          ? ' · Match Pairs'
+                          : q.answer_mode === 'mcq'
+                            ? ' · Multiple Choice'
+                            : q.answer_mode === 'explanation'
+                              ? ' · AI Meaning Check'
+                              : ''}
                         {q.created_by_name ? ` · By ${q.created_by_name}` : ''}
                       </p>
                       <h4 className="mt-1 text-sm font-bold text-slate-900">{q.title}</h4>
@@ -3228,6 +3330,19 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         <p className="mt-1 text-[11px] font-medium text-teal-800">
                           Standards: {q.standards.join(' · ')}
                         </p>
+                      )}
+                      {q.answer_mode === 'match' && q.match_pairs && q.match_pairs.length > 0 && (
+                        <div className="mt-2 space-y-1">
+                          {q.match_pairs.map((pair, idx) => (
+                            <div
+                              key={idx}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50/40 px-2.5 py-1 text-xs"
+                            >
+                              <span className="font-medium text-slate-800">{pair.left}</span>
+                              <span className="font-bold text-indigo-700">↔ {pair.right}</span>
+                            </div>
+                          ))}
+                        </div>
                       )}
                       {q.answer_mode === 'mcq' && q.mcq_options && q.mcq_options.length > 0 && (
                         <div className="mt-2 grid grid-cols-1 gap-1.5">
