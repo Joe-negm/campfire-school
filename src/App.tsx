@@ -961,7 +961,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
         <div className="px-5 py-5 border-b border-slate-200 flex items-center gap-3">
@@ -1170,11 +1170,11 @@ export default function App() {
       )}
 
       {/* Main Column */}
-      <div className="flex-1 min-w-0 lg:pl-64 flex flex-col min-h-screen">
+      <div className="flex-1 min-w-0 max-w-full lg:pl-64 flex flex-col min-h-screen">
         {/* 3-Zone Top Bar */}
-        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
           {/* Zone 1: Menu + Active Section */}
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
@@ -1210,7 +1210,7 @@ export default function App() {
           </div>
 
           {/* Zone 3: Online Presence + Real-time Inbox + Profile Photo + Sign Out */}
-          <div className="flex items-center gap-2 shrink-0 relative">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
             {effectiveUser.role !== 'parent' && (
               <div className="relative">
                 <button
@@ -1219,7 +1219,7 @@ export default function App() {
                     setPresenceOpen((v) => !v);
                     void loadPresence();
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
                 >
                   <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
                   <span className="hidden sm:inline">Online</span>
@@ -1302,7 +1302,7 @@ export default function App() {
                 setMessagesContactId(null);
                 setMessagesOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
             >
               <MessageSquare className="h-3.5 w-3.5 text-teal-600" />
               <span className="hidden sm:inline">
@@ -1329,7 +1329,8 @@ export default function App() {
             <button
               type="button"
               onClick={handleSignOut}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 cursor-pointer whitespace-nowrap"
+              aria-label="Sign Out"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Sign Out</span>
@@ -1551,7 +1552,7 @@ function ToastStack({ toasts }: { toasts: ToastMessage[] }) {
   if (toasts.length === 0) return null;
   return (
     <div
-      className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"
+      className="fixed bottom-4 inset-x-3 sm:left-auto sm:right-4 z-50 flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none"
       aria-live="polite"
     >
       {toasts.map((t) => {

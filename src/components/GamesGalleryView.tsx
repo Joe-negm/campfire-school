@@ -641,7 +641,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                 <select
                   value={selectedChallengeGameId}
                   onChange={(e) => setSelectedChallengeGameId(e.target.value)}
-                  className="flex-1 sm:w-52 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                  className="flex-1 min-w-0 sm:w-52 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
                 >
                   {games.map((g) => (
                     <option key={g.id} value={g.id}>
@@ -764,7 +764,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                 Deploy at least one Arcade game first to challenge online classmates.
               </p>
             ) : (
-              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                 {onlineClassmates.map((peer) => (
                   <div
                     key={peer.id}
@@ -838,7 +838,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">Game Title</label>
               <input
@@ -941,7 +941,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {games.map((game) => (
             <div
               key={game.id}
@@ -1011,9 +1011,9 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
       )}
 
       {/* WHO PLAYED & WON IN THE GAME ARCADE */}
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Player Win Standings */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 lg:col-span-5">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 min-w-0 lg:col-span-5">
           <div className="flex items-center gap-2">
             <Trophy className="h-4 w-4 text-amber-600 shrink-0" />
             <h3 className="text-sm sm:text-base font-bold text-slate-900">Arcade Winners Board</h3>

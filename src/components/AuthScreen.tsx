@@ -163,9 +163,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="math-grid-bg min-h-screen px-4 py-8 lg:px-10 lg:py-12">
-      <div className="mx-auto grid max-w-6xl items-stretch gap-8 lg:grid-cols-12">
+      <div className="mx-auto grid grid-cols-1 max-w-6xl items-stretch gap-8 lg:grid-cols-12">
         {/* Left Welcoming Hero */}
-        <section className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:col-span-7">
+        <section className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm min-w-0 lg:col-span-7">
           <div className="relative h-56 w-full overflow-hidden bg-slate-900 sm:h-64">
             <img
               src="/src/assets/images/hero_math_classroom_1796152402694.jpg"
@@ -190,7 +190,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 A cheerful, welcoming classroom workspace uniting real-time attendance, automated grade reports, AI hints and grading, interactive PDF/PPT lessons, virtual classes, and competitive visual math challenges.
               </p>
 
-              <div className="mt-6 grid gap-4 sm:grid-cols-2">
+              <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
                   <div className="flex items-center gap-2 font-semibold text-slate-900">
                     <ShieldCheck className="h-4 w-4 text-blue-700" />

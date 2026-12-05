@@ -8,11 +8,18 @@
   }
 
   html,
-  body {
+  body,
+  #root {
     font-family: var(--font-sans);
     background-color: #F8FAFC;
     color: #0F172A;
+    width: 100%;
+    max-width: 100%;
     overflow-x: clip;
+  }
+
+  .grid > * {
+    min-width: 0;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -23,6 +30,11 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+}
+
+.overflow-x-auto {
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
 }
 
 .tabular-nums {

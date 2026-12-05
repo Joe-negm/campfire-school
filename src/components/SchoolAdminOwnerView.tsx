@@ -941,7 +941,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         </div>
 
         {!readOnly && (
-          <form onSubmit={handleCreateSchool} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-12">
+          <form onSubmit={handleCreateSchool} className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 sm:grid-cols-12">
             <input
               type="text"
               required
@@ -1257,7 +1257,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
         {/* Provision Staff / Leadership Account */}
         {!readOnly && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           <h3 className="mb-3 text-base font-bold text-slate-900">
             {isOwnerOrAdmin
               ? 'Add Principal, Head of Department, Head of Subject, Staff, or Parent'
@@ -1265,7 +1265,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 ? 'Add Head of Subject or Department Staff'
                 : 'Add Subject Staff'}
           </h3>
-          <form onSubmit={scopedRegisterUser} className="grid gap-3 sm:grid-cols-3">
+          <form onSubmit={scopedRegisterUser} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <select
               value={newRole}
               onChange={(e) => {
@@ -1490,9 +1490,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         )}
 
         {/* Departments & Subject Leadership */}
-        <div className="grid gap-6 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {(isOwnerOrAdmin || isHoD) && (
-            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5">
+            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5">
               <div>
                 <h3 className="text-base font-bold text-slate-900">Departments &amp; Heads of Department</h3>
                 <p className="text-xs text-slate-500">
@@ -1687,7 +1687,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           )}
 
           {/* Subject Leadership: Heads of Subjects & Subject Staff */}
-          <div className={`space-y-4 rounded-xl border border-slate-200 bg-white p-5 ${isOwnerOrAdmin || isHoD ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
+          <div className={`space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 ${isOwnerOrAdmin || isHoD ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
             <div>
               <h3 className="text-base font-bold text-slate-900">Heads of Subjects &amp; Subject Staff</h3>
               <p className="text-xs text-slate-500">
@@ -1697,7 +1697,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </p>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {visibleSubjectCards.map((sub) => {
                 const subStaff = staffMembers.filter((u) => (u.subject_ids || []).includes(sub.id));
                 const headUser = users.find((u) => u.id === sub.head_user_id);
@@ -2076,9 +2076,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         )}
 
         {/* Row 1: Subjects Manager + Divide Subject into Topics */}
-        <div className="grid gap-6 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Subjects Panel */}
-          <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5">
+          <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5">
             <div>
               <h3 className="text-base font-bold text-slate-900">
                 {isOwnerOrAdmin
@@ -2148,7 +2148,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         type="button"
                         disabled={!canEditSub}
                         onClick={() => setSelectedSubjectId(sub.id)}
-                        className="flex-1 text-left cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                        className="flex-1 min-w-0 text-left cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <span className="font-bold text-slate-900">
                           {sub.icon} {sub.name}
@@ -2181,7 +2181,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </div>
 
           {/* Divide Subject into Topics Panel */}
-          <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-7">
+          <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -2224,7 +2224,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     className="rounded-lg border border-slate-300 px-2 py-2 text-center text-sm"
                   />
                 </div>
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <input
                     type="text"
                     placeholder="Stage group (e.g. Primary Stages 4–6)"
@@ -2293,9 +2293,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         </div>
 
         {/* Row 2: Publish Visual Question (Single or Batch) + Bank */}
-        <div className="grid gap-6 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {!readOnly && qPublishMode === 'batch' && (
-            <div className="lg:col-span-12 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5">
+            <div className="lg:col-span-12 min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
@@ -2340,7 +2340,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   )}
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                   <select
                     value={editableTopics.some((t) => t.id === qTopicId) ? qTopicId : editableTopics[0]?.id || ''}
                     onChange={(e) => setQTopicId(e.target.value)}
@@ -2451,7 +2451,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="grid gap-5 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                   {batchItems.map((item, idx) => {
                     const updateItem = (patch: Partial<BatchDraftItem>) => {
                       setBatchItems((prev) =>
@@ -2541,7 +2541,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           </div>
                         )}
 
-                        <div className="grid gap-2 sm:grid-cols-12">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                           <input
                             type="text"
                             placeholder="Question Title"
@@ -2571,7 +2571,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           />
                         </div>
 
-                        <div className="grid gap-2 sm:grid-cols-3">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                           <input
                             type="text"
                             placeholder="Standards (e.g. 5.NF.A.1)"
@@ -2798,7 +2798,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           {!readOnly && qPublishMode === 'single' && (
           <form
             onSubmit={handlePublishQuestion}
-            className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-5"
+            className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5"
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
@@ -2890,7 +2890,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                   Diagram / Worksheet Image {qAudioFile || qAnswerMode !== 'short' ? '(Optional)' : ''}
@@ -3088,7 +3088,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               next[idx] = e.target.value;
                               setMcqOptions(next);
                             }}
-                            className={`flex-1 rounded-lg border px-2.5 py-1.5 text-sm bg-white focus:outline-none ${
+                            className={`flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 text-sm bg-white focus:outline-none ${
                               isCorrect ? 'border-indigo-500 ring-1 ring-indigo-200' : 'border-slate-300'
                             }`}
                           />
@@ -3188,7 +3188,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       placeholder="e.g. 60, 60°, sixty"
                       value={newGroupRaw}
                       onChange={(e) => setNewGroupRaw(e.target.value)}
-                      className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className="flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     />
                     <button
                       type="button"
@@ -3233,7 +3233,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </form>
           )}
 
-          <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 ${readOnly || qPublishMode === 'batch' ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
+          <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 ${readOnly || qPublishMode === 'batch' ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-base font-bold text-slate-900">Published Questions ({filteredQs.length})</h3>
               <div className="flex flex-wrap gap-2">
@@ -3278,7 +3278,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {filteredQs.map((q) => {
                 const topic = topics.find((t) => t.id === q.topic_id);
                 const subject = subjects.find((s) => s.id === topic?.subject_id);
@@ -3470,7 +3470,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               value={draftStdInput}
                               onChange={(e) => setDraftStdInput(e.target.value)}
                               placeholder="e.g. 5.NF.A.1, MP.2"
-                              className="flex-1 min-w-[160px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                              className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                             />
                             <button
                               type="button"
@@ -3649,11 +3649,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Classes & Register Student/Parent */}
         {!readOnly && (
-        <div className="space-y-5 lg:col-span-4">
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+        <div className="space-y-5 min-w-0 lg:col-span-4">
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <div>
               <h3 className="text-base font-bold text-slate-900">Customize Year Groups</h3>
               <p className="text-xs text-slate-500">
@@ -3666,7 +3666,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 placeholder="New Year Group (e.g. Grade 5, Year 7)"
                 value={customYgName}
                 onChange={(e) => setCustomYgName(e.target.value)}
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                className="flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
               />
               <button
                 type="button"
@@ -3684,7 +3684,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     onNotify(err.message, 'error');
                   }
                 }}
-                className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap"
               >
                 Add
               </button>
@@ -3693,12 +3693,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               {yearGroups.map((yg) => (
                 <div key={yg.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs">
                   {editingYgId === yg.id ? (
-                    <div className="flex flex-1 items-center gap-1.5">
+                    <div className="flex flex-1 min-w-0 items-center gap-1.5">
                       <input
                         type="text"
                         value={editingYgName}
                         onChange={(e) => setEditingYgName(e.target.value)}
-                        className="flex-1 rounded border border-teal-400 bg-white px-2 py-1 text-xs"
+                        className="flex-1 min-w-0 rounded border border-teal-400 bg-white px-2 py-1 text-xs"
                       />
                       <button
                         type="button"
@@ -3760,7 +3760,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
           </div>
 
-          <form onSubmit={handleCreateClass} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+          <form onSubmit={handleCreateClass} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <h3 className="text-base font-bold text-slate-900">Create Class</h3>
             <input
               type="text"
@@ -3817,7 +3817,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
           </form>
 
-          <form onSubmit={handleRegisterUser} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+          <form onSubmit={handleRegisterUser} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
               <UserPlus className="h-4 w-4 text-blue-700" />
               Register Student or Parent
@@ -4006,7 +4006,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         )}
 
         {/* Right: Class Dashboard Table */}
-        <div className={`rounded-xl border border-slate-200 bg-white p-5 ${readOnly ? 'lg:col-span-12' : 'lg:col-span-8'}`}>
+        <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 ${readOnly ? 'lg:col-span-12' : 'lg:col-span-8'}`}>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-base font-bold text-slate-900">Class Roster &amp; Rankings</h3>
             <input
@@ -4014,7 +4014,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               placeholder="Search student…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+              className="w-full sm:w-56 rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
             />
           </div>
 
@@ -4170,7 +4170,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       </div>
 
       {isOwnerOrAdmin && !readOnly && teachers.length > 0 && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0">
           <h3 className="text-base font-bold text-slate-900">Subject Staff &amp; Teacher Assignments</h3>
           <p className="mt-0.5 mb-3 text-xs text-slate-500">
             Assign each teacher or subject staff member to one or multiple subjects so they can divide those subjects into topics and manage questions.

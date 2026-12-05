@@ -653,10 +653,10 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
         {marksTab === 'quizzes' && (
           <div className="space-y-6">
-            <div className="grid gap-6 lg:grid-cols-12">
-              <div className="space-y-5 lg:col-span-4">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <div className="space-y-5 min-w-0 lg:col-span-4">
                 {!readOnly && (
-                  <form onSubmit={handleCreateQuiz} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+                  <form onSubmit={handleCreateQuiz} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
                     <h3 className="text-base font-bold text-slate-900">Create New Quiz</h3>
                     <input
                       type="text"
@@ -747,7 +747,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-8">
+              <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-8">
                 {!selectedQuiz ? (
                   <p className="py-12 text-center text-sm text-slate-500">Create or select a quiz to enter marks.</p>
                 ) : (
@@ -971,7 +971,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 </div>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <p className="mb-2 text-xs font-semibold text-slate-700">Include Quizzes</p>
                   {quizzes.length === 0 ? (
@@ -1098,7 +1098,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 </button>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Variable / Criterion</label>
                   <select
@@ -1307,11 +1307,11 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
         )}
 
         {marksTab === 'notes' && (
-          <div className="grid gap-6 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {!readOnly && (
               <form
                 onSubmit={handleCreateNote}
-                className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5"
+                className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5"
               >
                 <div>
                   <h3 className="text-base font-bold text-slate-900">Write Dated Student Note</h3>
@@ -1382,7 +1382,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               </form>
             )}
 
-            <div className={`rounded-xl border border-slate-200 bg-white p-5 space-y-4 ${readOnly ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
+            <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 space-y-4 ${readOnly ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-base font-bold text-slate-900">
                   Saved Student Notes ({filteredNotes.length})
@@ -1812,7 +1812,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               <p className="text-xs text-slate-500">No behavior, participation, or custom criteria marks recorded yet.</p>
             ) : (
               <div className="space-y-3">
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   {activeReport.evaluation_summary.by_criterion.map((c) => (
                     <div key={c.criterion} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                       <p className="text-xs font-semibold text-slate-600">{c.criterion}</p>
@@ -1957,7 +1957,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
             {diagTopics.map((t) => {
               const pct = Math.round((t.correct_attempts / t.attempts) * 100);
               return (
-                <div key={t.topic_id} className="grid items-center gap-3 sm:grid-cols-12">
+                <div key={t.topic_id} className="grid grid-cols-1 items-center gap-3 sm:grid-cols-12">
                   <span className="text-sm font-semibold text-slate-800 sm:col-span-4">
                     {t.icon} {t.topic_name}
                   </span>
@@ -1980,7 +1980,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
       </div>
 
       {/* Students Table */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-base font-bold text-slate-900">Student Diagnostics</h3>
           <input
@@ -1988,7 +1988,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
             placeholder="Search student…"
             value={reportSearch}
             onChange={(e) => setReportSearch(e.target.value)}
-            className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+            className="w-full sm:w-56 rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
           />
         </div>
         <div className="overflow-x-auto">

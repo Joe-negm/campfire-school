@@ -1006,7 +1006,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               Close
             </button>
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {quizzes
               .filter((q) => (q.questions?.length || 0) > 0)
               .map((qz) => (
@@ -1027,9 +1027,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       )}
 
       {/* Main Split: Assessments Sidebar + Active Workspace */}
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Saved Assessments Sidebar */}
-        <aside className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 lg:col-span-3 h-fit">
+        <aside className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 min-w-0 lg:col-span-3 h-fit">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-900">Saved Assessments ({assessments.length})</h3>
           </div>
@@ -1132,7 +1132,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         </aside>
 
         {/* Active Assessment Workspace */}
-        <section className="space-y-5 lg:col-span-9">
+        <section className="space-y-5 min-w-0 lg:col-span-9">
           {/* Sub-view Switcher & Action Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
             <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
@@ -1203,9 +1203,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                ========================================== */
             <div className="space-y-5">
               {/* 1. Assessment Details + Papers */}
-              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
                 <h3 className="text-base font-bold text-slate-900">1. Assessment Details &amp; Papers</h3>
-                <div className="grid gap-3 sm:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-xs font-semibold text-slate-700">Assessment Title</label>
                     <input
@@ -1245,7 +1245,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   </div>
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-12 items-end">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 items-end">
                   <div className="sm:col-span-4">
                     <label className="mb-1 block text-xs font-semibold text-slate-700">Target Class</label>
                     <select
@@ -1350,7 +1350,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 </div>
 
                 {canEdit && (
-                  <div className="grid gap-2 sm:grid-cols-12 items-end rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 items-end rounded-xl border border-slate-200 bg-slate-50 p-3">
                     <div className="sm:col-span-3">
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">Standard Code</label>
                       <input
@@ -1432,7 +1432,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     No standards added yet. Use the form above or click &ldquo;Browse Cambridge &amp; Edexcel Meanings&rdquo;.
                   </p>
                 ) : (
-                  <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {standardsPool.map((item) => (
                       <div
                         key={item.code}
@@ -1502,7 +1502,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       key={q.id}
                       className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3"
                     >
-                      <div className="grid gap-3 sm:grid-cols-12 items-end">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 items-end">
                         <div className="sm:col-span-2">
                           <label className="mb-1 block text-[11px] font-semibold text-slate-600">Question #</label>
                           <input
@@ -1715,7 +1715,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       placeholder="Filter student…"
                       value={studentSearch}
                       onChange={(e) => setStudentSearch(e.target.value)}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs flex-1 sm:flex-initial min-w-[140px]"
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs flex-1 min-w-0 sm:flex-initial sm:min-w-[140px]"
                     />
                   </div>
                 </div>
@@ -1889,7 +1889,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         </option>
                       ))}
                     </select>
-                    <div className="relative flex-1 sm:flex-initial min-w-[140px]">
+                    <div className="relative flex-1 min-w-0 sm:flex-initial sm:min-w-[140px]">
                       <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
                       <input
                         type="search"
@@ -2003,7 +2003,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               </div>
 
               {/* 4-Card Summary & Calculated Averages Strip */}
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-slate-500">Assessed Students</p>
                   <p className="mt-1 tabular-nums text-2xl font-bold text-slate-900">
@@ -2039,7 +2039,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               {papers.length > 1 && (
                 <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2">
                   <h3 className="text-sm font-bold text-slate-900">Average by Assessment Paper</h3>
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     {perPaperAnalytics.map((pa) => (
                       <div
                         key={pa.paper.id}

@@ -196,11 +196,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {canAssignTasks && (
           <form
             onSubmit={handleCreateTask}
-            className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-4 h-fit"
+            className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-4 h-fit"
           >
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
               <ClipboardList className="h-4 w-4 text-teal-600" />
@@ -476,7 +476,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           onChange={(e) =>
                             setNoteDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))
                           }
-                          className="flex-1 min-w-[180px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
+                          className="flex-1 min-w-0 sm:min-w-[180px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
                         />
                         {!readOnly && (
                           <button

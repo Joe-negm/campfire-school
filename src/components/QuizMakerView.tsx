@@ -842,7 +842,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
               : 'No quizzes found for this subject yet.'}
           </div>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {visibleList.map((qz) => {
               const sub = subByQuizId.get(qz.id);
               const qCount = qz.questions?.length || 0;
@@ -850,7 +850,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
               return (
                 <div
                   key={qz.id}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 space-y-4"
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4"
                 >
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
@@ -1269,9 +1269,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         )}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Quiz List */}
-        <div className="space-y-3 lg:col-span-4">
+        <div className="space-y-3 min-w-0 lg:col-span-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">Quizzes ({quizzes.length})</h3>
             {quizzes.length === 0 ? (
@@ -1327,7 +1327,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         </div>
 
         {/* Right: Quiz Builder / Submissions */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-8 space-y-5">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-8 space-y-5">
           {selectedQuiz && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <div className="flex gap-2">
@@ -1545,7 +1545,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
             </div>
           ) : (
             <form onSubmit={handleSaveQuiz} className="space-y-5">
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Quiz Title</label>
                   <input
@@ -2022,7 +2022,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                       }),
                                     )
                                   }
-                                  className={`flex-1 rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none ${
+                                  className={`flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none ${
                                     isCorrect ? 'border-indigo-500 bg-indigo-50/40' : 'border-slate-300'
                                   }`}
                                 />
@@ -2180,7 +2180,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           placeholder="Search question bank…"
                           value={bankSearch}
                           onChange={(e) => setBankSearch(e.target.value)}
-                          className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
                         />
                         <button
                           type="button"

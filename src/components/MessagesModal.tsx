@@ -489,14 +489,14 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
             placeholder="Link URL (e.g. https://khanacademy.org/...)"
             value={linkUrlInput}
             onChange={(e) => setLinkUrlInput(e.target.value)}
-            className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+            className="flex-1 min-w-0 sm:min-w-[180px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
           />
           <input
             type="text"
             placeholder="Title (optional)"
             value={linkTitleInput}
             onChange={(e) => setLinkTitleInput(e.target.value)}
-            className="w-40 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+            className="w-full sm:w-40 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
           />
           <button
             type="button"
@@ -549,7 +549,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
           placeholder={placeholderText}
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          className="flex-1 min-w-[140px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+          className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
         />
         <button
           type="submit"
@@ -638,7 +638,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
         {/* MODE 1: DIRECT MESSAGES */}
         {mode === 'direct' && (
-          <div className="grid flex-1 overflow-hidden sm:grid-cols-12">
+          <div className="grid grid-cols-1 flex-1 min-h-0 overflow-hidden sm:grid-cols-12">
             <div className="max-h-44 sm:max-h-none overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-r">
               {contacts.length === 0 ? (
                 <p className="p-3 text-xs text-slate-500">No contacts available yet.</p>
@@ -809,7 +809,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                 </p>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label
                   className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer ${
                     bcScope === 'class' ? 'border-teal-600 bg-teal-50/50' : 'border-slate-200'
@@ -928,7 +928,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
               )}
 
               {bcScope === 'school' && (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {currentUser.role === 'owner' && (
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-slate-700">School</label>
@@ -974,7 +974,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
         {/* MODE 3: PRIVATE SUBJECT CHAT GROUPS (UNMONITORED EXCEPT BY OWNER) */}
         {mode === 'groups' && (
-          <div className="grid flex-1 overflow-hidden sm:grid-cols-12">
+          <div className="grid grid-cols-1 flex-1 min-h-0 overflow-hidden sm:grid-cols-12">
             <div className="max-h-44 sm:max-h-none flex flex-col overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-r space-y-3">
               {canCreatePrivateGroup && (
                 <button

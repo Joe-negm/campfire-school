@@ -411,7 +411,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </p>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">
                 Class {entryType === 'duty' ? '(Optional)' : ''}
@@ -588,7 +588,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           Loading weekly schedule…
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {daysToDisplay.map((day) => {
             const daySlots = visibleEntries
               .filter((e) => e.day_of_week === day)
