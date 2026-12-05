@@ -112,7 +112,7 @@ export interface StoredDatabase {
     mcq_options?: string[];
     match_pairs?: Array<{ left: string; right: string }>;
     standards?: string[];
-    answer_groups: Array<{ values: string[] }>;
+    answer_groups: Array<{ values: string[]; prompt?: string }>;
     created_by?: string | null;
     created_by_name?: string | null;
     created_at: string;
@@ -1376,7 +1376,10 @@ export function singleAnswerMatches(expectedRaw: string, submittedRaw: string): 
   return false;
 }
 
-export function checkAnswerGroups(answerGroups: Array<{ values: string[] }>, rawAnswer: string): boolean {
+export function checkAnswerGroups(
+  answerGroups: Array<{ values: string[]; prompt?: string }>,
+  rawAnswer: string,
+): boolean {
   let submitted: string[] = [];
   try {
     const parsed = JSON.parse(rawAnswer);

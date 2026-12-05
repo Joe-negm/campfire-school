@@ -61,10 +61,11 @@ interface BatchDraftItem {
   widthCm: string;
   standardsRaw: string;
   answerMode: 'short' | 'mcq' | 'explanation' | 'match';
-  shortSlots: string[];
+  shortSlots: Array<{ prompt: string; answers: string }>;
   mcqOptions: string[];
   mcqCorrectIdx: number;
   matchPairs: MatchPair[];
+  explanationPrompt: string;
   explanationText: string;
 }
 
@@ -181,8 +182,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     { left: '', right: '' },
     { left: '', right: '' },
   ]);
+  const [explanationPartPrompt, setExplanationPartPrompt] = useState('');
   const [explanationModelText, setExplanationModelText] = useState('');
   const [qStandardsRaw, setQStandardsRaw] = useState('');
+  const [newGroupPrompt, setNewGroupPrompt] = useState('');
   const [newGroupRaw, setNewGroupRaw] = useState('');
   const [answerGroups, setAnswerGroups] = useState<AnswerGroup[]>([]);
   const [qFilterSubject, setQFilterSubject] = useState('all');
@@ -551,8 +554,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       }
       resolvedMcqOptions = uniqueOpts;
       resolvedGroups = [{ values: [selectedCorrect] }];
-    } else if (qAnswerMode === 'explanation' && answerGroups.length === 0 && explanationModelText.trim()) {
-      resolvedGroups = [{ values: [explanationModelText.trim()] }];
+    } else if (qAnswerMode === 'explanation') {
+      if (answerGroups.length === 0 && explanationModelText.trim()) {
+        const p = explanationPartPrompt.trim();
+        resolvedGroups = [{ values: [explanationModelText.trim()], ...(p ? { prompt: p } : {}) }];
+      }
+    } else if (qAnswerMode === 'short' && answerGroups.length === 0 && newGroupRaw.trim()) {
+      const vals = newGroupRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (vals.length > 0) {
+        const p = newGroupPrompt.trim();
+        resolvedGroups = [{ values: vals, ...(p ? { prompt: p } : {}) }];
+      }
     }
 
     if (resolvedGroups.length === 0) {
@@ -600,6 +615,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       setQTargetYearGroup('');
       setQFile(null);
       setQAudioFile(null);
+      setExplanationPartPrompt('');
       setExplanationModelText('');
       setQStandardsRaw('');
       setMcqOptions(['', '', '', '']);
@@ -608,6 +624,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         { left: '', right: '' },
         { left: '', right: '' },
       ]);
+      setNewGroupPrompt('');
       setNewGroupRaw('');
       setAnswerGroups([]);
       onNotify('Question published to the bank!', 'success');
@@ -639,13 +656,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       widthCm: '',
       standardsRaw: qStandardsRaw,
       answerMode: 'short',
-      shortSlots: [''],
+      shortSlots: [{ prompt: '', answers: '' }],
       mcqOptions: ['', '', '', ''],
       mcqCorrectIdx: 0,
       matchPairs: [
         { left: '', right: '' },
         { left: '', right: '' },
       ],
+      explanationPrompt: '',
       explanationText: '',
     };
   };
@@ -790,15 +808,26 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           onNotify(`${numLabel} ("${item.title}"): Enter the model explanation.`, 'error');
           return;
         }
-        resolvedGroups = [{ values: [item.explanationText.trim()] }];
+        const expPrompt = item.explanationPrompt.trim();
+        resolvedGroups = [
+          {
+            values: [item.explanationText.trim()],
+            ...(expPrompt ? { prompt: expPrompt } : {}),
+          },
+        ];
       } else {
         const parsedSlots = item.shortSlots
-          .map((raw) => ({
-            values: raw
+          .map((slot) => {
+            const values = slot.answers
               .split(',')
               .map((v) => v.trim())
-              .filter(Boolean),
-          }))
+              .filter(Boolean);
+            const prompt = slot.prompt.trim();
+            return {
+              values,
+              ...(prompt ? { prompt } : {}),
+            };
+          })
           .filter((g) => g.values.length > 0);
         if (parsedSlots.length === 0) {
           onNotify(`${numLabel} ("${item.title}"): Fill in at least one answer slot under the picture.`, 'error');
@@ -2645,45 +2674,65 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           </div>
 
                           {item.answerMode === 'short' && (
-                            <div className="space-y-2">
-                              {item.shortSlots.map((slotVal, sIdx) => (
-                                <div key={sIdx} className="flex items-center gap-2">
-                                  <span className="w-12 shrink-0 text-[11px] font-bold text-slate-600">
-                                    Slot {sIdx + 1}
-                                  </span>
+                            <div className="space-y-2.5">
+                              {item.shortSlots.map((slot, sIdx) => (
+                                <div
+                                  key={sIdx}
+                                  className="space-y-1.5 rounded-lg border border-slate-200 bg-white p-2"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-bold text-slate-700">
+                                      Slot {sIdx + 1}
+                                    </span>
+                                    {item.shortSlots.length > 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateItem({
+                                            shortSlots: item.shortSlots.filter((_, k) => k !== sIdx),
+                                          })
+                                        }
+                                        className="text-[11px] font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
+                                      >
+                                        Remove
+                                      </button>
+                                    )}
+                                  </div>
+                                  <input
+                                    type="text"
+                                    placeholder={`Question for Slot ${sIdx + 1} (optional, e.g. Find angle x)`}
+                                    value={slot.prompt}
+                                    onChange={(e) => {
+                                      const next = [...item.shortSlots];
+                                      next[sIdx] = { ...slot, prompt: e.target.value };
+                                      updateItem({ shortSlots: next });
+                                    }}
+                                    className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 text-xs focus:border-blue-600 focus:bg-white focus:outline-none"
+                                  />
                                   <input
                                     type="text"
                                     placeholder={
                                       sIdx === 0
-                                        ? 'Answer (e.g. 60, 60°, sixty)'
-                                        : `Slot ${sIdx + 1} accepted answers`
+                                        ? 'Accepted answer(s) (e.g. 60, 60°, sixty)'
+                                        : `Slot ${sIdx + 1} accepted answers (comma-separated)`
                                     }
-                                    value={slotVal}
+                                    value={slot.answers}
                                     onChange={(e) => {
                                       const next = [...item.shortSlots];
-                                      next[sIdx] = e.target.value;
+                                      next[sIdx] = { ...slot, answers: e.target.value };
                                       updateItem({ shortSlots: next });
                                     }}
-                                    className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
                                   />
-                                  {item.shortSlots.length > 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        updateItem({
-                                          shortSlots: item.shortSlots.filter((_, k) => k !== sIdx),
-                                        })
-                                      }
-                                      className="text-[11px] font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
-                                    >
-                                      Remove
-                                    </button>
-                                  )}
                                 </div>
                               ))}
                               <button
                                 type="button"
-                                onClick={() => updateItem({ shortSlots: [...item.shortSlots, ''] })}
+                                onClick={() =>
+                                  updateItem({
+                                    shortSlots: [...item.shortSlots, { prompt: '', answers: '' }],
+                                  })
+                                }
                                 className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 cursor-pointer"
                               >
                                 <Plus className="h-3 w-3" /> Add Slot ({item.shortSlots.length})
@@ -2762,13 +2811,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           )}
 
                           {item.answerMode === 'explanation' && (
-                            <textarea
-                              rows={2}
-                              placeholder="Model answer / key meaning (AI grades student response for meaning)"
-                              value={item.explanationText}
-                              onChange={(e) => updateItem({ explanationText: e.target.value })}
-                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                            />
+                            <div className="space-y-1.5">
+                              <input
+                                type="text"
+                                placeholder="Question / prompt for this explanation slot (optional)"
+                                value={item.explanationPrompt}
+                                onChange={(e) => updateItem({ explanationPrompt: e.target.value })}
+                                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                              />
+                              <textarea
+                                rows={2}
+                                placeholder="Model answer / key meaning (AI grades student response for meaning)"
+                                value={item.explanationText}
+                                onChange={(e) => updateItem({ explanationText: e.target.value })}
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
                           )}
                         </div>
                       </div>
@@ -3118,6 +3176,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <label className="block text-xs font-semibold text-teal-950">
                     Model Answer / Key Meaning (AI accepts any student wording with the same meaning)
                   </label>
+                  <input
+                    type="text"
+                    placeholder="Question for this explanation part (optional, e.g. Explain why light bends)"
+                    value={explanationPartPrompt}
+                    onChange={(e) => setExplanationPartPrompt(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                  />
                   <textarea
                     rows={3}
                     placeholder="e.g. Plants use sunlight energy in photosynthesis to turn water and carbon dioxide into glucose (sugar) and oxygen."
@@ -3128,18 +3193,32 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   {answerGroups.map((g, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-teal-200 bg-white px-3 py-1.5 text-xs"
+                      className="space-y-1 rounded-lg border border-teal-200 bg-white px-3 py-2 text-xs"
                     >
-                      <span className="text-slate-700">
-                        <strong>Part {idx + 1}:</strong> {g.values.join(' OR ')}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setAnswerGroups((prev) => prev.filter((_, i) => i !== idx))}
-                        className="font-bold text-rose-600"
-                      >
-                        Remove
-                      </button>
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-teal-900">Part {idx + 1}</strong>
+                        <button
+                          type="button"
+                          onClick={() => setAnswerGroups((prev) => prev.filter((_, i) => i !== idx))}
+                          className="font-bold text-rose-600 cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder={`Question for Part ${idx + 1} (optional)`}
+                        value={g.prompt || ''}
+                        onChange={(e) =>
+                          setAnswerGroups((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, prompt: e.target.value } : item,
+                            ),
+                          )
+                        }
+                        className="w-full rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
+                      />
+                      <p className="text-slate-700">{g.values.join(' OR ')}</p>
                     </div>
                   ))}
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3151,60 +3230,96 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       onClick={() => {
                         const val = explanationModelText.trim();
                         if (!val) return;
-                        setAnswerGroups((prev) => [...prev, { values: [val] }]);
+                        const p = explanationPartPrompt.trim();
+                        setAnswerGroups((prev) => [
+                          ...prev,
+                          { values: [val], ...(p ? { prompt: p } : {}) },
+                        ]);
+                        setExplanationPartPrompt('');
                         setExplanationModelText('');
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white"
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" /> Add Extra Part
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <label className="block text-xs font-semibold text-slate-700">
-                    Accepted Answer Slots (comma-separated aliases per slot)
+                    Accepted Answer Slots (optional question + comma-separated answers per slot)
                   </label>
                   {answerGroups.map((g, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs"
+                      className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
                     >
-                      <span>
-                        <strong>Slot {idx + 1}:</strong> {g.values.join(', ')}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setAnswerGroups((prev) => prev.filter((_, i) => i !== idx))}
-                        className="font-bold text-rose-600"
-                      >
-                        Remove
-                      </button>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-800">Slot {idx + 1}</span>
+                        <button
+                          type="button"
+                          onClick={() => setAnswerGroups((prev) => prev.filter((_, i) => i !== idx))}
+                          className="font-bold text-rose-600 cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder={`Question for Slot ${idx + 1} (optional)`}
+                        value={g.prompt || ''}
+                        onChange={(e) =>
+                          setAnswerGroups((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, prompt: e.target.value } : item,
+                            ),
+                          )
+                        }
+                        className="w-full rounded border border-slate-200 bg-white px-2.5 py-1 text-xs focus:border-blue-600 focus:outline-none"
+                      />
+                      <p className="text-slate-700">
+                        <span className="font-semibold text-slate-500">Accepted: </span>
+                        {g.values.join(', ')}
+                      </p>
                     </div>
                   ))}
-                  <div className="flex gap-2">
+                  <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
                     <input
                       type="text"
-                      placeholder="e.g. 60, 60°, sixty"
-                      value={newGroupRaw}
-                      onChange={(e) => setNewGroupRaw(e.target.value)}
-                      className="flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      placeholder="Question for this slot (optional, e.g. Find angle x)"
+                      value={newGroupPrompt}
+                      onChange={(e) => setNewGroupPrompt(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
                     />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const vals = newGroupRaw
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean);
-                        if (!vals.length) return;
-                        setAnswerGroups((prev) => [...prev, { values: vals }]);
-                        setNewGroupRaw('');
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white"
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Add Slot
-                    </button>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Accepted answers (e.g. 60, 60°, sixty)"
+                        value={newGroupRaw}
+                        onChange={(e) => setNewGroupRaw(e.target.value)}
+                        className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const vals = newGroupRaw
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          if (!vals.length) return;
+                          const p = newGroupPrompt.trim();
+                          setAnswerGroups((prev) => [
+                            ...prev,
+                            { values: vals, ...(p ? { prompt: p } : {}) },
+                          ]);
+                          setNewGroupPrompt('');
+                          setNewGroupRaw('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white cursor-pointer shrink-0"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Slot
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -3366,6 +3481,37 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           })}
                         </div>
                       )}
+                      {(q.answer_mode === 'short' || q.answer_mode === 'explanation' || !q.answer_mode) &&
+                        q.answer_groups &&
+                        q.answer_groups.length > 0 && (
+                          <div className="mt-2 space-y-1">
+                            {q.answer_groups.map((grp, gIdx) => (
+                              <div
+                                key={gIdx}
+                                className="rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-xs text-slate-700"
+                              >
+                                {grp.prompt?.trim() ? (
+                                  <div>
+                                    <span className="font-semibold text-slate-900">
+                                      {q.answer_groups!.length > 1 ? `Slot ${gIdx + 1}: ` : ''}
+                                      {grp.prompt.trim()}
+                                    </span>
+                                    <span className="ml-1.5 text-slate-500">
+                                      → {(grp.values || []).join(', ')}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <div>
+                                    <span className="font-semibold text-slate-600">
+                                      {q.answer_groups!.length > 1 ? `Slot ${gIdx + 1}: ` : 'Answer: '}
+                                    </span>
+                                    <span>{(grp.values || []).join(', ')}</span>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
 
                       {isOwnerQuestion && (
                         <div className="mt-2">

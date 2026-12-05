@@ -1203,6 +1203,27 @@ async function startServer(): Promise<void> {
     return { ok: true, pairs };
   }
 
+  function sanitizeAnswerGroupsInput(rawGroups: unknown): Array<{ values: string[]; prompt?: string }> {
+    if (!Array.isArray(rawGroups)) return [];
+    const cleaned: Array<{ values: string[]; prompt?: string }> = [];
+    for (const g of rawGroups) {
+      const values = Array.isArray((g as { values?: unknown })?.values)
+        ? (g as { values: unknown[] }).values.map((v) => String(v ?? '').trim()).filter(Boolean)
+        : [];
+      if (values.length === 0) continue;
+      const rawPrompt = (g as { prompt?: unknown })?.prompt;
+      const prompt = typeof rawPrompt === 'string' ? rawPrompt.trim().slice(0, 240) : '';
+      cleaned.push(prompt ? { values, prompt } : { values });
+    }
+    return cleaned;
+  }
+
+  function extractSlotPrompts(groups: Array<{ values: string[]; prompt?: string }>): string[] | undefined {
+    if (!Array.isArray(groups) || groups.length === 0) return undefined;
+    const prompts = groups.map((g) => (g.prompt ? String(g.prompt).trim() : ''));
+    return prompts.some(Boolean) ? prompts : undefined;
+  }
+
   function getScopedQuestions(actor: StoredUser) {
     const db = getDb();
     const canSeeAnswers = actor.role === 'owner' || actor.role === 'admin' || actor.role === 'teacher';
@@ -1230,6 +1251,7 @@ async function startServer(): Promise<void> {
       const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
       const mode = q.answer_mode || 'short';
       const pairs = mode === 'match' && Array.isArray(q.match_pairs) ? q.match_pairs : [];
+      const slotPrompts = extractSlotPrompts(q.answer_groups);
       return {
         id: q.id,
         topic_id: q.topic_id,
@@ -1241,6 +1263,7 @@ async function startServer(): Promise<void> {
         audio_name: q.audio_name ?? null,
         points: q.points,
         slot_count: q.answer_groups.length,
+        ...(slotPrompts ? { slot_prompts: slotPrompts } : {}),
         image_width_cm: q.image_width_cm,
         require_multi: q.require_multi,
         answer_mode: mode,
@@ -3588,7 +3611,7 @@ async function startServer(): Promise<void> {
     const rawMcqOptions: string[] = Array.isArray(req.body?.mcq_options)
       ? req.body.mcq_options.map((x: unknown) => String(x || '').trim()).filter(Boolean)
       : [];
-    const groups = Array.isArray(req.body?.answer_groups) ? req.body.answer_groups : [];
+    const groups = sanitizeAnswerGroupsInput(req.body?.answer_groups);
 
     let sanitizedMatchPairs: Array<{ left: string; right: string }> | undefined;
     if (answerMode === 'match') {
@@ -3671,10 +3694,12 @@ async function startServer(): Promise<void> {
     db.questions.unshift(q);
     saveDb();
     broadcastEvent('questions:updated', { question_id: q.id });
+    const slotPrompts = extractSlotPrompts(q.answer_groups);
     res.json({
       question: {
         ...q,
         slot_count: q.answer_groups.length,
+        ...(slotPrompts ? { slot_prompts: slotPrompts } : {}),
         ...(sanitizedMatchPairs
           ? {
               match_left_items: sanitizedMatchPairs.map((p) => p.left),
@@ -3725,15 +3750,7 @@ async function startServer(): Promise<void> {
       const rawMcqOptions: string[] = Array.isArray(item.mcq_options)
         ? item.mcq_options.map((x: unknown) => String(x || '').trim()).filter(Boolean)
         : [];
-      const rawGroups: Array<{ values: string[] }> = Array.isArray(item.answer_groups)
-        ? item.answer_groups
-            .map((g: any) => ({
-              values: Array.isArray(g?.values)
-                ? g.values.map((v: unknown) => String(v || '').trim()).filter(Boolean)
-                : [],
-            }))
-            .filter((g: { values: string[] }) => g.values.length > 0)
-        : [];
+      const rawGroups = sanitizeAnswerGroupsInput(item.answer_groups);
 
       let sanitizedMatchPairs: Array<{ left: string; right: string }> | undefined;
       if (answerMode === 'match') {
@@ -3821,16 +3838,20 @@ async function startServer(): Promise<void> {
     saveDb();
     broadcastEvent('questions:updated', { batch_count: createdQuestions.length });
     res.json({
-      questions: createdQuestions.map((q) => ({
-        ...q,
-        slot_count: q.answer_groups.length,
-        ...(q.answer_mode === 'match' && Array.isArray(q.match_pairs)
-          ? {
-              match_left_items: q.match_pairs.map((p) => p.left),
-              match_right_items: shuffleStrings(q.match_pairs.map((p) => p.right)),
-            }
-          : {}),
-      })),
+      questions: createdQuestions.map((q) => {
+        const slotPrompts = extractSlotPrompts(q.answer_groups);
+        return {
+          ...q,
+          slot_count: q.answer_groups.length,
+          ...(slotPrompts ? { slot_prompts: slotPrompts } : {}),
+          ...(q.answer_mode === 'match' && Array.isArray(q.match_pairs)
+            ? {
+                match_left_items: q.match_pairs.map((p) => p.left),
+                match_right_items: shuffleStrings(q.match_pairs.map((p) => p.right)),
+              }
+            : {}),
+        };
+      }),
     });
   });
 
@@ -3861,7 +3882,14 @@ async function startServer(): Promise<void> {
     }
     saveDb();
     broadcastEvent('questions:updated', { question_id: q.id });
-    res.json({ question: { ...q, slot_count: q.answer_groups.length } });
+    const slotPrompts = extractSlotPrompts(q.answer_groups);
+    res.json({
+      question: {
+        ...q,
+        slot_count: q.answer_groups.length,
+        ...(slotPrompts ? { slot_prompts: slotPrompts } : {}),
+      },
+    });
   });
 
   app.patch('/api/questions/:id/scale', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -3886,7 +3914,14 @@ async function startServer(): Promise<void> {
     const raw = req.body?.image_width_cm;
     q.image_width_cm = raw && Number(raw) > 0 ? Number(raw) : null;
     saveDb();
-    res.json({ question: q });
+    const slotPrompts = extractSlotPrompts(q.answer_groups);
+    res.json({
+      question: {
+        ...q,
+        slot_count: q.answer_groups.length,
+        ...(slotPrompts ? { slot_prompts: slotPrompts } : {}),
+      },
+    });
   });
 
   app.delete('/api/questions/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -5876,6 +5911,7 @@ async function startServer(): Promise<void> {
         stage: q.stage,
         subjectName: subject?.name || 'School Subject',
         topicName: topic?.name || 'General',
+        slotPrompts: extractSlotPrompts(q.answer_groups),
         studentAttempt: req.body?.student_attempt ? String(req.body.student_attempt) : undefined,
         hintLevel: Math.max(1, Math.min(3, Number(req.body?.hint_level) || 1)),
       });

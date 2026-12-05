@@ -521,7 +521,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     </span>
                   </div>
 
-                  <p className="text-base font-bold text-slate-900">{qq.prompt}</p>
+                  <p className="whitespace-pre-line text-base font-bold text-slate-900">{qq.prompt}</p>
 
                   {qq.image_url && (
                     <button
@@ -1006,12 +1006,24 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
       .map((g) => (g.values || []).join(', '))
       .filter(Boolean)
       .join(', ');
+    const slotPromptLines =
+      mode === 'short' || mode === 'explanation'
+        ? (bq.slot_prompts || [])
+            .map((sp, sIdx) =>
+              sp?.trim()
+                ? `${(bq.slot_prompts?.length || 0) > 1 ? `${sIdx + 1}. ` : ''}${sp.trim()}`
+                : '',
+            )
+            .filter(Boolean)
+        : [];
+    const importedPrompt =
+      slotPromptLines.length > 0 ? `${bq.title}\n${slotPromptLines.join('\n')}` : bq.title;
 
     setDraftQuestions((prev) => [
       ...prev,
       {
         id: `qq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        prompt: bq.title,
+        prompt: importedPrompt,
         answer_mode: mode,
         points: bq.points || 2,
         mcq_options: opts,

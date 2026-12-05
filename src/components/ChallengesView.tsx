@@ -741,21 +741,35 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                               })}
                             </div>
                           ) : (
-                            Array.from({ length: Math.max(1, myQ.slot_count || 1) }, (_, idx) => (
-                              <input
-                                key={idx}
-                                type="text"
-                                required
-                                placeholder={`Answer ${myQ.slot_count > 1 ? `#${idx + 1}` : ''}`}
-                                value={ownInputs[idx] || ''}
-                                onChange={(e) => {
-                                  const next = [...ownInputs];
-                                  next[idx] = e.target.value;
-                                  setOwnInputs(next);
-                                }}
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                              />
-                            ))
+                            Array.from({ length: Math.max(1, myQ.slot_count || 1) }, (_, idx) => {
+                              const slotPrompt = myQ.slot_prompts?.[idx]?.trim();
+                              return (
+                                <div key={idx}>
+                                  {slotPrompt && (
+                                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                                      {myQ.slot_count > 1 ? `${idx + 1}. ` : ''}
+                                      {slotPrompt}
+                                    </label>
+                                  )}
+                                  <input
+                                    type="text"
+                                    required
+                                    placeholder={
+                                      slotPrompt
+                                        ? 'Type your answer…'
+                                        : `Answer ${myQ.slot_count > 1 ? `#${idx + 1}` : ''}`
+                                    }
+                                    value={ownInputs[idx] || ''}
+                                    onChange={(e) => {
+                                      const next = [...ownInputs];
+                                      next[idx] = e.target.value;
+                                      setOwnInputs(next);
+                                    }}
+                                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                                  />
+                                </div>
+                              );
+                            })
                           )}
                           <button
                             type="submit"
@@ -819,21 +833,35 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                             })}
                           </div>
                         ) : (
-                          Array.from({ length: Math.max(1, oppQ.slot_count || 1) }, (_, idx) => (
-                            <input
-                              key={idx}
-                              type="text"
-                              required
-                              placeholder={`Steal Answer ${oppQ.slot_count > 1 ? `#${idx + 1}` : ''}`}
-                              value={stealInputs[idx] || ''}
-                              onChange={(e) => {
-                                const next = [...stealInputs];
-                                next[idx] = e.target.value;
-                                setStealInputs(next);
-                              }}
-                              className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
-                            />
-                          ))
+                          Array.from({ length: Math.max(1, oppQ.slot_count || 1) }, (_, idx) => {
+                            const slotPrompt = oppQ.slot_prompts?.[idx]?.trim();
+                            return (
+                              <div key={idx}>
+                                {slotPrompt && (
+                                  <label className="mb-1 block text-xs font-semibold text-amber-950">
+                                    {oppQ.slot_count > 1 ? `${idx + 1}. ` : ''}
+                                    {slotPrompt}
+                                  </label>
+                                )}
+                                <input
+                                  type="text"
+                                  required
+                                  placeholder={
+                                    slotPrompt
+                                      ? 'Type your answer…'
+                                      : `Steal Answer ${oppQ.slot_count > 1 ? `#${idx + 1}` : ''}`
+                                  }
+                                  value={stealInputs[idx] || ''}
+                                  onChange={(e) => {
+                                    const next = [...stealInputs];
+                                    next[idx] = e.target.value;
+                                    setStealInputs(next);
+                                  }}
+                                  className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
+                                />
+                              </div>
+                            );
+                          })
                         )}
                         <button
                           type="submit"

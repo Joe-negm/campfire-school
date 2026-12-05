@@ -110,6 +110,7 @@ export interface HintRequest {
   stage: string;
   subjectName?: string;
   topicName: string;
+  slotPrompts?: string[];
   studentAttempt?: string;
   hintLevel: number;
 }
@@ -127,15 +128,23 @@ export async function generateStudentHint(req: HintRequest): Promise<{ hint: str
         ? 'Give a clearer step-by-step setup showing how to approach or start solving the problem, stopping just before the final step.'
         : 'Walk through the key reasoning closely and ask the student to complete only the final step themselves. Never write the final exact answer directly.';
 
+  const slotPromptDetails =
+    req.slotPrompts && req.slotPrompts.some(Boolean)
+      ? `Sub-questions / Slots:\n${req.slotPrompts.map((p, idx) => `Slot ${idx + 1}: ${p || '(no specific sub-question)'}`).join('\n')}`
+      : null;
+
   const prompt = [
     `Subject: ${req.subjectName || 'School Subject'}`,
     `Topic: ${req.topicName}`,
     `Question Title: ${req.questionTitle}`,
+    slotPromptDetails,
     `Stage / Level: ${req.stage}`,
     req.studentAttempt ? `Student's recent attempt: ${req.studentAttempt}` : 'Student has not submitted an attempt yet.',
     `Hint Level: ${req.hintLevel} of 3`,
     levelGuidance,
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const rawText = await generateJsonWithRetry(ai, prompt, {
     systemInstruction:
@@ -316,7 +325,7 @@ export async function checkSemanticAnswerWithAi(req: {
   subjectName?: string;
   stage?: string;
   answerMode?: 'short' | 'explanation';
-  answerGroups: Array<{ values: string[] }>;
+  answerGroups: Array<{ values: string[]; prompt?: string }>;
   submittedRaw: string;
 }): Promise<{ equivalent: boolean; feedback: string; unavailable?: boolean }> {
   const ai = getAiClient();
@@ -340,10 +349,16 @@ export async function checkSemanticAnswerWithAi(req: {
   }
 
   const expectedSummary = req.answerGroups
-    .map((g, idx) => `Slot ${idx + 1} reference answer(s): ${(g.values || []).join(' OR ')}`)
+    .map(
+      (g, idx) =>
+        `Slot ${idx + 1}${g.prompt?.trim() ? ` ("${g.prompt.trim()}")` : ''} reference answer(s): ${(g.values || []).join(' OR ')}`,
+    )
     .join('\n');
   const studentSummary = req.answerGroups
-    .map((_, idx) => `Slot ${idx + 1} student answer: ${submittedList[idx] ?? submittedList[0] ?? ''}`)
+    .map(
+      (g, idx) =>
+        `Slot ${idx + 1}${g.prompt?.trim() ? ` ("${g.prompt.trim()}")` : ''} student answer: ${submittedList[idx] ?? submittedList[0] ?? ''}`,
+    )
     .join('\n');
 
   const isExplanation = req.answerMode === 'explanation';

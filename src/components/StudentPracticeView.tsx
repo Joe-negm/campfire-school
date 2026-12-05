@@ -577,38 +577,54 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                             </div>
                           </div>
                         ) : (
-                          slots.map((val, idx) => (
-                            <div key={idx}>
-                              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                                {slots.length > 1
-                                  ? q.answer_mode === 'explanation'
-                                    ? `Explanation Part #${idx + 1}`
-                                    : `Answer #${idx + 1}`
-                                  : q.answer_mode === 'explanation'
-                                    ? 'Your Explanation'
-                                    : 'Your Answer'}
-                              </label>
-                              {q.answer_mode === 'explanation' ? (
-                                <textarea
-                                  rows={3}
-                                  disabled={solved || submittingAnswerId === q.id}
-                                  value={val}
-                                  onChange={(e) => handleSlotChange(q, idx, e.target.value)}
-                                  placeholder="Explain in your own words…"
-                                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
-                                />
-                              ) : (
-                                <input
-                                  type="text"
-                                  disabled={solved || submittingAnswerId === q.id}
-                                  value={val}
-                                  onChange={(e) => handleSlotChange(q, idx, e.target.value)}
-                                  placeholder={slots.length > 1 ? `Answer ${idx + 1}` : 'Type your answer…'}
-                                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
-                                />
-                              )}
-                            </div>
-                          ))
+                          slots.map((val, idx) => {
+                            const slotPrompt = q.slot_prompts?.[idx]?.trim();
+                            const fallbackLabel =
+                              slots.length > 1
+                                ? q.answer_mode === 'explanation'
+                                  ? `Explanation Part #${idx + 1}`
+                                  : `Answer #${idx + 1}`
+                                : q.answer_mode === 'explanation'
+                                  ? 'Your Explanation'
+                                  : 'Your Answer';
+                            const labelText = slotPrompt
+                              ? slots.length > 1
+                                ? `${idx + 1}. ${slotPrompt}`
+                                : slotPrompt
+                              : fallbackLabel;
+                            return (
+                              <div key={idx}>
+                                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                                  {labelText}
+                                </label>
+                                {q.answer_mode === 'explanation' ? (
+                                  <textarea
+                                    rows={3}
+                                    disabled={solved || submittingAnswerId === q.id}
+                                    value={val}
+                                    onChange={(e) => handleSlotChange(q, idx, e.target.value)}
+                                    placeholder="Explain in your own words…"
+                                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                                  />
+                                ) : (
+                                  <input
+                                    type="text"
+                                    disabled={solved || submittingAnswerId === q.id}
+                                    value={val}
+                                    onChange={(e) => handleSlotChange(q, idx, e.target.value)}
+                                    placeholder={
+                                      slotPrompt
+                                        ? 'Type your answer…'
+                                        : slots.length > 1
+                                          ? `Answer ${idx + 1}`
+                                          : 'Type your answer…'
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                                  />
+                                )}
+                              </div>
+                            );
+                          })
                         )}
 
                         <button

@@ -94,6 +94,7 @@ export interface Topic {
 
 export interface AnswerGroup {
   values: string[];
+  prompt?: string;
 }
 
 export interface MatchPair {
@@ -112,6 +113,7 @@ export interface MathQuestion {
   audio_name?: string | null;
   points: number;
   slot_count: number;
+  slot_prompts?: string[];
   image_width_cm?: number | null;
   require_multi?: boolean;
   answer_mode?: 'short' | 'explanation' | 'mcq' | 'match';
