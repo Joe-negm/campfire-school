@@ -13,6 +13,7 @@ import {
 import { apiRequest } from '../lib/api';
 import { exportJsonToExcel } from '../lib/ranking';
 import type {
+  AssignmentScope,
   Department,
   Quiz,
   QuizMark,
@@ -24,12 +25,14 @@ import type {
   Subject,
   Topic,
   UserProfile,
+  YearGroupConfig,
 } from '../types';
 
 interface QuizMarksAndReportsViewProps {
   mode: 'marks' | 'reports' | 'parent-progress';
   currentUser: UserProfile;
   classes: SchoolClass[];
+  yearGroups?: YearGroupConfig[];
   departments?: Department[];
   subjects?: Subject[];
   topics: Topic[];
@@ -169,6 +172,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   mode,
   currentUser,
   classes,
+  yearGroups = [],
   topics,
   users,
   readOnly = false,
@@ -187,6 +191,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
   // Combined Equivalent Calculator State
   const [calcTargetOutOf, setCalcTargetOutOf] = useState<number>(100);
+  const [calcYearGroup, setCalcYearGroup] = useState<string>('');
   const [calcClassId, setCalcClassId] = useState<string>('');
   const [calcQuizIds, setCalcQuizIds] = useState<string[]>([]);
   const [calcCriteriaNames, setCalcCriteriaNames] = useState<string[]>([]);
@@ -195,7 +200,10 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   const [qTitle, setQTitle] = useState('');
   const [qDate, setQDate] = useState(new Date().toISOString().slice(0, 10));
   const [qMax, setQMax] = useState(20);
+  const [qAssignScope, setQAssignScope] = useState<AssignmentScope>('all');
   const [qClassId, setQClassId] = useState('');
+  const [qYearGroup, setQYearGroup] = useState('');
+  const [qStudentIds, setQStudentIds] = useState<string[]>([]);
   const [qTopicId, setQTopicId] = useState('');
 
   // AI Quiz Grader Modal
@@ -210,6 +218,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   const [evalCustomCriterion, setEvalCustomCriterion] = useState<string>('');
   const [evalDate, setEvalDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [evalMaxScore, setEvalMaxScore] = useState<number>(10);
+  const [evalYearGroup, setEvalYearGroup] = useState<string>('');
   const [evalClassId, setEvalClassId] = useState<string>('');
   const [evalDrafts, setEvalDrafts] = useState<Record<string, { score: string; note: string }>>({});
   const [evalFilterStudentId, setEvalFilterStudentId] = useState<string>('all');
@@ -229,6 +238,8 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   const [diagTopics, setDiagTopics] = useState<
     Array<{ topic_id: string; topic_name: string; icon: string; attempts: number; correct_attempts: number; students_attempted: number }>
   >([]);
+  const [reportYearGroup, setReportYearGroup] = useState<string>('all');
+  const [reportClassId, setReportClassId] = useState<string>('all');
   const [reportSearch, setReportSearch] = useState('');
   const [activeReport, setActiveReport] = useState<StudentFullReport | null>(null);
   const [reportEqOutOf, setReportEqOutOf] = useState<string>('');
@@ -236,6 +247,33 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   const [aiCommentLoading, setAiCommentLoading] = useState(false);
 
   const students = useMemo(() => users.filter((u) => u.role === 'student'), [users]);
+
+  const getStudentYearGroup = useCallback(
+    (st: UserProfile) => {
+      if (st.year_group?.trim()) return st.year_group.trim();
+      if (st.class_id) {
+        const cls = classes.find((c) => c.id === st.class_id);
+        if (cls?.year_group?.trim()) return cls.year_group.trim();
+      }
+      return '';
+    },
+    [classes],
+  );
+
+  const yearGroupOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const yg of yearGroups) {
+      if (yg.name?.trim()) names.add(yg.name.trim());
+    }
+    for (const c of classes) {
+      if (c.year_group?.trim()) names.add(c.year_group.trim());
+    }
+    for (const st of students) {
+      const yg = getStudentYearGroup(st);
+      if (yg) names.add(yg);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [classes, getStudentYearGroup, students, yearGroups]);
 
   const loadQuizzesAndExtras = useCallback(async () => {
     try {
@@ -350,6 +388,18 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
   const handleCreateQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (qAssignScope === 'class' && !qClassId) {
+      onNotify('Select a class for this quiz.', 'error');
+      return;
+    }
+    if (qAssignScope === 'year_group' && !qYearGroup) {
+      onNotify('Select a year group for this quiz.', 'error');
+      return;
+    }
+    if (qAssignScope === 'selected' && qStudentIds.length === 0) {
+      onNotify('Select at least one student for this quiz.', 'error');
+      return;
+    }
     try {
       const res = await apiRequest<{ quiz: Quiz }>('/api/quizzes', {
         method: 'POST',
@@ -357,11 +407,15 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           title: qTitle,
           quiz_date: qDate,
           max_mark: qMax,
-          class_id: qClassId || null,
+          assignment_scope: qAssignScope,
+          class_id: qAssignScope === 'class' ? qClassId || null : null,
+          target_year_group: qAssignScope === 'year_group' ? qYearGroup || null : null,
+          student_ids: qAssignScope === 'selected' ? qStudentIds : [],
           topic_id: qTopicId || null,
         }),
       });
       setQTitle('');
+      setQStudentIds([]);
       setSelectedQuizId(res.quiz.id);
       onNotify('Quiz created! Enter student marks on the right.', 'success');
       await loadQuizzesAndExtras();
@@ -381,9 +435,13 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   const canEditSelectedQuiz =
     !readOnly && Boolean(selectedQuiz && (isLeader || selectedQuiz.teacher_id === currentUser.id));
   const quizStudents = selectedQuiz
-    ? selectedQuiz.class_id
-      ? students.filter((s) => s.class_id === selectedQuiz.class_id)
-      : students
+    ? selectedQuiz.assignment_scope === 'selected' && selectedQuiz.student_ids?.length
+      ? students.filter((s) => selectedQuiz.student_ids?.includes(s.id))
+      : selectedQuiz.class_id
+        ? students.filter((s) => s.class_id === selectedQuiz.class_id)
+        : selectedQuiz.target_year_group
+          ? students.filter((s) => getStudentYearGroup(s) === selectedQuiz.target_year_group)
+          : students
     : [];
 
   const handleSaveMarks = async () => {
@@ -447,7 +505,11 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
       onNotify('Max mark must be greater than zero.', 'error');
       return;
     }
-    const targetStudents = evalClassId ? students.filter((s) => s.class_id === evalClassId) : students;
+    const targetStudents = students.filter((s) => {
+      if (evalYearGroup && getStudentYearGroup(s) !== evalYearGroup) return false;
+      if (evalClassId && s.class_id !== evalClassId) return false;
+      return true;
+    });
     const entries = targetStudents
       .filter((s) => evalDrafts[s.id]?.score !== undefined && evalDrafts[s.id]?.score !== '')
       .map((s) => ({
@@ -528,7 +590,11 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
     const eqTarget = quizEqOutOf && Number(quizEqOutOf) > 0 ? Number(quizEqOutOf) : null;
 
     // Combined Equivalent Calculator rows
-    const calcStudents = calcClassId ? students.filter((s) => s.class_id === calcClassId) : students;
+    const calcStudents = students.filter((s) => {
+      if (calcYearGroup && getStudentYearGroup(s) !== calcYearGroup) return false;
+      if (calcClassId && s.class_id !== calcClassId) return false;
+      return true;
+    });
     const calcRows = calcStudents.map((s) => {
       const pcts: number[] = [];
       let rawSum = 0;
@@ -570,7 +636,11 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
       };
     });
 
-    const evalTargetStudents = evalClassId ? students.filter((s) => s.class_id === evalClassId) : students;
+    const evalTargetStudents = students.filter((s) => {
+      if (evalYearGroup && getStudentYearGroup(s) !== evalYearGroup) return false;
+      if (evalClassId && s.class_id !== evalClassId) return false;
+      return true;
+    });
     const filteredEvaluations =
       evalFilterStudentId === 'all'
         ? evaluations
@@ -684,18 +754,81 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                         className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
                       />
                     </div>
-                    <select
-                      value={qClassId}
-                      onChange={(e) => setQClassId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    >
-                      <option value="">All My Students</option>
-                      {classes.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                      <p className="text-[11px] font-semibold text-slate-700">Assign Quiz To</p>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: 'all', label: 'All Students' },
+                            { id: 'class', label: 'Class' },
+                            { id: 'year_group', label: 'Year Group' },
+                            { id: 'selected', label: 'Students' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setQAssignScope(opt.id)}
+                            className={`rounded-md border px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                              qAssignScope === opt.id
+                                ? 'border-blue-700 bg-blue-700 text-white'
+                                : 'border-slate-300 bg-white text-slate-700'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      {qAssignScope === 'class' && (
+                        <select
+                          value={qClassId}
+                          onChange={(e) => setQClassId(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                        >
+                          <option value="">Select Class…</option>
+                          {classes.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {qAssignScope === 'year_group' && (
+                        <select
+                          value={qYearGroup}
+                          onChange={(e) => setQYearGroup(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                        >
+                          <option value="">Select Year Group…</option>
+                          {yearGroupOptions.map((yg) => (
+                            <option key={yg} value={yg}>
+                              {yg}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {qAssignScope === 'selected' && (
+                        <div className="max-h-32 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 space-y-1">
+                          {students.map((st) => {
+                            const checked = qStudentIds.includes(st.id);
+                            return (
+                              <label key={st.id} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setQStudentIds((prev) =>
+                                      checked ? prev.filter((id) => id !== st.id) : [...prev, st.id],
+                                    )
+                                  }
+                                />
+                                <span className="truncate">{st.full_name}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                     <select
                       value={qTopicId}
                       onChange={(e) => setQTopicId(e.target.value)}
@@ -925,17 +1058,38 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {yearGroupOptions.length > 0 && (
+                    <select
+                      value={calcYearGroup}
+                      onChange={(e) => {
+                        setCalcYearGroup(e.target.value);
+                        setCalcClassId('');
+                      }}
+                      aria-label="Filter calculator by Year Group"
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold"
+                    >
+                      <option value="">All Year Groups</option>
+                      {yearGroupOptions.map((yg) => (
+                        <option key={yg} value={yg}>
+                          {yg}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <select
                     value={calcClassId}
                     onChange={(e) => setCalcClassId(e.target.value)}
+                    aria-label="Filter calculator by Class"
                     className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold"
                   >
-                    <option value="">All Students</option>
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
+                    <option value="">All Classes</option>
+                    {classes
+                      .filter((c) => !calcYearGroup || (c.year_group || '').trim() === calcYearGroup)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
                   </select>
                   <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700">
                     <span>Scale Out Of:</span>
@@ -1150,6 +1304,27 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                   />
                 </div>
 
+                {yearGroupOptions.length > 0 && (
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Filter Year Group</label>
+                    <select
+                      value={evalYearGroup}
+                      onChange={(e) => {
+                        setEvalYearGroup(e.target.value);
+                        setEvalClassId('');
+                      }}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    >
+                      <option value="">All Year Groups</option>
+                      {yearGroupOptions.map((yg) => (
+                        <option key={yg} value={yg}>
+                          {yg}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Filter Class</label>
                   <select
@@ -1157,12 +1332,14 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                     onChange={(e) => setEvalClassId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
-                    <option value="">All Students</option>
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
+                    <option value="">All Classes</option>
+                    {classes
+                      .filter((c) => !evalYearGroup || (c.year_group || '').trim() === evalYearGroup)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
                   </select>
                 </div>
               </div>
@@ -1878,16 +2055,29 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   }
 
   // --- TEACHER / ADMIN REPORTS OVERVIEW ---
-  const filteredRows = diagRows.filter(
+  const baseRows = diagRows.filter((r) => {
+    const stu = students.find((s) => s.id === r.student_id);
+    if (reportYearGroup !== 'all') {
+      const yg = stu ? getStudentYearGroup(stu) : '';
+      if (yg !== reportYearGroup) return false;
+    }
+    if (reportClassId !== 'all') {
+      const clsId = stu?.class_id || classes.find((c) => c.name === r.class_name)?.id;
+      if (clsId !== reportClassId) return false;
+    }
+    return true;
+  });
+
+  const filteredRows = baseRows.filter(
     (r) =>
       !reportSearch.trim() ||
       r.full_name.toLowerCase().includes(reportSearch.trim().toLowerCase()) ||
       (r.username || '').toLowerCase().includes(reportSearch.trim().toLowerCase()),
   );
-  const totalAttempts = diagRows.reduce((s, r) => s + r.attempts, 0);
-  const totalCorrect = diagRows.reduce((s, r) => s + r.correct_attempts, 0);
-  const quizRows = diagRows.filter((r) => r.quiz_avg_pct !== null);
-  const supportCount = diagRows.filter((r) => classifyStudent(r).key === 'support').length;
+  const totalAttempts = baseRows.reduce((s, r) => s + r.attempts, 0);
+  const totalCorrect = baseRows.reduce((s, r) => s + r.correct_attempts, 0);
+  const quizRows = baseRows.filter((r) => r.quiz_avg_pct !== null);
+  const supportCount = baseRows.filter((r) => classifyStudent(r).key === 'support').length;
 
   return (
     <div className="space-y-6">
@@ -1901,7 +2091,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
         <button
           type="button"
           onClick={() => {
-            const rows = diagRows.map((r) => ({
+            const rows = filteredRows.map((r) => ({
               Student: r.full_name,
               Username: r.username || '',
               Class: r.class_name || '',
@@ -1925,7 +2115,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Students</p>
-          <p className="mt-1 font-mono-num text-2xl font-bold text-slate-900">{diagRows.length}</p>
+          <p className="mt-1 font-mono-num text-2xl font-bold text-slate-900">{baseRows.length}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Online Accuracy</p>
@@ -1983,13 +2173,48 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
       <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-base font-bold text-slate-900">Student Diagnostics</h3>
-          <input
-            type="search"
-            placeholder="Search student…"
-            value={reportSearch}
-            onChange={(e) => setReportSearch(e.target.value)}
-            className="w-full sm:w-56 rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-          />
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            {yearGroupOptions.length > 0 && (
+              <select
+                value={reportYearGroup}
+                onChange={(e) => {
+                  setReportYearGroup(e.target.value);
+                  setReportClassId('all');
+                }}
+                aria-label="Filter reports by Year Group"
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+              >
+                <option value="all">All Year Groups</option>
+                {yearGroupOptions.map((yg) => (
+                  <option key={yg} value={yg}>
+                    {yg}
+                  </option>
+                ))}
+              </select>
+            )}
+            <select
+              value={reportClassId}
+              onChange={(e) => setReportClassId(e.target.value)}
+              aria-label="Filter reports by Class"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+            >
+              <option value="all">All Classes</option>
+              {classes
+                .filter((c) => reportYearGroup === 'all' || (c.year_group || '').trim() === reportYearGroup)
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+            </select>
+            <input
+              type="search"
+              placeholder="Search student…"
+              value={reportSearch}
+              onChange={(e) => setReportSearch(e.target.value)}
+              className="flex-1 min-w-[140px] sm:w-52 rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+            />
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">

@@ -36,11 +36,13 @@ import type {
   StandardsAssessmentQuestion,
   Subject,
   UserProfile,
+  YearGroupConfig,
 } from '../types';
 
 interface DataAnalysisViewProps {
   currentUser: UserProfile;
   classes: SchoolClass[];
+  yearGroups?: YearGroupConfig[];
   departments: Department[];
   subjects: Subject[];
   users: UserProfile[];
@@ -85,6 +87,7 @@ function getMasteryLabel(pct: number): { label: string; barCls: string; textCls:
 export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   currentUser,
   classes,
+  yearGroups = [],
   departments,
   subjects,
   users,
@@ -136,6 +139,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   const [entryStandardFilter, setEntryStandardFilter] = useState<string>('all');
   const [sidebarStandardFilter, setSidebarStandardFilter] = useState<string>('all');
   const [filterPaperId, setFilterPaperId] = useState<string>('all');
+  const [filterYearGroup, setFilterYearGroup] = useState('all');
   const [filterClassId, setFilterClassId] = useState('all');
   const [studentSearch, setStudentSearch] = useState('');
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc' | 'name'>('desc');
@@ -404,10 +408,38 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
     [activeAssessmentStandards, selectedStandards],
   );
 
+  const getStudentYearGroup = useCallback(
+    (st: UserProfile) => {
+      if (st.year_group?.trim()) return st.year_group.trim();
+      if (st.class_id) {
+        const cls = classes.find((c) => c.id === st.class_id);
+        if (cls?.year_group?.trim()) return cls.year_group.trim();
+      }
+      return '';
+    },
+    [classes],
+  );
+
+  const yearGroupOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const yg of yearGroups) {
+      if (yg.name?.trim()) names.add(yg.name.trim());
+    }
+    for (const c of classes) {
+      if (c.year_group?.trim()) names.add(c.year_group.trim());
+    }
+    for (const st of accessibleStudents) {
+      const yg = getStudentYearGroup(st);
+      if (yg) names.add(yg);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [accessibleStudents, classes, getStudentYearGroup, yearGroups]);
+
   // Students shown in mark entry and analytics
   const visibleStudents = useMemo(() => {
     const needle = studentSearch.trim().toLowerCase();
     return accessibleStudents.filter((st) => {
+      if (filterYearGroup !== 'all' && getStudentYearGroup(st) !== filterYearGroup) return false;
       const targetClass = filterClassId !== 'all' ? filterClassId : classId || 'all';
       if (targetClass !== 'all' && st.class_id !== targetClass) return false;
       if (needle && !st.full_name.toLowerCase().includes(needle) && !(st.username || '').toLowerCase().includes(needle)) {
@@ -415,7 +447,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       }
       return true;
     });
-  }, [accessibleStudents, classId, filterClassId, studentSearch]);
+  }, [accessibleStudents, classId, filterClassId, filterYearGroup, getStudentYearGroup, studentSearch]);
 
   const attachStandardFromDropdown = (qIdx: number, stdCode: string) => {
     const clean = stdCode.trim();
@@ -1698,17 +1730,37 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         ))}
                       </select>
                     )}
+                    {yearGroupOptions.length > 0 && (
+                      <select
+                        value={filterYearGroup}
+                        onChange={(e) => {
+                          setFilterYearGroup(e.target.value);
+                          setFilterClassId('all');
+                        }}
+                        aria-label="Filter by Year Group"
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="all">All Year Groups</option>
+                        {yearGroupOptions.map((yg) => (
+                          <option key={yg} value={yg}>
+                            {yg}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <select
                       value={filterClassId}
                       onChange={(e) => setFilterClassId(e.target.value)}
                       className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
                     >
                       <option value="all">All Classes</option>
-                      {classes.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
+                      {classes
+                        .filter((c) => filterYearGroup === 'all' || (c.year_group || '').trim() === filterYearGroup)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
                     </select>
                     <input
                       type="search"
@@ -1877,17 +1929,37 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         })}
                       </select>
                     )}
+                    {yearGroupOptions.length > 0 && (
+                      <select
+                        value={filterYearGroup}
+                        onChange={(e) => {
+                          setFilterYearGroup(e.target.value);
+                          setFilterClassId('all');
+                        }}
+                        aria-label="Filter by Year Group"
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="all">All Year Groups</option>
+                        {yearGroupOptions.map((yg) => (
+                          <option key={yg} value={yg}>
+                            {yg}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <select
                       value={filterClassId}
                       onChange={(e) => setFilterClassId(e.target.value)}
                       className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
                     >
                       <option value="all">All Classes</option>
-                      {classes.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
+                      {classes
+                        .filter((c) => filterYearGroup === 'all' || (c.year_group || '').trim() === filterYearGroup)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
                     </select>
                     <div className="relative flex-1 min-w-0 sm:flex-initial sm:min-w-[140px]">
                       <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />

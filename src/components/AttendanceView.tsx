@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Calendar, CheckCircle2, Clock, FileCheck2, UserCheck, XCircle } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import type { AttendanceRecord, AttendanceStatus, SchoolClass, UserProfile } from '../types';
+import type { AttendanceRecord, AttendanceStatus, SchoolClass, UserProfile, YearGroupConfig } from '../types';
 
 interface AttendanceViewProps {
   currentUser: UserProfile;
   classes: SchoolClass[];
+  yearGroups?: YearGroupConfig[];
   users: UserProfile[];
   realtimeTick: number;
   readOnly?: boolean;
@@ -38,6 +39,7 @@ const STATUS_META: Record<AttendanceStatus, { label: string; colorClass: string;
 export const AttendanceView: React.FC<AttendanceViewProps> = ({
   currentUser,
   classes,
+  yearGroups = [],
   users,
   realtimeTick,
   readOnly = false,
@@ -45,6 +47,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 }) => {
   const isStaff = ['owner', 'admin', 'teacher'].includes(currentUser.role);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 10));
+  const [selectedYearGroup, setSelectedYearGroup] = useState<string>('all');
   const [selectedClassId, setSelectedClassId] = useState<string>('all');
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [draftStatuses, setDraftStatuses] = useState<Record<string, { status: AttendanceStatus; note: string }>>({});
@@ -76,8 +79,34 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     loadAttendance();
   }, [loadAttendance, realtimeTick]);
 
+  const getStudentYearGroup = (u: UserProfile) => {
+    if (u.year_group?.trim()) return u.year_group.trim();
+    if (u.class_id) {
+      const cls = classes.find((c) => c.id === u.class_id);
+      if (cls?.year_group?.trim()) return cls.year_group.trim();
+    }
+    return '';
+  };
+
+  const yearGroupOptions = Array.from(
+    new Set([
+      ...yearGroups.map((y) => y.name?.trim()).filter(Boolean),
+      ...classes.map((c) => c.year_group?.trim()).filter(Boolean),
+      ...users
+        .filter((u) => u.role === 'student')
+        .map((u) => getStudentYearGroup(u))
+        .filter(Boolean),
+    ] as string[]),
+  ).sort((a, b) => a.localeCompare(b));
+
+  const filteredClasses =
+    selectedYearGroup === 'all'
+      ? classes
+      : classes.filter((c) => (c.year_group || '').trim() === selectedYearGroup);
+
   const students = users.filter((u) => {
     if (u.role !== 'student') return false;
+    if (selectedYearGroup !== 'all' && getStudentYearGroup(u) !== selectedYearGroup) return false;
     if (selectedClassId !== 'all' && u.class_id !== selectedClassId) return false;
     return true;
   });
@@ -128,10 +157,16 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     }
   };
 
-  const presentCount = records.filter((r) => r.status === 'present').length;
-  const lateCount = records.filter((r) => r.status === 'late').length;
-  const absentCount = records.filter((r) => r.status === 'absent').length;
-  const ratePct = records.length > 0 ? Math.round(((presentCount + lateCount) / records.length) * 100) : null;
+  const visibleRecords =
+    isStaff && selectedYearGroup !== 'all'
+      ? records.filter((r) => students.some((s) => s.id === r.student_id))
+      : records;
+
+  const presentCount = visibleRecords.filter((r) => r.status === 'present').length;
+  const lateCount = visibleRecords.filter((r) => r.status === 'late').length;
+  const absentCount = visibleRecords.filter((r) => r.status === 'absent').length;
+  const ratePct =
+    visibleRecords.length > 0 ? Math.round(((presentCount + lateCount) / visibleRecords.length) * 100) : null;
 
   return (
     <div className="space-y-6">
@@ -158,14 +193,41 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             </div>
           )}
 
+          {isStaff && yearGroupOptions.length > 0 && (
+            <select
+              value={selectedYearGroup}
+              onChange={(e) => {
+                const nextYg = e.target.value;
+                setSelectedYearGroup(nextYg);
+                if (
+                  nextYg !== 'all' &&
+                  selectedClassId !== 'all' &&
+                  (classes.find((c) => c.id === selectedClassId)?.year_group || '').trim() !== nextYg
+                ) {
+                  setSelectedClassId('all');
+                }
+              }}
+              aria-label="Filter by Year Group"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
+            >
+              <option value="all">All Year Groups</option>
+              {yearGroupOptions.map((yg) => (
+                <option key={yg} value={yg}>
+                  {yg}
+                </option>
+              ))}
+            </select>
+          )}
+
           {classes.length > 0 && (
             <select
               value={selectedClassId}
               onChange={(e) => setSelectedClassId(e.target.value)}
+              aria-label="Filter by Class"
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
             >
               <option value="all">All Classes</option>
-              {classes.map((c) => (
+              {filteredClasses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>

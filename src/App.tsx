@@ -7,6 +7,7 @@ import {
   BookOpen,
   Building2,
   Calendar,
+  CalendarDays,
   Camera,
   CheckSquare,
   ClipboardCheck,
@@ -47,6 +48,7 @@ import { SchoolAdminOwnerView } from './components/SchoolAdminOwnerView';
 import { StudentPracticeView } from './components/StudentPracticeView';
 import { TasksView } from './components/TasksView';
 import { UserAvatar } from './components/UserAvatar';
+import { WeeklyPlansView } from './components/WeeklyPlansView';
 import {
   apiRequest,
   connectRealtimeSocket,
@@ -86,6 +88,7 @@ type AppTab =
   | 'parent-progress'
   | 'classroom'
   | 'schedule'
+  | 'weekly-plans'
   | 'tasks'
   | 'schools'
   | 'questions'
@@ -131,6 +134,7 @@ function getTabsForRole(
         { id: 'teachers', label: 'Leadership & Staff', icon: <ShieldCheck className="h-4 w-4" /> },
         { id: 'classroom', label: 'Classes & Roster', icon: <Users className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
+        { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
         { id: 'tasks', label: 'Task Requests', icon: <ClipboardList className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
@@ -149,6 +153,7 @@ function getTabsForRole(
         { id: 'questions', label: 'Subjects & Bank', icon: <Layers className="h-4 w-4" /> },
         { id: 'quiz-maker', label: 'Quiz Maker', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
+        { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
         { id: 'tasks', label: 'Task Requests', icon: <ClipboardList className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
@@ -175,6 +180,7 @@ function getTabsForRole(
         { id: 'questions', label: 'Topics & Bank', icon: <Layers className="h-4 w-4" /> },
         { id: 'quiz-maker', label: 'Quiz Maker', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
+        { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
         { id: 'tasks', label: 'My Tasks', icon: <ClipboardList className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
@@ -193,6 +199,7 @@ function getTabsForRole(
         { id: 'challenges', label: '1v1 & Crossword', icon: <Swords className="h-4 w-4" /> },
         { id: 'games', label: 'Game Arcade', icon: <Gamepad2 className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
+        { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
         { id: 'materials', label: 'Lessons & Files', icon: <FolderOpen className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'parent-progress', label: 'My Progress', icon: <BarChart3 className="h-4 w-4" /> },
@@ -204,6 +211,7 @@ function getTabsForRole(
     case 'parent':
       return [
         { id: 'parent-progress', label: 'Child Progress', icon: <BarChart3 className="h-4 w-4" /> },
+        { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
@@ -535,6 +543,10 @@ export default function App() {
         if (currentUser.role === 'student') {
           notify('Quizzes updated by your teacher.', 'info');
         }
+      } else if (ev.type === 'weekly_plans:updated') {
+        if (currentUser.role === 'student' || currentUser.role === 'parent') {
+          notify('Weekly plans updated by a teacher.', 'info');
+        }
       } else if (ev.type === 'arcade:updated' && ev.payload?.challenge) {
         const ch = ev.payload.challenge;
         if (ch.status === 'pending' && ch.opponent_id === currentUser.id) {
@@ -786,6 +798,20 @@ export default function App() {
             onNotify={notify}
           />
         );
+      case 'weekly-plans':
+        return (
+          <WeeklyPlansView
+            currentUser={effectiveUser}
+            classes={classes}
+            yearGroups={yearGroups}
+            departments={departments}
+            subjects={subjects}
+            users={users}
+            realtimeTick={realtimeTick}
+            readOnly={isReadOnlyStaffView}
+            onNotify={notify}
+          />
+        );
       case 'tasks':
         return (
           <TasksView
@@ -804,6 +830,7 @@ export default function App() {
           <AttendanceView
             currentUser={effectiveUser}
             classes={classes}
+            yearGroups={yearGroups}
             users={users}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
@@ -917,6 +944,7 @@ export default function App() {
               mode={resolvedActiveTab}
               currentUser={effectiveUser}
               classes={classes}
+              yearGroups={yearGroups}
               departments={departments}
               subjects={subjects}
               topics={topics}
@@ -931,6 +959,7 @@ export default function App() {
           <DataAnalysisView
             currentUser={effectiveUser}
             classes={classes}
+            yearGroups={yearGroups}
             departments={departments}
             subjects={subjects}
             users={users}

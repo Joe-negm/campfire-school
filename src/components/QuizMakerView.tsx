@@ -32,6 +32,7 @@ import {
   MatchQuestionPlayer,
 } from './MatchQuestionPlayer';
 import type {
+  AssignmentScope,
   Department,
   MatchPair,
   MathQuestion,
@@ -338,13 +339,40 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
     return topics.filter((t) => allowedSubIds.has(t.subject_id));
   }, [currentUser, departments, isLeader, subjects, topics, users]);
 
+  const schoolStudents = useMemo(() => {
+    return users
+      .filter((u) => {
+        if (u.role !== 'student') return false;
+        if (currentUser.role === 'owner') return true;
+        return (u.school_id ?? null) === (currentUser.school_id ?? null);
+      })
+      .sort((a, b) => a.full_name.localeCompare(b.full_name));
+  }, [currentUser.role, currentUser.school_id, users]);
+
+  const availableYearGroups = useMemo(() => {
+    const names = new Set<string>();
+    for (const yg of yearGroups) {
+      if (yg.name?.trim()) names.add(yg.name.trim());
+    }
+    for (const c of classes) {
+      if (c.year_group?.trim()) names.add(c.year_group.trim());
+    }
+    for (const st of schoolStudents) {
+      if (st.year_group?.trim()) names.add(st.year_group.trim());
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [classes, schoolStudents, yearGroups]);
+
   const [selectedQuizId, setSelectedQuizId] = useState<string | null>(null);
   const [teacherSubTab, setTeacherSubTab] = useState<'builder' | 'submissions'>('builder');
   const [qTitle, setQTitle] = useState('');
   const [qDesc, setQDesc] = useState('');
   const [qDate, setQDate] = useState(new Date().toISOString().slice(0, 10));
+  const [qAssignmentScope, setQAssignmentScope] = useState<AssignmentScope>('all');
   const [qClassId, setQClassId] = useState('');
   const [qYearGroup, setQYearGroup] = useState('');
+  const [qStudentIds, setQStudentIds] = useState<string[]>([]);
+  const [studentPickerSearch, setStudentPickerSearch] = useState('');
   const [qTopicId, setQTopicId] = useState('');
   const [qTimeLimit, setQTimeLimit] = useState('15');
   const [qHasTimer, setQHasTimer] = useState(false);
@@ -365,14 +393,17 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
 
   const loadQuizIntoEditor = useCallback((quiz: Quiz | null) => {
     setConfirmDeleteQuizId(null);
+    setStudentPickerSearch('');
     if (!quiz) {
       setSelectedQuizId(null);
       setTeacherSubTab('builder');
       setQTitle('');
       setQDesc('');
       setQDate(new Date().toISOString().slice(0, 10));
+      setQAssignmentScope('all');
       setQClassId('');
       setQYearGroup('');
+      setQStudentIds([]);
       setQTopicId('');
       setQHasTimer(false);
       setQTimeLimit('15');
@@ -382,12 +413,23 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
       setDraftQuestions([makeEmptyQuestion('mcq')]);
       return;
     }
+    const inferredScope: AssignmentScope =
+      quiz.assignment_scope ||
+      (quiz.student_ids && quiz.student_ids.length > 0
+        ? 'selected'
+        : quiz.class_id
+          ? 'class'
+          : quiz.target_year_group
+            ? 'year_group'
+            : 'all');
     setSelectedQuizId(quiz.id);
     setQTitle(quiz.title);
     setQDesc(quiz.description || '');
     setQDate(quiz.quiz_date || new Date().toISOString().slice(0, 10));
+    setQAssignmentScope(inferredScope);
     setQClassId(quiz.class_id || '');
     setQYearGroup(quiz.target_year_group || '');
+    setQStudentIds(Array.isArray(quiz.student_ids) ? quiz.student_ids : []);
     setQTopicId(quiz.topic_id || '');
     const hasTimer = Boolean(quiz.time_limit_min && quiz.time_limit_min > 0);
     setQHasTimer(hasTimer);
@@ -1162,14 +1204,29 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
       resolvedTimeLimit = Math.round(parsedMin);
     }
 
+    if (qAssignmentScope === 'class' && !qClassId) {
+      onNotify('Select a target class for this quiz.', 'error');
+      return;
+    }
+    if (qAssignmentScope === 'year_group' && !qYearGroup) {
+      onNotify('Select a target year group for this quiz.', 'error');
+      return;
+    }
+    if (qAssignmentScope === 'selected' && qStudentIds.length === 0) {
+      onNotify('Select at least 1 student for this quiz.', 'error');
+      return;
+    }
+
     setSavingQuiz(true);
     try {
       const payload = {
         title: qTitle.trim(),
         description: qDesc.trim(),
         quiz_date: qDate,
-        class_id: qClassId || null,
-        target_year_group: qYearGroup || null,
+        assignment_scope: qAssignmentScope,
+        class_id: qAssignmentScope === 'class' ? qClassId || null : null,
+        target_year_group: qAssignmentScope === 'year_group' ? qYearGroup || null : null,
+        student_ids: qAssignmentScope === 'selected' ? qStudentIds : [],
         topic_id: qTopicId || null,
         time_limit_min: resolvedTimeLimit,
         anti_cheat_enabled: qAntiCheat,
@@ -1330,6 +1387,11 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         {qCount > 0 ? (qz.time_limit_min ? ` · ⏱ ${qz.time_limit_min}m` : ' · Untimed') : ''}
                         {subCount > 0 ? ` · ${subCount} submitted` : ''}
                       </p>
+                      {qz.target_label && (
+                        <p className="mt-1 text-[11px] font-semibold text-teal-800">
+                          Assigned: {qz.target_label}
+                        </p>
+                      )}
                     </button>
                   );
                 })}
@@ -1672,37 +1734,168 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     </div>
                   </div>
                 )}
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Target Class</label>
-                  <select
-                    disabled={!canEditQuiz}
-                    value={qClassId}
-                    onChange={(e) => setQClassId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
-                  >
-                    <option value="">All My Students</option>
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
+                <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-slate-800">
+                      Assign Quiz To
+                    </label>
+                    <span className="text-[11px] font-medium text-slate-500">
+                      Choose All Students, Class, Year Group, or individual Students
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                    {(
+                      [
+                        { id: 'all', label: 'All Students' },
+                        { id: 'class', label: 'Specific Class' },
+                        { id: 'year_group', label: 'Year Group' },
+                        { id: 'selected', label: 'Selected Students' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={!canEditQuiz}
+                        onClick={() => setQAssignmentScope(opt.id)}
+                        className={`rounded-xl border px-2.5 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
+                          qAssignmentScope === opt.id
+                            ? 'border-teal-600 bg-teal-600 text-white'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
                     ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Target Year Group</label>
-                  <select
-                    disabled={!canEditQuiz}
-                    value={qYearGroup}
-                    onChange={(e) => setQYearGroup(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
-                  >
-                    <option value="">All Year Groups</option>
-                    {yearGroups.map((yg) => (
-                      <option key={yg.id} value={yg.name}>
-                        {yg.name}
-                      </option>
-                    ))}
-                  </select>
+                  </div>
+
+                  {qAssignmentScope === 'class' && (
+                    <div>
+                      <select
+                        disabled={!canEditQuiz}
+                        value={qClassId}
+                        onChange={(e) => setQClassId(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-50"
+                      >
+                        <option value="">Select Class…</option>
+                        {classes.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                            {c.year_group ? ` (${c.year_group})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {qAssignmentScope === 'year_group' && (
+                    <div>
+                      <select
+                        disabled={!canEditQuiz}
+                        value={qYearGroup}
+                        onChange={(e) => setQYearGroup(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-50"
+                      >
+                        <option value="">Select Year Group…</option>
+                        {availableYearGroups.map((yg) => (
+                          <option key={yg} value={yg}>
+                            {yg}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {qAssignmentScope === 'selected' && (
+                    <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <input
+                          type="search"
+                          disabled={!canEditQuiz}
+                          placeholder="Search student by name, class, or year…"
+                          value={studentPickerSearch}
+                          onChange={(e) => setStudentPickerSearch(e.target.value)}
+                          className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                        />
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-semibold text-teal-800">
+                            {qStudentIds.length} selected
+                          </span>
+                          {canEditQuiz && schoolStudents.length > 0 && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setQStudentIds(schoolStudents.map((s) => s.id))}
+                                className="rounded border border-slate-200 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                              >
+                                Select All
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setQStudentIds([])}
+                                className="rounded border border-slate-200 px-2 py-1 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid max-h-44 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                        {schoolStudents
+                          .filter((st) => {
+                            const needle = studentPickerSearch.trim().toLowerCase();
+                            if (!needle) return true;
+                            const clsName = classes.find((c) => c.id === st.class_id)?.name || '';
+                            return (
+                              st.full_name.toLowerCase().includes(needle) ||
+                              (st.username || '').toLowerCase().includes(needle) ||
+                              clsName.toLowerCase().includes(needle) ||
+                              (st.year_group || '').toLowerCase().includes(needle)
+                            );
+                          })
+                          .map((st) => {
+                            const checked = qStudentIds.includes(st.id);
+                            const cls = classes.find((c) => c.id === st.class_id);
+                            const yg = st.year_group || cls?.year_group || '';
+                            return (
+                              <label
+                                key={st.id}
+                                className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                                  checked
+                                    ? 'border-teal-500 bg-teal-50 text-teal-950'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={!canEditQuiz}
+                                  checked={checked}
+                                  onChange={() =>
+                                    setQStudentIds((prev) =>
+                                      checked ? prev.filter((id) => id !== st.id) : [...prev, st.id],
+                                    )
+                                  }
+                                  className="h-3.5 w-3.5 accent-teal-600"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate font-semibold">{st.full_name}</p>
+                                  {(cls?.name || yg) && (
+                                    <p className="truncate text-[10px] text-slate-500">
+                                      {[cls?.name, yg].filter(Boolean).join(' · ')}
+                                    </p>
+                                  )}
+                                </div>
+                              </label>
+                            );
+                          })}
+                        {schoolStudents.length === 0 && (
+                          <p className="col-span-2 py-3 text-center text-xs text-slate-500">
+                            No students registered in this school yet.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Subject &amp; Topic</label>

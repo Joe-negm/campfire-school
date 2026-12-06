@@ -129,11 +129,16 @@ export interface MathQuestion {
   created_at: string;
 }
 
+export type AssignmentScope = 'all' | 'class' | 'year_group' | 'selected';
+
 export interface QuestionAssignment {
   id: string;
   question_id: string;
   teacher_id: string;
-  scope: 'all' | 'selected';
+  scope: AssignmentScope;
+  class_id?: string | null;
+  class_name?: string;
+  year_group?: string | null;
   student_ids: string[];
   assigned_at: string;
   updated_at: string;
@@ -270,9 +275,12 @@ export interface Quiz {
   description?: string;
   max_mark: number;
   quiz_date: string;
+  assignment_scope?: AssignmentScope;
   class_id?: string | null;
   class_name?: string;
   target_year_group?: string | null;
+  student_ids?: string[];
+  target_label?: string;
   topic_id?: string | null;
   topic_name?: string;
   published?: boolean;
@@ -708,3 +716,36 @@ export interface StudentFullReport {
     }>;
   };
 }
+
+export interface WeeklyPlanDayEntry {
+  day: string;
+  focus: string;
+  activities: string;
+  homework?: string;
+}
+
+export interface WeeklyPlan {
+  id: string;
+  school_id?: string | null;
+  teacher_id: string;
+  teacher_name?: string;
+  title: string;
+  week_start: string;
+  week_end: string;
+  subject_id?: string | null;
+  subject_name?: string;
+  assignment_scope: AssignmentScope;
+  class_id?: string | null;
+  class_name?: string;
+  target_year_group?: string | null;
+  student_ids?: string[];
+  target_label?: string;
+  matched_child_names?: string[];
+  summary?: string;
+  days: WeeklyPlanDayEntry[];
+  share_with_students: boolean;
+  share_with_parents: boolean;
+  created_at: string;
+  updated_at: string;
+}
+

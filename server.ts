@@ -587,13 +587,23 @@ function canStudentAccessQuestion(
 
   const hasExplicitGrant = db.question_assignments.some((a) => {
     if (a.question_id !== question.id) return false;
+    const assigningActor = db.users.find((u) => u.id === a.teacher_id);
+    const actorCanReachStudent =
+      tIds.has(a.teacher_id) ||
+      Boolean(assigningActor && canAccessStudent(assigningActor, student));
+    if (!actorCanReachStudent) return false;
+
     if (a.scope === 'selected') {
       return a.student_ids.includes(student.id);
     }
+    if (a.scope === 'class') {
+      return Boolean(a.class_id && student.class_id === a.class_id);
+    }
+    if (a.scope === 'year_group') {
+      return Boolean(a.year_group && matchesStudentYearGroup(student, a.year_group));
+    }
     if (a.scope === 'all') {
-      if (tIds.has(a.teacher_id)) return true;
-      const assigningTeacher = db.users.find((u) => u.id === a.teacher_id);
-      return Boolean(assigningTeacher && canAccessStudent(assigningTeacher, student));
+      return true;
     }
     return false;
   });
@@ -602,16 +612,16 @@ function canStudentAccessQuestion(
     return true;
   }
 
-  // Built-in, Owner-created, and Admin-created questions remain visible to teachers only until a teacher assigns them.
+  // Built-in, Owner-created, and Admin-created questions remain visible to teachers only until assigned.
   if (!question.created_by || creator?.role === 'owner' || creator?.role === 'admin') {
     return false;
   }
 
-  // If the authoring teacher explicitly restricted this question to selected students, do not leak it to unselected students.
+  // If the authoring teacher explicitly scoped this question (selected/class/year_group), do not leak it outside that target.
   const creatorAssignment = db.question_assignments.find(
     (a) => a.question_id === question.id && a.teacher_id === question.created_by,
   );
-  if (creatorAssignment?.scope === 'selected') {
+  if (creatorAssignment && creatorAssignment.scope !== 'all') {
     return false;
   }
 
@@ -620,7 +630,16 @@ function canStudentAccessQuestion(
 
 function canStudentAccessQuiz(
   student: StoredUser,
-  quiz: { teacher_id: string; school_id?: string | null; class_id?: string | null; target_year_group?: string | null; published?: boolean; questions?: unknown[] },
+  quiz: {
+    teacher_id: string;
+    school_id?: string | null;
+    assignment_scope?: 'all' | 'class' | 'year_group' | 'selected';
+    class_id?: string | null;
+    target_year_group?: string | null;
+    student_ids?: string[];
+    published?: boolean;
+    questions?: unknown[];
+  },
 ): boolean {
   if (!quiz.published || !Array.isArray(quiz.questions) || quiz.questions.length === 0) {
     return false;
@@ -630,6 +649,14 @@ function canStudentAccessQuiz(
   }
   if (quiz.class_id && quiz.class_id !== student.class_id) {
     return false;
+  }
+  const hasSelectedList =
+    quiz.assignment_scope === 'selected' ||
+    (Array.isArray(quiz.student_ids) && quiz.student_ids.length > 0);
+  if (hasSelectedList) {
+    if (!Array.isArray(quiz.student_ids) || !quiz.student_ids.includes(student.id)) {
+      return false;
+    }
   }
   const db = getDb();
   const creator = db.users.find((u) => u.id === quiz.teacher_id);
@@ -643,6 +670,9 @@ function canStudentAccessQuiz(
   if (creator.role === 'owner') return true;
   if (creator.role === 'admin') {
     return isSameSchool(quizSchoolId, student.school_id);
+  }
+  if (hasSelectedList && quiz.student_ids?.includes(student.id)) {
+    return canAccessStudent(creator, student);
   }
   return false;
 }
@@ -1301,7 +1331,12 @@ async function startServer(): Promise<void> {
         return Boolean(t && isSameSchool(actor.school_id, t.school_id));
       });
     }
-    return list;
+    return list.map((a) => ({
+      ...a,
+      class_name: a.class_id
+        ? db.classes.find((c) => c.id === a.class_id)?.name || undefined
+        : undefined,
+    }));
   }
 
   function getScopedTasks(actor: StoredUser) {
@@ -1368,7 +1403,6 @@ async function startServer(): Promise<void> {
   app.get('/api/workspace/bootstrap', requireAuth, (req: AuthedRequest, res: Response) => {
     const actor = req.authUser!;
     const leader = req.realAuthUser || actor;
-    const isTeacher = actor.role === 'teacher';
     const isStaff = actor.role !== 'student' && actor.role !== 'parent';
     res.json({
       schools: getScopedSchools(actor),
@@ -1380,7 +1414,7 @@ async function startServer(): Promise<void> {
       topics: getScopedTopics(actor),
       questions: getScopedQuestions(actor),
       unread_count: getUnreadMessageCount(actor),
-      question_assignments: isTeacher ? getScopedQuestionAssignments(actor) : [],
+      question_assignments: isStaff ? getScopedQuestionAssignments(actor) : [],
       staff: getScopedSupervisedStaff(leader),
       tasks: isStaff ? getScopedTasks(actor) : [],
       presence_users: getScopedPresenceUsers(actor),
@@ -3481,6 +3515,42 @@ async function startServer(): Promise<void> {
     res.json({ topic });
   });
 
+  const updateTopicHandler = (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const topic = db.topics.find((t) => t.id === req.params.id);
+    if (!topic) {
+      res.status(404).json({ error: 'Topic not found.' });
+      return;
+    }
+    if (actor.role === 'teacher' && !getTeacherSubjectIds(actor).has(topic.subject_id)) {
+      res.status(403).json({ error: 'You can only edit topics within your assigned subjects.' });
+      return;
+    }
+    const nextName = req.body?.name !== undefined ? String(req.body.name || '').trim() : topic.name;
+    if (!nextName) {
+      res.status(400).json({ error: 'Topic name cannot be empty.' });
+      return;
+    }
+    topic.name = nextName.slice(0, 120);
+    if (req.body?.icon !== undefined) {
+      const nextIcon = String(req.body.icon || '').trim();
+      if (nextIcon) topic.icon = nextIcon.slice(0, 12);
+    }
+    if (req.body?.stage_group !== undefined) {
+      topic.stage_group = String(req.body.stage_group || '').trim().slice(0, 120);
+    }
+    if (req.body?.description !== undefined) {
+      topic.description = String(req.body.description || '').trim().slice(0, 400);
+    }
+    saveDb();
+    broadcastEvent('questions:updated', { topic_id: topic.id });
+    res.json({ topic });
+  };
+
+  app.patch('/api/topics/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), updateTopicHandler);
+  app.put('/api/topics/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), updateTopicHandler);
+
   app.delete('/api/topics/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
@@ -3505,6 +3575,7 @@ async function startServer(): Promise<void> {
       if (qz.topic_id === req.params.id) qz.topic_id = null;
     }
     saveDb();
+    broadcastEvent('questions:updated', { topic_id: req.params.id });
     res.json({ ok: true });
   });
 
@@ -3516,7 +3587,7 @@ async function startServer(): Promise<void> {
     res.json({ assignments: getScopedQuestionAssignments(req.authUser!) });
   });
 
-  app.put('/api/questions/:id/assign', requireAuth, requireRole('teacher'), (req: AuthedRequest, res: Response) => {
+  app.put('/api/questions/:id/assign', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
     const question = db.questions.find((q) => q.id === req.params.id);
@@ -3525,16 +3596,16 @@ async function startServer(): Promise<void> {
       return;
     }
     const qCreator = question.created_by ? db.users.find((u) => u.id === question.created_by) : null;
-    if (qCreator && qCreator.role !== 'owner' && !isSameSchool(actor.school_id, qCreator.school_id)) {
+    if (actor.role !== 'owner' && qCreator && qCreator.role !== 'owner' && !isSameSchool(actor.school_id, qCreator.school_id)) {
       res.status(403).json({ error: 'You can only assign questions within your school.' });
       return;
     }
-    if (!canTeacherAccessTopic(actor, question.topic_id)) {
+    if (actor.role === 'teacher' && !canTeacherAccessTopic(actor, question.topic_id)) {
       res.status(403).json({ error: 'You can only assign questions within your assigned subjects.' });
       return;
     }
     const scope = String(req.body?.scope || 'none');
-    if (!['none', 'all', 'selected'].includes(scope)) {
+    if (!['none', 'all', 'class', 'year_group', 'selected'].includes(scope)) {
       res.status(400).json({ error: 'Invalid assignment scope.' });
       return;
     }
@@ -3548,44 +3619,84 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const rawStudentIds = Array.isArray(req.body?.student_ids)
+    let validClassId: string | null = null;
+    let validClassName: string | undefined;
+    if (scope === 'class') {
+      const requestedClassId = String(req.body?.class_id || '').trim();
+      const cls = db.classes.find((c) => c.id === requestedClassId);
+      if (!cls) {
+        res.status(400).json({ error: 'Select a valid class to assign this question.' });
+        return;
+      }
+      if (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id)) {
+        res.status(403).json({ error: 'Selected class does not belong to your school.' });
+        return;
+      }
+      if (actor.role === 'teacher' && !getTeacherClassIds(actor).has(cls.id)) {
+        res.status(403).json({ error: 'Teachers can only assign questions to their own classes.' });
+        return;
+      }
+      validClassId = cls.id;
+      validClassName = cls.name;
+    }
+
+    let validYearGroup: string | null = null;
+    if (scope === 'year_group') {
+      const requestedYg = String(req.body?.year_group || '').trim();
+      if (!requestedYg) {
+        res.status(400).json({ error: 'Select a Year Group to assign this question.' });
+        return;
+      }
+      validYearGroup = requestedYg;
+    }
+
+    const rawStudentIds: string[] = Array.isArray(req.body?.student_ids)
       ? req.body.student_ids.map((x: unknown) => String(x)).filter(Boolean)
       : [];
-    const validStudentIds = rawStudentIds.filter((sid: string) => {
-      const st = db.users.find((u) => u.id === sid && u.role === 'student');
-      return Boolean(st && canAccessStudent(actor, st));
-    });
+    const validStudentIds: string[] = Array.from(
+      new Set<string>(
+        rawStudentIds.filter((sid: string) => {
+          const st = db.users.find((u) => u.id === sid && u.role === 'student');
+          return Boolean(st && canAccessStudent(actor, st));
+        }),
+      ),
+    );
     if (scope === 'selected' && validStudentIds.length === 0) {
-      res.status(400).json({ error: 'Select at least one student, or choose All Students / Unassigned.' });
+      res.status(400).json({ error: 'Select at least one student, or choose Class / Year Group / All Students.' });
       return;
     }
 
     const now = new Date().toISOString();
+    const typedScope = scope as 'all' | 'class' | 'year_group' | 'selected';
     const existing = db.question_assignments.find(
       (a) => a.question_id === question.id && a.teacher_id === actor.id,
     );
     if (existing) {
-      existing.scope = scope as 'all' | 'selected';
-      existing.student_ids = scope === 'selected' ? validStudentIds : [];
+      existing.scope = typedScope;
+      existing.class_id = typedScope === 'class' ? validClassId : null;
+      existing.year_group = typedScope === 'year_group' ? validYearGroup : null;
+      existing.student_ids = typedScope === 'selected' ? validStudentIds : [];
       existing.updated_at = now;
       saveDb();
       broadcastEvent('questions:updated', { question_id: question.id });
-      res.json({ assignment: existing });
+      res.json({ assignment: { ...existing, class_name: validClassName } });
       return;
     }
     const created = {
       id: `qa-${crypto.randomUUID()}`,
       question_id: question.id,
       teacher_id: actor.id,
-      scope: scope as 'all' | 'selected',
-      student_ids: scope === 'selected' ? validStudentIds : [],
+      scope: typedScope,
+      class_id: typedScope === 'class' ? validClassId : null,
+      year_group: typedScope === 'year_group' ? validYearGroup : null,
+      student_ids: typedScope === 'selected' ? validStudentIds : [],
       assigned_at: now,
       updated_at: now,
     };
     db.question_assignments.push(created);
     saveDb();
     broadcastEvent('questions:updated', { question_id: question.id });
-    res.json({ assignment: created });
+    res.json({ assignment: { ...created, class_name: validClassName } });
   });
 
   app.post('/api/questions', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -3891,6 +4002,193 @@ async function startServer(): Promise<void> {
       },
     });
   });
+
+  const editPublishedQuestionHandler = (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const q = db.questions.find((x) => x.id === req.params.id);
+    if (!q) {
+      res.status(404).json({ error: 'Question not found.' });
+      return;
+    }
+    const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
+    if (actor.role !== 'owner') {
+      if (!q.created_by || creator?.role === 'owner') {
+        res.status(403).json({ error: 'Only the Platform Owner can edit Owner/global bank questions.' });
+        return;
+      }
+      if (creator && !isSameSchool(actor.school_id, creator.school_id)) {
+        res.status(403).json({ error: 'You can only edit questions within your school.' });
+        return;
+      }
+    }
+    if (actor.role === 'teacher') {
+      const supervised = getSupervisedStaffIds(actor);
+      const isAuthorOrSupervisor = q.created_by === actor.id || (q.created_by ? supervised.has(q.created_by) : false);
+      if (!isAuthorOrSupervisor) {
+        res.status(403).json({ error: 'You can only edit questions you created (or supervised staff questions).' });
+        return;
+      }
+    }
+
+    const nextTitle = req.body?.title !== undefined ? String(req.body.title || '').trim() : q.title;
+    const nextTopicId = req.body?.topic_id !== undefined ? String(req.body.topic_id || '').trim() : q.topic_id;
+    const nextStage = req.body?.stage !== undefined ? String(req.body.stage || '').trim() : q.stage;
+    const nextImageUrl =
+      req.body?.image_url !== undefined ? String(req.body.image_url || '').trim() : q.image_url;
+    const nextAudioUrl =
+      req.body?.audio_url !== undefined
+        ? req.body.audio_url
+          ? String(req.body.audio_url).trim()
+          : null
+        : q.audio_url ?? null;
+    const nextAudioName =
+      req.body?.audio_name !== undefined
+        ? req.body.audio_name
+          ? String(req.body.audio_name).trim()
+          : null
+        : q.audio_name ?? null;
+    const nextPoints =
+      req.body?.points !== undefined ? Math.max(1, Math.min(500, Number(req.body.points) || 10)) : q.points;
+    const nextWidthCm =
+      req.body?.image_width_cm !== undefined
+        ? req.body.image_width_cm && Number(req.body.image_width_cm) > 0
+          ? Number(req.body.image_width_cm)
+          : null
+        : q.image_width_cm;
+
+    const topic = db.topics.find((t) => t.id === nextTopicId);
+    if (!topic) {
+      res.status(404).json({ error: 'Selected topic was not found.' });
+      return;
+    }
+    if (actor.role === 'teacher' && !getTeacherSubjectIds(actor).has(topic.subject_id)) {
+      res.status(403).json({ error: 'Teachers can only assign questions to topics in their assigned subjects.' });
+      return;
+    }
+    if (nextAudioUrl && !canActorAttachAudio(actor, nextTopicId)) {
+      res.status(403).json({ error: 'Listening audio exercises can only be added by English teachers, Admins, or Owners.' });
+      return;
+    }
+
+    const rawAnswerMode = req.body?.answer_mode !== undefined ? String(req.body.answer_mode || 'short') : (q.answer_mode || 'short');
+    const answerMode: 'short' | 'explanation' | 'mcq' | 'match' =
+      rawAnswerMode === 'explanation'
+        ? 'explanation'
+        : rawAnswerMode === 'mcq'
+          ? 'mcq'
+          : rawAnswerMode === 'match'
+            ? 'match'
+            : 'short';
+
+    const rawMcqOptions: string[] =
+      req.body?.mcq_options !== undefined
+        ? Array.isArray(req.body.mcq_options)
+          ? req.body.mcq_options.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+          : []
+        : q.mcq_options || [];
+
+    const incomingGroups =
+      req.body?.answer_groups !== undefined
+        ? sanitizeAnswerGroupsInput(req.body.answer_groups)
+        : q.answer_groups;
+
+    let sanitizedMatchPairs: Array<{ left: string; right: string }> | undefined;
+    if (answerMode === 'match') {
+      const pairsSource = req.body?.match_pairs !== undefined ? req.body.match_pairs : q.match_pairs;
+      const checked = sanitizeMatchPairsInput(pairsSource);
+      if (!checked.ok) {
+        res.status(400).json({ error: checked.error });
+        return;
+      }
+      sanitizedMatchPairs = checked.pairs;
+    }
+
+    if (!nextTitle || (answerMode !== 'match' && incomingGroups.length === 0)) {
+      res.status(400).json({ error: 'Title and at least one answer are required.' });
+      return;
+    }
+    if (answerMode === 'short' && !nextImageUrl && !nextAudioUrl) {
+      res.status(400).json({ error: 'Short-answer visual questions require an image or listening audio file (or choose Multiple Choice / Match / Explanation).' });
+      return;
+    }
+
+    let dedupedMcqOptions: string[] | undefined;
+    if (answerMode === 'mcq') {
+      dedupedMcqOptions = Array.from(new Set(rawMcqOptions));
+      if (dedupedMcqOptions.length < 2) {
+        res.status(400).json({ error: 'Multiple choice (MCQ) questions require at least 2 distinct options.' });
+        return;
+      }
+      const correctOpt = String(incomingGroups[0]?.values?.[0] || '').trim();
+      if (!dedupedMcqOptions.some((opt) => opt.toLowerCase() === correctOpt.toLowerCase())) {
+        res.status(400).json({ error: 'Select which multiple choice option is the correct answer.' });
+        return;
+      }
+    }
+
+    const normalizedGroups =
+      answerMode === 'match' && sanitizedMatchPairs
+        ? sanitizedMatchPairs.map((p) => ({ values: [p.right] }))
+        : answerMode === 'mcq'
+          ? [{ values: [String(incomingGroups[0]?.values?.[0] || '').trim()] }]
+          : incomingGroups;
+
+    if (req.body?.standards !== undefined) {
+      const normalizedStandards = normalizeStandardsList(req.body.standards);
+      if (normalizedStandards.length > 0) {
+        q.standards = normalizedStandards;
+      } else {
+        delete q.standards;
+      }
+    }
+    if (req.body?.target_year_group !== undefined) {
+      const rawYg = String(req.body.target_year_group || '').trim();
+      q.target_year_group = rawYg && rawYg.toLowerCase() !== 'all' ? rawYg : null;
+    }
+
+    q.title = nextTitle;
+    q.topic_id = nextTopicId;
+    q.stage = nextStage || q.stage;
+    q.image_url = nextImageUrl;
+    q.audio_url = nextAudioUrl;
+    q.audio_name = nextAudioUrl ? nextAudioName : null;
+    q.points = nextPoints;
+    q.image_width_cm = nextWidthCm;
+    q.answer_mode = answerMode;
+    q.answer_groups = normalizedGroups;
+    q.require_multi = answerMode !== 'match' && normalizedGroups.length > 1;
+    if (dedupedMcqOptions) {
+      q.mcq_options = dedupedMcqOptions;
+    } else {
+      delete q.mcq_options;
+    }
+    if (sanitizedMatchPairs) {
+      q.match_pairs = sanitizedMatchPairs;
+    } else {
+      delete q.match_pairs;
+    }
+
+    saveDb();
+    broadcastEvent('questions:updated', { question_id: q.id });
+    const slotPrompts = extractSlotPrompts(q.answer_groups);
+    res.json({
+      question: {
+        ...q,
+        slot_count: q.answer_groups.length,
+        ...(slotPrompts ? { slot_prompts: slotPrompts } : {}),
+        ...(sanitizedMatchPairs
+          ? {
+              match_left_items: sanitizedMatchPairs.map((p) => p.left),
+              match_right_items: shuffleStrings(sanitizedMatchPairs.map((p) => p.right)),
+            }
+          : {}),
+      },
+    });
+  };
+
+  app.put('/api/questions/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), editPublishedQuestionHandler);
+  app.patch('/api/questions/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), editPublishedQuestionHandler);
 
   app.patch('/api/questions/:id/scale', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
@@ -4954,6 +5252,114 @@ async function startServer(): Promise<void> {
     };
   }
 
+  function resolveQuizAssignmentInput(
+    actor: StoredUser,
+    body: Record<string, unknown>,
+    existing?: {
+      assignment_scope?: 'all' | 'class' | 'year_group' | 'selected';
+      class_id?: string | null;
+      target_year_group?: string | null;
+      student_ids?: string[];
+    },
+  ):
+    | {
+        ok: true;
+        assignment_scope: 'all' | 'class' | 'year_group' | 'selected';
+        class_id: string | null;
+        target_year_group: string | null;
+        student_ids?: string[];
+        school_id_hint?: string | null;
+      }
+    | { ok: false; error: string; status: number } {
+    const db = getDb();
+    const rawScope = body.assignment_scope !== undefined ? String(body.assignment_scope || '').trim() : '';
+    const hasExplicitScope = ['all', 'class', 'year_group', 'selected'].includes(rawScope);
+
+    const incomingClassId =
+      body.class_id !== undefined ? (body.class_id ? String(body.class_id).trim() : null) : existing?.class_id ?? null;
+    const rawYg =
+      body.target_year_group !== undefined
+        ? String(body.target_year_group || '').trim()
+        : existing?.target_year_group || '';
+    const incomingYg = rawYg && rawYg.toLowerCase() !== 'all' ? rawYg : null;
+    const incomingStudentIds =
+      body.student_ids !== undefined
+        ? Array.isArray(body.student_ids)
+          ? Array.from(new Set(body.student_ids.map((x) => String(x)).filter(Boolean)))
+          : []
+        : existing?.student_ids || [];
+
+    const inferredScope: 'all' | 'class' | 'year_group' | 'selected' = hasExplicitScope
+      ? (rawScope as 'all' | 'class' | 'year_group' | 'selected')
+      : incomingStudentIds.length > 0
+        ? 'selected'
+        : incomingClassId
+          ? 'class'
+          : incomingYg
+            ? 'year_group'
+            : existing?.assignment_scope || 'all';
+
+    if (inferredScope === 'all') {
+      return {
+        ok: true,
+        assignment_scope: 'all',
+        class_id: null,
+        target_year_group: null,
+        student_ids: undefined,
+      };
+    }
+
+    if (inferredScope === 'class') {
+      if (!incomingClassId) {
+        return { ok: false, status: 400, error: 'Select a class for this quiz assignment.' };
+      }
+      const cls = db.classes.find((c) => c.id === incomingClassId);
+      if (!cls || (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id))) {
+        return { ok: false, status: 403, error: 'Selected class does not belong to your school.' };
+      }
+      if (actor.role === 'teacher' && !getTeacherClassIds(actor).has(cls.id)) {
+        return { ok: false, status: 403, error: 'Teachers can only assign quizzes to their own classes.' };
+      }
+      return {
+        ok: true,
+        assignment_scope: 'class',
+        class_id: cls.id,
+        target_year_group: !hasExplicitScope ? incomingYg : null,
+        student_ids: undefined,
+        school_id_hint: cls.school_id ?? null,
+      };
+    }
+
+    if (inferredScope === 'year_group') {
+      if (!incomingYg) {
+        return { ok: false, status: 400, error: 'Select a Year Group for this quiz assignment.' };
+      }
+      return {
+        ok: true,
+        assignment_scope: 'year_group',
+        class_id: !hasExplicitScope ? incomingClassId : null,
+        target_year_group: incomingYg,
+        student_ids: undefined,
+      };
+    }
+
+    // inferredScope === 'selected'
+    const validStudentIds = incomingStudentIds.filter((sid) => {
+      const st = db.users.find((u) => u.id === sid && u.role === 'student');
+      return Boolean(st && canAccessStudent(actor, st));
+    });
+    if (validStudentIds.length === 0) {
+      return { ok: false, status: 400, error: 'Select at least one accessible student for this quiz.' };
+    }
+    return {
+      ok: true,
+      assignment_scope: 'selected',
+      class_id: null,
+      target_year_group: null,
+      student_ids: validStudentIds,
+    };
+  }
+
   app.get('/api/quizzes', requireAuth, (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
@@ -4988,6 +5394,23 @@ async function startServer(): Promise<void> {
       const teacherName = db.users.find((u) => u.id === q.teacher_id)?.full_name || 'Teacher';
       const className = q.class_id ? db.classes.find((c) => c.id === q.class_id)?.name || 'Class' : 'All Students';
       const topicName = q.topic_id ? db.topics.find((t) => t.id === q.topic_id)?.name || '' : '';
+      const resolvedScope: 'all' | 'class' | 'year_group' | 'selected' =
+        q.assignment_scope ||
+        (Array.isArray(q.student_ids) && q.student_ids.length > 0
+          ? 'selected'
+          : q.class_id
+            ? 'class'
+            : q.target_year_group
+              ? 'year_group'
+              : 'all');
+      const targetLabel =
+        resolvedScope === 'selected'
+          ? `${q.student_ids?.length || 0} Selected Student(s)`
+          : resolvedScope === 'class' && q.class_id
+            ? `Class: ${className}`
+            : resolvedScope === 'year_group' && q.target_year_group
+              ? `Year Group: ${q.target_year_group}`
+              : 'All Students';
       const safeQuestions = Array.isArray(q.questions)
         ? q.questions.map((qq) => {
             const matchPairs =
@@ -5015,8 +5438,11 @@ async function startServer(): Promise<void> {
                 };
           })
         : undefined;
+      const baseQuiz = isStaff ? q : { ...q, student_ids: undefined };
       return {
-        ...q,
+        ...baseQuiz,
+        assignment_scope: resolvedScope,
+        target_label: targetLabel,
         anti_cheat_enabled: q.anti_cheat_enabled !== false,
         max_tab_switches: q.max_tab_switches ?? null,
         teacher_name: teacherName,
@@ -5071,12 +5497,6 @@ async function startServer(): Promise<void> {
     const title = String(req.body?.title || '').trim();
     const description = req.body?.description ? String(req.body.description).trim() : '';
     const topicId = req.body?.topic_id ? String(req.body.topic_id) : null;
-    const classId = req.body?.class_id ? String(req.body.class_id) : null;
-    const cls = classId ? db.classes.find((c) => c.id === classId) : null;
-    if (classId && (!cls || (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id)))) {
-      res.status(403).json({ error: 'Selected class does not belong to your school.' });
-      return;
-    }
     if (actor.role === 'teacher') {
       const allowedSubjects = getTeacherSubjectIds(actor);
       if (allowedSubjects.size === 0) {
@@ -5087,10 +5507,12 @@ async function startServer(): Promise<void> {
         res.status(403).json({ error: 'Teachers can only create quizzes for topics in their assigned subject.' });
         return;
       }
-      if (cls && !getTeacherClassIds(actor).has(cls.id)) {
-        res.status(403).json({ error: 'Teachers can only create quizzes for their own classes.' });
-        return;
-      }
+    }
+
+    const assignment = resolveQuizAssignmentInput(actor, req.body || {});
+    if (!assignment.ok) {
+      res.status(assignment.status).json({ error: assignment.error });
+      return;
     }
 
     const validated = sanitizeAndValidateQuizQuestions(req.body?.questions, actor, topicId);
@@ -5109,9 +5531,6 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const rawTargetYg = req.body?.target_year_group ? String(req.body.target_year_group).trim() : '';
-    const targetYearGroup = rawTargetYg && rawTargetYg.toLowerCase() !== 'all' ? rawTargetYg : null;
-
     const rawTimeLimitInput = req.body?.time_limit_min;
     const timeLimitNum =
       rawTimeLimitInput !== undefined && rawTimeLimitInput !== null && rawTimeLimitInput !== ''
@@ -5125,13 +5544,15 @@ async function startServer(): Promise<void> {
     const quiz = {
       id: `qz-${crypto.randomUUID()}`,
       teacher_id: actor.id,
-      school_id: actor.school_id ?? cls?.school_id ?? null,
+      school_id: actor.school_id ?? assignment.school_id_hint ?? null,
       title,
       ...(description ? { description } : {}),
       max_mark: computedMax,
       quiz_date: String(req.body?.quiz_date || new Date().toISOString().slice(0, 10)),
-      class_id: classId,
-      target_year_group: targetYearGroup,
+      assignment_scope: assignment.assignment_scope,
+      class_id: assignment.class_id,
+      target_year_group: assignment.target_year_group,
+      ...(assignment.student_ids ? { student_ids: assignment.student_ids } : {}),
       topic_id: topicId,
       published: hasInteractiveQuestions ? req.body?.published !== false : false,
       time_limit_min: timeLimitNum !== null && Number.isFinite(timeLimitNum) && timeLimitNum > 0 ? Math.min(180, Math.round(timeLimitNum)) : null,
@@ -5171,23 +5592,15 @@ async function startServer(): Promise<void> {
       req.body?.description !== undefined ? String(req.body.description || '').trim() : quiz.description || '';
     const topicId =
       req.body?.topic_id !== undefined ? (req.body.topic_id ? String(req.body.topic_id) : null) : quiz.topic_id ?? null;
-    const nextClassId =
-      req.body?.class_id !== undefined ? (req.body.class_id ? String(req.body.class_id) : null) : quiz.class_id ?? null;
-
-    if (nextClassId) {
-      const cls = db.classes.find((c) => c.id === nextClassId);
-      if (!cls || (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id))) {
-        res.status(403).json({ error: 'Selected class does not belong to your school.' });
-        return;
-      }
-      if (actor.role === 'teacher' && !getTeacherClassIds(actor).has(cls.id)) {
-        res.status(403).json({ error: 'Teachers can only assign quizzes to their own classes.' });
-        return;
-      }
-    }
 
     if (actor.role === 'teacher' && topicId && !canTeacherAccessTopic(actor, topicId)) {
       res.status(403).json({ error: 'Teachers can only assign topics within their assigned subject.' });
+      return;
+    }
+
+    const assignment = resolveQuizAssignmentInput(actor, req.body || {}, quiz);
+    if (!assignment.ok) {
+      res.status(assignment.status).json({ error: assignment.error });
       return;
     }
 
@@ -5215,12 +5628,15 @@ async function startServer(): Promise<void> {
     quiz.title = title;
     quiz.description = description || undefined;
     quiz.topic_id = topicId;
-    quiz.class_id = nextClassId;
-    if (!quiz.school_id && actor.school_id) quiz.school_id = actor.school_id;
-    if (req.body?.target_year_group !== undefined) {
-      const rawTargetYg = String(req.body.target_year_group || '').trim();
-      quiz.target_year_group = rawTargetYg && rawTargetYg.toLowerCase() !== 'all' ? rawTargetYg : null;
+    quiz.assignment_scope = assignment.assignment_scope;
+    quiz.class_id = assignment.class_id;
+    quiz.target_year_group = assignment.target_year_group;
+    if (assignment.student_ids) {
+      quiz.student_ids = assignment.student_ids;
+    } else {
+      delete quiz.student_ids;
     }
+    if (!quiz.school_id && actor.school_id) quiz.school_id = actor.school_id;
     quiz.quiz_date = req.body?.quiz_date ? String(req.body.quiz_date) : quiz.quiz_date;
     quiz.max_mark = computedMax;
     quiz.published =
@@ -7848,6 +8264,361 @@ async function startServer(): Promise<void> {
       res.json({ ok: true });
     },
   );
+
+  // --- TEACHER WEEKLY PLANS (CREATE, EDIT, SHARE WITH STUDENTS & PARENTS) ---
+  function doesPlanTargetStudent(
+    student: StoredUser,
+    plan: StoredDatabase['weekly_plans'][number],
+  ): boolean {
+    const db = getDb();
+    const creator = db.users.find((u) => u.id === plan.teacher_id);
+    const planSchoolId = plan.school_id ?? creator?.school_id ?? null;
+    if (creator?.role !== 'owner' && !isSameSchool(planSchoolId, student.school_id)) {
+      return false;
+    }
+    const tIds = getStudentTeacherIds(student);
+    const teacherReachable =
+      tIds.has(plan.teacher_id) ||
+      creator?.role === 'owner' ||
+      (creator?.role === 'admin' && isSameSchool(planSchoolId, student.school_id)) ||
+      (plan.assignment_scope === 'selected' &&
+        Boolean(plan.student_ids?.includes(student.id)) &&
+        Boolean(creator && canAccessStudent(creator, student)));
+    if (!teacherReachable) {
+      return false;
+    }
+    if (plan.assignment_scope === 'class') {
+      return Boolean(plan.class_id && student.class_id === plan.class_id);
+    }
+    if (plan.assignment_scope === 'year_group') {
+      return Boolean(plan.target_year_group && matchesStudentYearGroup(student, plan.target_year_group));
+    }
+    if (plan.assignment_scope === 'selected') {
+      return Boolean(Array.isArray(plan.student_ids) && plan.student_ids.includes(student.id));
+    }
+    return true;
+  }
+
+  function sanitizeWeeklyPlanDays(rawDays: unknown) {
+    if (!Array.isArray(rawDays)) return [];
+    const cleaned: Array<{ day: string; focus: string; activities: string; homework?: string }> = [];
+    for (const row of rawDays) {
+      if (!row || typeof row !== 'object') continue;
+      const day = String((row as { day?: unknown }).day || '').trim().slice(0, 40);
+      const focus = String((row as { focus?: unknown }).focus || '').trim().slice(0, 300);
+      const activities = String((row as { activities?: unknown }).activities || '').trim().slice(0, 1200);
+      const homework = String((row as { homework?: unknown }).homework || '').trim().slice(0, 600);
+      if (!day) continue;
+      if (!focus && !activities && !homework) continue;
+      cleaned.push({
+        day,
+        focus,
+        activities,
+        ...(homework ? { homework } : {}),
+      });
+    }
+    return cleaned.slice(0, 10);
+  }
+
+  function enrichWeeklyPlan(
+    plan: StoredDatabase['weekly_plans'][number],
+    actor: StoredUser,
+    matchedChildNames?: string[],
+  ) {
+    const db = getDb();
+    const teacherName = db.users.find((u) => u.id === plan.teacher_id)?.full_name || 'Teacher';
+    const subjectName = plan.subject_id
+      ? db.subjects.find((s) => s.id === plan.subject_id)?.name || undefined
+      : undefined;
+    const className = plan.class_id
+      ? db.classes.find((c) => c.id === plan.class_id)?.name || 'Class'
+      : undefined;
+    const targetLabel =
+      plan.assignment_scope === 'selected'
+        ? `${plan.student_ids?.length || 0} Selected Student(s)`
+        : plan.assignment_scope === 'class' && className
+          ? `Class: ${className}`
+          : plan.assignment_scope === 'year_group' && plan.target_year_group
+            ? `Year Group: ${plan.target_year_group}`
+            : 'All Students';
+    const isStaff = actor.role === 'owner' || actor.role === 'admin' || actor.role === 'teacher';
+    return {
+      ...plan,
+      ...(isStaff ? {} : { student_ids: undefined }),
+      teacher_name: teacherName,
+      subject_name: subjectName,
+      class_name: className,
+      target_label: targetLabel,
+      ...(matchedChildNames && matchedChildNames.length > 0 ? { matched_child_names: matchedChildNames } : {}),
+    };
+  }
+
+  app.get('/api/weekly-plans', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const allPlans = db.weekly_plans || [];
+    const results: Array<ReturnType<typeof enrichWeeklyPlan>> = [];
+
+    if (actor.role === 'owner') {
+      for (const p of allPlans) {
+        results.push(enrichWeeklyPlan(p, actor));
+      }
+    } else if (actor.role === 'admin') {
+      for (const p of allPlans) {
+        const creator = db.users.find((u) => u.id === p.teacher_id);
+        if (isSameSchool(actor.school_id, p.school_id ?? creator?.school_id)) {
+          results.push(enrichWeeklyPlan(p, actor));
+        }
+      }
+    } else if (actor.role === 'teacher') {
+      const accessibleTeachers = getAccessibleTeacherIds(actor);
+      const allowedSubjects = getTeacherSubjectIds(actor);
+      for (const p of allPlans) {
+        const creator = db.users.find((u) => u.id === p.teacher_id);
+        if (!isSameSchool(actor.school_id, p.school_id ?? creator?.school_id)) continue;
+        if (
+          accessibleTeachers.has(p.teacher_id) ||
+          (p.subject_id && allowedSubjects.has(p.subject_id))
+        ) {
+          results.push(enrichWeeklyPlan(p, actor));
+        }
+      }
+    } else if (actor.role === 'student') {
+      for (const p of allPlans) {
+        if (!p.share_with_students) continue;
+        if (doesPlanTargetStudent(actor, p)) {
+          results.push(enrichWeeklyPlan(p, actor));
+        }
+      }
+    } else if (actor.role === 'parent') {
+      const children = db.users.filter(
+        (u) => u.role === 'student' && actor.child_ids?.includes(u.id),
+      );
+      for (const p of allPlans) {
+        if (!p.share_with_parents) continue;
+        const matchedNames = children
+          .filter((ch) => doesPlanTargetStudent(ch, p))
+          .map((ch) => ch.full_name);
+        if (matchedNames.length > 0) {
+          results.push(enrichWeeklyPlan(p, actor, matchedNames));
+        }
+      }
+    }
+
+    results.sort((a, b) => b.week_start.localeCompare(a.week_start) || b.updated_at.localeCompare(a.updated_at));
+    res.json({ weekly_plans: results });
+  });
+
+  app.post('/api/weekly-plans', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const title = String(req.body?.title || '').trim().slice(0, 160);
+    const weekStart = String(req.body?.week_start || '').trim();
+    const weekEnd = String(req.body?.week_end || '').trim();
+    const subjectId = req.body?.subject_id ? String(req.body.subject_id).trim() : null;
+    const summary = req.body?.summary ? String(req.body.summary).trim().slice(0, 2000) : '';
+    const days = sanitizeWeeklyPlanDays(req.body?.days);
+
+    if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(weekStart) || !/^\d{4}-\d{2}-\d{2}$/.test(weekEnd)) {
+      res.status(400).json({ error: 'Plan title, week start date, and week end date are required.' });
+      return;
+    }
+    if (weekEnd < weekStart) {
+      res.status(400).json({ error: 'Week end date must be on or after week start date.' });
+      return;
+    }
+    if (days.length === 0 && !summary) {
+      res.status(400).json({ error: 'Add a weekly overview or at least one day entry.' });
+      return;
+    }
+    if (subjectId) {
+      const sub = db.subjects.find((s) => s.id === subjectId);
+      if (!sub) {
+        res.status(404).json({ error: 'Selected subject was not found.' });
+        return;
+      }
+      if (actor.role === 'teacher' && !getTeacherSubjectIds(actor).has(subjectId)) {
+        res.status(403).json({ error: 'Teachers can only create weekly plans for their assigned subjects.' });
+        return;
+      }
+    }
+
+    const assignment = resolveQuizAssignmentInput(actor, req.body || {});
+    if (!assignment.ok) {
+      res.status(assignment.status).json({ error: assignment.error });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const plan = {
+      id: `wp-${crypto.randomUUID()}`,
+      school_id: actor.school_id ?? assignment.school_id_hint ?? null,
+      teacher_id: actor.id,
+      title,
+      week_start: weekStart,
+      week_end: weekEnd,
+      subject_id: subjectId,
+      assignment_scope: assignment.assignment_scope,
+      class_id: assignment.class_id,
+      target_year_group: assignment.target_year_group,
+      ...(assignment.student_ids ? { student_ids: assignment.student_ids } : {}),
+      ...(summary ? { summary } : {}),
+      days,
+      share_with_students: Boolean(req.body?.share_with_students),
+      share_with_parents: Boolean(req.body?.share_with_parents),
+      created_at: now,
+      updated_at: now,
+    };
+    if (!Array.isArray(db.weekly_plans)) db.weekly_plans = [];
+    db.weekly_plans.unshift(plan);
+    saveDb();
+    broadcastEvent('weekly_plans:updated', { weekly_plan_id: plan.id });
+    res.status(201).json({ weekly_plan: enrichWeeklyPlan(plan, actor) });
+  });
+
+  const updateWeeklyPlanHandler = (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const plan = (db.weekly_plans || []).find((p) => p.id === req.params.id);
+    if (!plan) {
+      res.status(404).json({ error: 'Weekly plan not found.' });
+      return;
+    }
+    const creator = db.users.find((u) => u.id === plan.teacher_id);
+    const planSchoolId = plan.school_id ?? creator?.school_id ?? null;
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, planSchoolId)) {
+      res.status(403).json({ error: 'You can only edit weekly plans in your school.' });
+      return;
+    }
+    if (actor.role === 'teacher') {
+      const supervised = getSupervisedStaffIds(actor);
+      if (plan.teacher_id !== actor.id && !supervised.has(plan.teacher_id)) {
+        res.status(403).json({ error: 'You can only edit your own weekly plans (or supervised staff plans).' });
+        return;
+      }
+    }
+
+    const nextTitle = req.body?.title !== undefined ? String(req.body.title || '').trim().slice(0, 160) : plan.title;
+    const nextWeekStart =
+      req.body?.week_start !== undefined ? String(req.body.week_start || '').trim() : plan.week_start;
+    const nextWeekEnd =
+      req.body?.week_end !== undefined ? String(req.body.week_end || '').trim() : plan.week_end;
+    const nextSubjectId =
+      req.body?.subject_id !== undefined
+        ? req.body.subject_id
+          ? String(req.body.subject_id).trim()
+          : null
+        : plan.subject_id ?? null;
+
+    if (!nextTitle || !/^\d{4}-\d{2}-\d{2}$/.test(nextWeekStart) || !/^\d{4}-\d{2}-\d{2}$/.test(nextWeekEnd)) {
+      res.status(400).json({ error: 'Plan title, week start date, and week end date are required.' });
+      return;
+    }
+    if (nextWeekEnd < nextWeekStart) {
+      res.status(400).json({ error: 'Week end date must be on or after week start date.' });
+      return;
+    }
+    if (nextSubjectId) {
+      const sub = db.subjects.find((s) => s.id === nextSubjectId);
+      if (!sub) {
+        res.status(404).json({ error: 'Selected subject was not found.' });
+        return;
+      }
+      if (actor.role === 'teacher' && !getTeacherSubjectIds(actor).has(nextSubjectId)) {
+        res.status(403).json({ error: 'Teachers can only assign weekly plans to their assigned subjects.' });
+        return;
+      }
+    }
+
+    const hasAssignmentUpdate =
+      req.body?.assignment_scope !== undefined ||
+      req.body?.class_id !== undefined ||
+      req.body?.target_year_group !== undefined ||
+      req.body?.student_ids !== undefined;
+
+    if (hasAssignmentUpdate) {
+      const assignment = resolveQuizAssignmentInput(actor, req.body || {}, plan);
+      if (!assignment.ok) {
+        res.status(assignment.status).json({ error: assignment.error });
+        return;
+      }
+      plan.assignment_scope = assignment.assignment_scope;
+      plan.class_id = assignment.class_id;
+      plan.target_year_group = assignment.target_year_group;
+      if (assignment.student_ids) {
+        plan.student_ids = assignment.student_ids;
+      } else {
+        delete plan.student_ids;
+      }
+    }
+
+    if (req.body?.days !== undefined) {
+      const cleanedDays = sanitizeWeeklyPlanDays(req.body.days);
+      const nextSummary =
+        req.body?.summary !== undefined
+          ? String(req.body.summary || '').trim().slice(0, 2000)
+          : plan.summary || '';
+      if (cleanedDays.length === 0 && !nextSummary) {
+        res.status(400).json({ error: 'Add a weekly overview or at least one day entry.' });
+        return;
+      }
+      plan.days = cleanedDays;
+    }
+
+    if (req.body?.summary !== undefined) {
+      const nextSummary = String(req.body.summary || '').trim().slice(0, 2000);
+      if (nextSummary) {
+        plan.summary = nextSummary;
+      } else {
+        delete plan.summary;
+      }
+    }
+
+    plan.title = nextTitle;
+    plan.week_start = nextWeekStart;
+    plan.week_end = nextWeekEnd;
+    plan.subject_id = nextSubjectId;
+    if (req.body?.share_with_students !== undefined) {
+      plan.share_with_students = Boolean(req.body.share_with_students);
+    }
+    if (req.body?.share_with_parents !== undefined) {
+      plan.share_with_parents = Boolean(req.body.share_with_parents);
+    }
+    plan.updated_at = new Date().toISOString();
+    saveDb();
+    broadcastEvent('weekly_plans:updated', { weekly_plan_id: plan.id });
+    res.json({ weekly_plan: enrichWeeklyPlan(plan, actor) });
+  };
+
+  app.put('/api/weekly-plans/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), updateWeeklyPlanHandler);
+  app.patch('/api/weekly-plans/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), updateWeeklyPlanHandler);
+
+  app.delete('/api/weekly-plans/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const plan = (db.weekly_plans || []).find((p) => p.id === req.params.id);
+    if (!plan) {
+      res.status(404).json({ error: 'Weekly plan not found.' });
+      return;
+    }
+    const creator = db.users.find((u) => u.id === plan.teacher_id);
+    const planSchoolId = plan.school_id ?? creator?.school_id ?? null;
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, planSchoolId)) {
+      res.status(403).json({ error: 'You can only delete weekly plans in your school.' });
+      return;
+    }
+    if (actor.role === 'teacher') {
+      const supervised = getSupervisedStaffIds(actor);
+      if (plan.teacher_id !== actor.id && !supervised.has(plan.teacher_id)) {
+        res.status(403).json({ error: 'You can only delete your own weekly plans.' });
+        return;
+      }
+    }
+    db.weekly_plans = (db.weekly_plans || []).filter((p) => p.id !== plan.id);
+    saveDb();
+    broadcastEvent('weekly_plans:updated', { deletedId: plan.id });
+    res.json({ ok: true });
+  });
 
   // Vite dev / static production serving
   if (process.env.NODE_ENV !== 'production') {

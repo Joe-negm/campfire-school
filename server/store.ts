@@ -202,8 +202,10 @@ export interface StoredDatabase {
     description?: string;
     max_mark: number;
     quiz_date: string;
+    assignment_scope?: 'all' | 'class' | 'year_group' | 'selected';
     class_id?: string | null;
     target_year_group?: string | null;
+    student_ids?: string[];
     topic_id?: string | null;
     published?: boolean;
     time_limit_min?: number | null;
@@ -392,9 +394,35 @@ export interface StoredDatabase {
     id: string;
     question_id: string;
     teacher_id: string;
-    scope: 'all' | 'selected';
+    scope: 'all' | 'class' | 'year_group' | 'selected';
+    class_id?: string | null;
+    year_group?: string | null;
     student_ids: string[];
     assigned_at: string;
+    updated_at: string;
+  }>;
+  weekly_plans: Array<{
+    id: string;
+    school_id?: string | null;
+    teacher_id: string;
+    title: string;
+    week_start: string;
+    week_end: string;
+    subject_id?: string | null;
+    assignment_scope: 'all' | 'class' | 'year_group' | 'selected';
+    class_id?: string | null;
+    target_year_group?: string | null;
+    student_ids?: string[];
+    summary?: string;
+    days: Array<{
+      day: string;
+      focus: string;
+      activities: string;
+      homework?: string;
+    }>;
+    share_with_students: boolean;
+    share_with_parents: boolean;
+    created_at: string;
     updated_at: string;
   }>;
   standard_assessments: Array<{
@@ -929,6 +957,7 @@ function createInitialSeed(): StoredDatabase {
     arcade_runs: [],
     arcade_challenges: [],
     quiz_integrity_logs: [],
+    weekly_plans: [],
   };
 }
 
@@ -1094,6 +1123,10 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.quiz_integrity_logs)) {
     db.quiz_integrity_logs = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.weekly_plans)) {
+    db.weekly_plans = [];
     dirty = true;
   }
   return dirty;

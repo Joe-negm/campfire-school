@@ -147,8 +147,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [deptStaffIds, setDeptStaffIds] = useState<string[]>([]);
   const [creatingDept, setCreatingDept] = useState(false);
 
-  // Class search
+  // Class search & filters
   const [search, setSearch] = useState('');
+  const [classroomFilterClassId, setClassroomFilterClassId] = useState<string>('all');
+  const [classroomFilterYearGroup, setClassroomFilterYearGroup] = useState<string>('all');
 
   // Subject form (Owner & Admin)
   const [subName, setSubName] = useState('');
@@ -156,13 +158,19 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [subDesc, setSubDesc] = useState('');
   const [creatingSubject, setCreatingSubject] = useState(false);
 
-  // Topic divider form (Owner, Admin & Subject Teacher)
+  // Topic divider & edit form (Owner, Admin & Subject Teacher)
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
   const [topicName, setTopicName] = useState('');
   const [topicIcon, setTopicIcon] = useState('📌');
   const [topicStage, setTopicStage] = useState('Primary & Lower Secondary');
   const [topicDesc, setTopicDesc] = useState('');
   const [creatingTopic, setCreatingTopic] = useState(false);
+  const [editingTopicId, setEditingTopicId] = useState<string | null>(null);
+  const [editTopicName, setEditTopicName] = useState('');
+  const [editTopicIcon, setEditTopicIcon] = useState('');
+  const [editTopicStage, setEditTopicStage] = useState('');
+  const [editTopicDesc, setEditTopicDesc] = useState('');
+  const [savingTopicEdit, setSavingTopicEdit] = useState(false);
 
   // Question builder form
   const [qTopicId, setQTopicId] = useState(topics[0]?.id || '');
@@ -199,11 +207,41 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [draftStdInput, setDraftStdInput] = useState('');
   const [savingStd, setSavingStd] = useState(false);
 
-  // Teacher question assignment state
+  // Question assignment state (All, Class, Year Group, Selected Students)
   const [expandedAssignQId, setExpandedAssignQId] = useState<string | null>(null);
-  const [draftAssignScope, setDraftAssignScope] = useState<'none' | 'all' | 'selected'>('none');
+  const [draftAssignScope, setDraftAssignScope] = useState<'none' | 'all' | 'class' | 'year_group' | 'selected'>('none');
+  const [draftAssignClassId, setDraftAssignClassId] = useState<string>('');
+  const [draftAssignYearGroup, setDraftAssignYearGroup] = useState<string>('');
   const [draftAssignStudentIds, setDraftAssignStudentIds] = useState<string[]>([]);
   const [savingAssign, setSavingAssign] = useState(false);
+
+  // Edit published question & answers modal state
+  const [editingQuestion, setEditingQuestion] = useState<MathQuestion | null>(null);
+  const [editQTitle, setEditQTitle] = useState('');
+  const [editQTopicId, setEditQTopicId] = useState('');
+  const [editQStage, setEditQStage] = useState('Primary Stage 5');
+  const [editQYearGroup, setEditQYearGroup] = useState('');
+  const [editQPoints, setEditQPoints] = useState(10);
+  const [editQWidthCm, setEditQWidthCm] = useState('');
+  const [editQStandardsRaw, setEditQStandardsRaw] = useState('');
+  const [editQImageUrl, setEditQImageUrl] = useState('');
+  const [editQNewImageFile, setEditQNewImageFile] = useState<File | null>(null);
+  const [editQAudioUrl, setEditQAudioUrl] = useState<string | null>(null);
+  const [editQAudioName, setEditQAudioName] = useState<string | null>(null);
+  const [editQNewAudioFile, setEditQNewAudioFile] = useState<File | null>(null);
+  const [editQMode, setEditQMode] = useState<'short' | 'explanation' | 'mcq' | 'match'>('short');
+  const [editQShortSlots, setEditQShortSlots] = useState<Array<{ prompt: string; answers: string }>>([
+    { prompt: '', answers: '' },
+  ]);
+  const [editQMcqOptions, setEditQMcqOptions] = useState<string[]>(['', '', '', '']);
+  const [editQMcqCorrectIdx, setEditQMcqCorrectIdx] = useState<number>(0);
+  const [editQMatchPairs, setEditQMatchPairs] = useState<MatchPair[]>([
+    { left: '', right: '' },
+    { left: '', right: '' },
+  ]);
+  const [editQExplanationPrompt, setEditQExplanationPrompt] = useState('');
+  const [editQExplanationText, setEditQExplanationText] = useState('');
+  const [savingQuestionEdit, setSavingQuestionEdit] = useState(false);
 
   useEffect(() => {
     if (tab === 'teachers') {
@@ -915,6 +953,245 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     }
   };
 
+  const openEditTopic = (t: Topic) => {
+    setEditingTopicId(t.id);
+    setEditTopicName(t.name);
+    setEditTopicIcon(t.icon || '📌');
+    setEditTopicStage(t.stage_group || '');
+    setEditTopicDesc(t.description || '');
+  };
+
+  const handleSaveTopicEdit = async (topicId: string) => {
+    if (!editTopicName.trim()) {
+      onNotify('Topic name cannot be empty.', 'error');
+      return;
+    }
+    setSavingTopicEdit(true);
+    try {
+      await apiRequest(`/api/topics/${topicId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editTopicName.trim(),
+          icon: editTopicIcon.trim() || '📌',
+          stage_group: editTopicStage.trim(),
+          description: editTopicDesc.trim(),
+        }),
+      });
+      setEditingTopicId(null);
+      onNotify('Topic updated!', 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not update topic.', 'error');
+    } finally {
+      setSavingTopicEdit(false);
+    }
+  };
+
+  const openEditQuestionModal = (q: MathQuestion) => {
+    setEditingQuestion(q);
+    setEditQTitle(q.title || '');
+    setEditQTopicId(q.topic_id || '');
+    setEditQStage(q.stage || 'Primary Stage 5');
+    setEditQYearGroup(q.target_year_group || '');
+    setEditQPoints(q.points || 10);
+    setEditQWidthCm(q.image_width_cm ? String(q.image_width_cm) : '');
+    setEditQStandardsRaw((q.standards || []).join(', '));
+    setEditQImageUrl(q.image_url || '');
+    setEditQNewImageFile(null);
+    setEditQAudioUrl(q.audio_url || null);
+    setEditQAudioName(q.audio_name || null);
+    setEditQNewAudioFile(null);
+
+    const mode: 'short' | 'explanation' | 'mcq' | 'match' =
+      q.answer_mode === 'explanation'
+        ? 'explanation'
+        : q.answer_mode === 'mcq'
+          ? 'mcq'
+          : q.answer_mode === 'match'
+            ? 'match'
+            : 'short';
+    setEditQMode(mode);
+
+    const groups = q.answer_groups || [];
+    if (mode === 'mcq') {
+      const opts = q.mcq_options && q.mcq_options.length >= 2 ? [...q.mcq_options] : ['', '', '', ''];
+      const correctVal = (groups[0]?.values?.[0] || '').trim().toLowerCase();
+      const foundIdx = opts.findIndex((o) => o.trim().toLowerCase() === correctVal);
+      setEditQMcqOptions(opts);
+      setEditQMcqCorrectIdx(foundIdx >= 0 ? foundIdx : 0);
+      setEditQShortSlots([{ prompt: '', answers: '' }]);
+      setEditQMatchPairs([{ left: '', right: '' }, { left: '', right: '' }]);
+      setEditQExplanationPrompt('');
+      setEditQExplanationText('');
+    } else if (mode === 'match') {
+      const pairs =
+        q.match_pairs && q.match_pairs.length >= 2
+          ? q.match_pairs.map((p) => ({ left: p.left, right: p.right }))
+          : [{ left: '', right: '' }, { left: '', right: '' }];
+      setEditQMatchPairs(pairs);
+      setEditQShortSlots([{ prompt: '', answers: '' }]);
+      setEditQMcqOptions(['', '', '', '']);
+      setEditQMcqCorrectIdx(0);
+      setEditQExplanationPrompt('');
+      setEditQExplanationText('');
+    } else if (mode === 'explanation') {
+      setEditQExplanationPrompt(groups[0]?.prompt || '');
+      setEditQExplanationText((groups[0]?.values || []).join(', '));
+      setEditQShortSlots([{ prompt: '', answers: '' }]);
+      setEditQMcqOptions(['', '', '', '']);
+      setEditQMcqCorrectIdx(0);
+      setEditQMatchPairs([{ left: '', right: '' }, { left: '', right: '' }]);
+    } else {
+      setEditQShortSlots(
+        groups.length > 0
+          ? groups.map((g) => ({
+              prompt: g.prompt || '',
+              answers: (g.values || []).join(', '),
+            }))
+          : [{ prompt: '', answers: '' }],
+      );
+      setEditQMcqOptions(['', '', '', '']);
+      setEditQMcqCorrectIdx(0);
+      setEditQMatchPairs([{ left: '', right: '' }, { left: '', right: '' }]);
+      setEditQExplanationPrompt('');
+      setEditQExplanationText('');
+    }
+  };
+
+  const handleSaveQuestionEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingQuestion || savingQuestionEdit) return;
+    if (!editQTitle.trim()) {
+      onNotify('Question title is required.', 'error');
+      return;
+    }
+    if (!editQTopicId) {
+      onNotify('Select a topic.', 'error');
+      return;
+    }
+
+    let resolvedGroups: AnswerGroup[] = [];
+    let resolvedMcqOptions: string[] | undefined;
+    let resolvedMatchPairs: MatchPair[] | undefined;
+
+    if (editQMode === 'match') {
+      const cleaned: MatchPair[] = [];
+      const seenLeft = new Set<string>();
+      for (const p of editQMatchPairs) {
+        const left = p.left.trim();
+        const right = p.right.trim();
+        if (!left && !right) continue;
+        if (!left || !right) {
+          onNotify('Every Match row needs both a left prompt and a right match.', 'error');
+          return;
+        }
+        if (seenLeft.has(left.toLowerCase())) {
+          onNotify(`Duplicate left item "${left}" in Match rows.`, 'error');
+          return;
+        }
+        seenLeft.add(left.toLowerCase());
+        cleaned.push({ left, right });
+      }
+      if (cleaned.length < 2) {
+        onNotify('Match questions need at least 2 complete pairs.', 'error');
+        return;
+      }
+      resolvedMatchPairs = cleaned;
+      resolvedGroups = cleaned.map((p) => ({ values: [p.right] }));
+    } else if (editQMode === 'mcq') {
+      const cleanedOpts = Array.from(new Set(editQMcqOptions.map((o) => o.trim()).filter(Boolean)));
+      const chosen = (editQMcqOptions[editQMcqCorrectIdx] || '').trim();
+      if (cleanedOpts.length < 2) {
+        onNotify('Multiple choice questions require at least 2 distinct options.', 'error');
+        return;
+      }
+      if (!chosen || !cleanedOpts.some((o) => o.toLowerCase() === chosen.toLowerCase())) {
+        onNotify('Select which multiple choice option is the correct answer.', 'error');
+        return;
+      }
+      resolvedMcqOptions = cleanedOpts;
+      resolvedGroups = [{ values: [chosen] }];
+    } else if (editQMode === 'explanation') {
+      const modelVal = editQExplanationText.trim();
+      if (!modelVal) {
+        onNotify('Enter the model answer / meaning for AI checking.', 'error');
+        return;
+      }
+      const pText = editQExplanationPrompt.trim();
+      resolvedGroups = [pText ? { values: [modelVal], prompt: pText } : { values: [modelVal] }];
+    } else {
+      const built: AnswerGroup[] = [];
+      for (const s of editQShortSlots) {
+        const vals = s.answers
+          .split(',')
+          .map((v) => v.trim())
+          .filter(Boolean);
+        if (vals.length === 0) continue;
+        const pText = s.prompt.trim();
+        built.push(pText ? { values: vals, prompt: pText } : { values: vals });
+      }
+      if (built.length === 0) {
+        onNotify('Add at least one answer slot with an accepted answer.', 'error');
+        return;
+      }
+      if (!editQImageUrl && !editQNewImageFile && !editQAudioUrl && !editQNewAudioFile) {
+        onNotify('Short-answer questions need an image or listening audio.', 'error');
+        return;
+      }
+      resolvedGroups = built;
+    }
+
+    setSavingQuestionEdit(true);
+    try {
+      let nextImageUrl = editQImageUrl;
+      if (editQNewImageFile) {
+        const upImg = await uploadFile(editQNewImageFile);
+        nextImageUrl = upImg.url;
+      }
+      let nextAudioUrl = editQAudioUrl;
+      let nextAudioName = editQAudioName;
+      if (editQNewAudioFile) {
+        const upAud = await uploadFile(editQNewAudioFile);
+        nextAudioUrl = upAud.url;
+        nextAudioName = upAud.originalName;
+      }
+      const parsedStandards = Array.from(
+        new Set(
+          editQStandardsRaw
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        ),
+      );
+      await apiRequest(`/api/questions/${editingQuestion.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: editQTitle.trim(),
+          topic_id: editQTopicId,
+          stage: editQStage,
+          target_year_group: editQYearGroup || null,
+          points: Math.max(1, Number(editQPoints) || 10),
+          image_width_cm: editQWidthCm ? Number(editQWidthCm) : null,
+          image_url: nextImageUrl,
+          audio_url: nextAudioUrl,
+          audio_name: nextAudioName,
+          standards: parsedStandards,
+          answer_mode: editQMode,
+          ...(resolvedMcqOptions ? { mcq_options: resolvedMcqOptions } : {}),
+          ...(resolvedMatchPairs ? { match_pairs: resolvedMatchPairs } : {}),
+          answer_groups: resolvedGroups,
+        }),
+      });
+      setEditingQuestion(null);
+      onNotify('Question and answers updated!', 'success');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not update question.', 'error');
+    } finally {
+      setSavingQuestionEdit(false);
+    }
+  };
+
   const openAssignEditor = (q: MathQuestion) => {
     if (expandedAssignQId === q.id) {
       setExpandedAssignQId(null);
@@ -924,13 +1201,23 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       (a) => a.question_id === q.id && a.teacher_id === currentUser.id,
     );
     setDraftAssignScope(existing ? existing.scope : 'none');
+    setDraftAssignClassId(existing?.class_id || classes[0]?.id || '');
+    setDraftAssignYearGroup(existing?.year_group || yearGroupOptions[0] || '');
     setDraftAssignStudentIds(existing?.student_ids || []);
     setExpandedAssignQId(q.id);
   };
 
   const handleSaveQuestionAssignment = async (questionId: string) => {
+    if (draftAssignScope === 'class' && !draftAssignClassId) {
+      onNotify('Select a class for this question.', 'error');
+      return;
+    }
+    if (draftAssignScope === 'year_group' && !draftAssignYearGroup) {
+      onNotify('Select a Year Group for this question.', 'error');
+      return;
+    }
     if (draftAssignScope === 'selected' && draftAssignStudentIds.length === 0) {
-      onNotify('Select at least one student or switch assignment scope to All Students.', 'error');
+      onNotify('Select at least one student or switch assignment scope.', 'error');
       return;
     }
     setSavingAssign(true);
@@ -939,15 +1226,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         method: 'PUT',
         body: JSON.stringify({
           scope: draftAssignScope,
+          class_id: draftAssignScope === 'class' ? draftAssignClassId : null,
+          year_group: draftAssignScope === 'year_group' ? draftAssignYearGroup : null,
           student_ids: draftAssignScope === 'selected' ? draftAssignStudentIds : [],
         }),
       });
+      const assignedClassName = classes.find((c) => c.id === draftAssignClassId)?.name || 'Class';
       onNotify(
         draftAssignScope === 'none'
           ? 'Question set to Teachers Only.'
           : draftAssignScope === 'all'
-            ? 'Question assigned to all your students.'
-            : `Question assigned to ${draftAssignStudentIds.length} selected student(s).`,
+            ? 'Question assigned to all accessible students.'
+            : draftAssignScope === 'class'
+              ? `Question assigned to class "${assignedClassName}".`
+              : draftAssignScope === 'year_group'
+                ? `Question assigned to Year Group "${draftAssignYearGroup}".`
+                : `Question assigned to ${draftAssignStudentIds.length} selected student(s).`,
         'success',
       );
       setExpandedAssignQId(null);
@@ -2072,6 +2366,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   if (tab === 'questions') {
     const allowedSubjectIds = new Set(editableSubjects.map((s) => s.id));
     const editableTopics = topics.filter((t) => allowedSubjectIds.has(t.subject_id));
+    const canAttachAudio =
+      isOwnerOrAdmin ||
+      editableSubjects.some(
+        (s) => s.id === 'sub-english' || /\b(?:english|esl|ela|literacy|listening|phonics)\b/i.test(s.name),
+      );
     const activeSubjectObj = editableSubjects.find((s) => s.id === activeSubjectId) || null;
     const subjectTopics = topics.filter((t) => t.subject_id === activeSubjectId);
 
@@ -2280,42 +2579,105 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </form>
             )}
 
-            <div className="max-h-72 space-y-2 overflow-y-auto">
+            <div className="max-h-80 space-y-2 overflow-y-auto">
               {subjectTopics.length === 0 ? (
                 <p className="text-xs text-slate-500">
                   No topics inside {activeSubjectObj?.name || 'this subject'} yet.
                 </p>
               ) : (
-                subjectTopics.map((t) => (
-                  <div key={t.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2.5 text-xs">
-                    <div className="min-w-0">
-                      <p className="font-bold text-slate-900 truncate">
-                        {t.icon} {t.name}
-                      </p>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        {t.stage_group}
-                        {t.description ? ` · ${t.description}` : ''}
-                      </p>
+                subjectTopics.map((t) =>
+                  editingTopicId === t.id && !readOnly ? (
+                    <div key={t.id} className="rounded-lg border border-teal-300 bg-teal-50/50 p-3 space-y-2 text-xs">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                        <input
+                          type="text"
+                          value={editTopicName}
+                          onChange={(e) => setEditTopicName(e.target.value)}
+                          placeholder="Topic name"
+                          className="sm:col-span-3 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                        />
+                        <input
+                          type="text"
+                          value={editTopicIcon}
+                          onChange={(e) => setEditTopicIcon(e.target.value)}
+                          placeholder="Icon"
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-center text-xs"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          value={editTopicStage}
+                          onChange={(e) => setEditTopicStage(e.target.value)}
+                          placeholder="Stage group"
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={editTopicDesc}
+                          onChange={(e) => setEditTopicDesc(e.target.value)}
+                          placeholder="Description"
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingTopicId(null)}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-600 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingTopicEdit}
+                          onClick={() => handleSaveTopicEdit(t.id)}
+                          className="rounded-lg bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          {savingTopicEdit ? 'Saving…' : 'Save Topic'}
+                        </button>
+                      </div>
                     </div>
-                    {!readOnly && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await apiRequest(`/api/topics/${t.id}`, { method: 'DELETE' });
-                            onNotify(`Removed topic "${t.name}".`, 'info');
-                            await onRefresh();
-                          } catch (err: any) {
-                            onNotify(err.message, 'error');
-                          }
-                        }}
-                        className="shrink-0 font-semibold text-rose-600 hover:underline cursor-pointer"
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                ))
+                  ) : (
+                    <div key={t.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 truncate">
+                          {t.icon} {t.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {t.stage_group}
+                          {t.description ? ` · ${t.description}` : ''}
+                        </p>
+                      </div>
+                      {!readOnly && (
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditTopic(t)}
+                            className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:underline cursor-pointer"
+                          >
+                            <Pencil className="h-3 w-3" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await apiRequest(`/api/topics/${t.id}`, { method: 'DELETE' });
+                                onNotify(`Removed topic "${t.name}".`, 'info');
+                                await onRefresh();
+                              } catch (err: any) {
+                                onNotify(err.message, 'error');
+                              }
+                            }}
+                            className="font-semibold text-rose-600 hover:underline cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ),
+                )
               )}
             </div>
           </div>
@@ -3403,7 +3765,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   (a) => a.question_id === q.id && a.teacher_id === currentUser.id,
                 );
                 const canDeleteQuestion = !readOnly && (isOwnerOrAdmin || q.created_by === currentUser.id);
+                const canEditQuestion =
+                  !readOnly &&
+                  (isOwner ||
+                    (currentUser.role === 'admin' && !isOwnerQuestion) ||
+                    q.created_by === currentUser.id ||
+                    supervisedStaffIds.has(q.created_by || ''));
                 const isAssigningThis = expandedAssignQId === q.id;
+                const assignedClassLabel = assignment?.class_id
+                  ? classes.find((c) => c.id === assignment.class_id)?.name || assignment.class_name || 'Class'
+                  : '';
                 return (
                   <div key={q.id} className="flex flex-col justify-between rounded-xl border border-slate-200 p-4 space-y-3">
                     <div>
@@ -3513,25 +3884,31 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           </div>
                         )}
 
-                      {isOwnerQuestion && (
+                      {(isOwnerQuestion || assignment) && (
                         <div className="mt-2">
-                          {isOwnerOrAdmin ? (
-                            <span className="inline-block rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                              Owner Question · Visible to Teachers Only Until Assigned
-                            </span>
-                          ) : assignment?.scope === 'all' ? (
+                          {assignment?.scope === 'all' ? (
                             <span className="inline-block rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                              Added by Owner · Assigned to All Students
+                              {isOwnerQuestion ? 'Added by Owner · ' : ''}Assigned to All Students
+                            </span>
+                          ) : assignment?.scope === 'class' ? (
+                            <span className="inline-block rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
+                              {isOwnerQuestion ? 'Added by Owner · ' : ''}Assigned to Class: {assignedClassLabel}
+                            </span>
+                          ) : assignment?.scope === 'year_group' ? (
+                            <span className="inline-block rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800">
+                              {isOwnerQuestion ? 'Added by Owner · ' : ''}Assigned to Year Group: {assignment.year_group}
                             </span>
                           ) : assignment?.scope === 'selected' ? (
                             <span className="inline-block rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
-                              Added by Owner · Assigned to {assignment.student_ids.length} Student(s)
+                              {isOwnerQuestion ? 'Added by Owner · ' : ''}Assigned to {assignment.student_ids.length} Student(s)
                             </span>
-                          ) : (
+                          ) : isOwnerQuestion ? (
                             <span className="inline-block rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                              Added by Owner · Teachers Only (Unassigned)
+                              {isOwnerOrAdmin
+                                ? 'Owner Question · Visible to Teachers Only Until Assigned'
+                                : 'Added by Owner · Teachers Only (Unassigned)'}
                             </span>
-                          )}
+                          ) : null}
                         </div>
                       )}
                     </div>
@@ -3559,7 +3936,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               </button>
                             </>
                           )}
-                          {currentUser.role === 'teacher' && !readOnly && (
+                          {!readOnly && (
                             <button
                               type="button"
                               onClick={() => openAssignEditor(q)}
@@ -3567,6 +3944,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             >
                               <Users className="h-3 w-3" />
                               {assignment ? 'Edit Assignment' : 'Assign Students'}
+                            </button>
+                          )}
+                          {canEditQuestion && (
+                            <button
+                              type="button"
+                              onClick={() => openEditQuestionModal(q)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Edit Q &amp; Answers
                             </button>
                           )}
                           {!readOnly && (
@@ -3649,15 +4036,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         </div>
                       )}
 
-                      {isAssigningThis && !readOnly && currentUser.role === 'teacher' && (
+                      {isAssigningThis && !readOnly && (
                         <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 space-y-2.5 text-xs">
-                          <p className="font-bold text-slate-900">Assign Question to Students</p>
-                          <div className="flex flex-wrap gap-2">
+                          <p className="font-bold text-slate-900">Assign Question To</p>
+                          <div className="flex flex-wrap gap-1.5">
                             {(
                               [
                                 { id: 'none', label: 'Teachers Only' },
-                                { id: 'all', label: 'All My Students' },
-                                { id: 'selected', label: 'Selected Students' },
+                                { id: 'all', label: 'All Students' },
+                                { id: 'class', label: 'Class' },
+                                { id: 'year_group', label: 'Year Group' },
+                                { id: 'selected', label: 'Students' },
                               ] as const
                             ).map((opt) => (
                               <button
@@ -3675,8 +4064,38 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             ))}
                           </div>
 
+                          {draftAssignScope === 'class' && (
+                            <select
+                              value={draftAssignClassId}
+                              onChange={(e) => setDraftAssignClassId(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                            >
+                              <option value="">Select Class…</option>
+                              {classes.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          {draftAssignScope === 'year_group' && (
+                            <select
+                              value={draftAssignYearGroup}
+                              onChange={(e) => setDraftAssignYearGroup(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                            >
+                              <option value="">Select Year Group…</option>
+                              {yearGroupOptions.map((yg) => (
+                                <option key={yg} value={yg}>
+                                  {yg}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
                           {draftAssignScope === 'selected' && (
-                            <div className="max-h-32 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 space-y-1">
+                            <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 space-y-1">
                               {students.length === 0 ? (
                                 <p className="text-slate-500">No students assigned to your account.</p>
                               ) : (
@@ -3696,6 +4115,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                       />
                                       <span className="truncate">
                                         {st.full_name} {stClassName ? `(${stClassName})` : ''}
+                                        {st.year_group ? ` · ${st.year_group}` : ''}
                                       </span>
                                     </label>
                                   );
@@ -3730,22 +4150,402 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Edit Published Question & Answers Modal */}
+        {editingQuestion && !readOnly && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4 backdrop-blur-sm">
+            <form
+              onSubmit={handleSaveQuestionEdit}
+              className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-5 sm:p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">Edit Published Question &amp; Answers</h3>
+                  <p className="text-xs text-slate-500">
+                    Update the question prompt, topic, year group, points, answer type, slot questions, or accepted answers.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingQuestion(null)}
+                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Question Title / Prompt</label>
+                  <input
+                    type="text"
+                    required
+                    value={editQTitle}
+                    onChange={(e) => setEditQTitle(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Topic</label>
+                  <select
+                    required
+                    value={editQTopicId}
+                    onChange={(e) => setEditQTopicId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {editableTopics.map((t) => {
+                      const sub = subjects.find((s) => s.id === t.subject_id);
+                      return (
+                        <option key={t.id} value={t.id}>
+                          {sub ? `${sub.name} — ${t.name}` : t.name}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Stage / Grade Level</label>
+                  <input
+                    type="text"
+                    value={editQStage}
+                    onChange={(e) => setEditQStage(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Target Year Group</label>
+                  <select
+                    value={editQYearGroup}
+                    onChange={(e) => setEditQYearGroup(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="">All Year Groups</option>
+                    {yearGroupOptions.map((yg) => (
+                      <option key={yg} value={yg}>
+                        {yg}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Points</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={editQPoints}
+                      onChange={(e) => setEditQPoints(Number(e.target.value))}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Width (cm)</label>
+                    <input
+                      type="number"
+                      step={0.1}
+                      min={1}
+                      placeholder="Optional"
+                      value={editQWidthCm}
+                      onChange={(e) => setEditQWidthCm(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Standards Tags (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={editQStandardsRaw}
+                    onChange={(e) => setEditQStandardsRaw(e.target.value)}
+                    placeholder="e.g. 5.NF.A.1, CAM-M-5Gg.02"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* Image & Audio replacement */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">Question Image</label>
+                  {editQImageUrl && !editQNewImageFile && (
+                    <div className="flex items-center gap-2">
+                      <img
+                        src={editQImageUrl}
+                        alt="Current question diagram"
+                        className="h-14 w-20 rounded border border-slate-200 bg-white object-contain"
+                      />
+                      {editQMode !== 'short' && (
+                        <button
+                          type="button"
+                          onClick={() => setEditQImageUrl('')}
+                          className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Remove Image
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => setEditQNewImageFile(e.target.files?.[0] || null)}
+                    className="block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-blue-50 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-blue-700"
+                  />
+                </div>
+                {(canAttachAudio || editQAudioUrl) && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">Listening Audio</label>
+                    {editQAudioUrl && !editQNewAudioFile && (
+                      <div className="flex items-center justify-between gap-2 rounded bg-white px-2 py-1 border border-slate-200 text-xs">
+                        <span className="truncate text-teal-800">{editQAudioName || 'Attached audio'}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditQAudioUrl(null);
+                            setEditQAudioName(null);
+                          }}
+                          className="text-rose-600 font-semibold hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
+                    {canAttachAudio && (
+                      <input
+                        type="file"
+                        accept="audio/*"
+                        onChange={(e) => setEditQNewAudioFile(e.target.files?.[0] || null)}
+                        className="block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-teal-50 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-teal-700"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Answer Mode Selector */}
+              <div className="space-y-3 rounded-xl border border-slate-200 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800">Answer Type &amp; Solutions</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'short', label: 'Short Answer Slots' },
+                        { id: 'mcq', label: 'Multiple Choice' },
+                        { id: 'match', label: 'Match Pairs' },
+                        { id: 'explanation', label: 'AI Explanation' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setEditQMode(m.id)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                          editQMode === m.id
+                            ? 'border-teal-600 bg-teal-600 text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {editQMode === 'short' && (
+                  <div className="space-y-2.5">
+                    {editQShortSlots.map((slot, sIdx) => (
+                      <div key={sIdx} className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-700">Slot {sIdx + 1}</span>
+                          {editQShortSlots.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditQShortSlots((prev) => prev.filter((_, idx) => idx !== sIdx))
+                              }
+                              className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                            >
+                              Remove Slot
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          placeholder={`Optional question/label for Slot ${sIdx + 1} (e.g. Find angle a)`}
+                          value={slot.prompt}
+                          onChange={(e) =>
+                            setEditQShortSlots((prev) =>
+                              prev.map((row, idx) => (idx === sIdx ? { ...row, prompt: e.target.value } : row)),
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder="Accepted answer(s), comma-separated (e.g. 48, 48 deg)"
+                          value={slot.answers}
+                          onChange={(e) =>
+                            setEditQShortSlots((prev) =>
+                              prev.map((row, idx) => (idx === sIdx ? { ...row, answers: e.target.value } : row)),
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditQShortSlots((prev) => [...prev, { prompt: '', answers: '' }])
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add Another Answer Slot
+                    </button>
+                  </div>
+                )}
+
+                {editQMode === 'mcq' && (
+                  <div className="space-y-2">
+                    <p className="text-[11px] text-slate-500">
+                      Select the radio button next to the correct option.
+                    </p>
+                    {editQMcqOptions.map((opt, oIdx) => (
+                      <div key={oIdx} className="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="edit-q-mcq-correct"
+                          checked={editQMcqCorrectIdx === oIdx}
+                          onChange={() => setEditQMcqCorrectIdx(oIdx)}
+                        />
+                        <input
+                          type="text"
+                          value={opt}
+                          placeholder={`Option ${String.fromCharCode(65 + oIdx)}`}
+                          onChange={(e) =>
+                            setEditQMcqOptions((prev) =>
+                              prev.map((val, idx) => (idx === oIdx ? e.target.value : val)),
+                            )
+                          }
+                          className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                        />
+                        {editQMcqOptions.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditQMcqOptions((prev) => prev.filter((_, idx) => idx !== oIdx));
+                              if (editQMcqCorrectIdx >= oIdx && editQMcqCorrectIdx > 0) {
+                                setEditQMcqCorrectIdx((c) => Math.max(0, c - 1));
+                              }
+                            }}
+                            className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {editQMcqOptions.length < 8 && (
+                      <button
+                        type="button"
+                        onClick={() => setEditQMcqOptions((prev) => [...prev, ''])}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" /> Add Option
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {editQMode === 'match' && (
+                  <MatchPairsEditor pairs={editQMatchPairs} onChange={setEditQMatchPairs} />
+                )}
+
+                {editQMode === 'explanation' && (
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      placeholder="Optional sub-question prompt"
+                      value={editQExplanationPrompt}
+                      onChange={(e) => setEditQExplanationPrompt(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    />
+                    <textarea
+                      rows={3}
+                      required
+                      placeholder="Model meaning / expected explanation for AI checking"
+                      value={editQExplanationText}
+                      onChange={(e) => setEditQExplanationText(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setEditingQuestion(null)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingQuestionEdit}
+                  className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingQuestionEdit ? 'Saving Changes…' : 'Save Question Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     );
   }
 
   // --- CLASSROOM MANAGEMENT (Teacher / Admin) ---
-  const rankedStudents = assignPlaces(
-    students.filter(
-      (s) =>
-        !search.trim() ||
-        s.full_name.toLowerCase().includes(search.trim().toLowerCase()) ||
-        (s.username || '').toLowerCase().includes(search.trim().toLowerCase()),
-    ),
-  );
-  const avgScore = students.length
-    ? Math.round(students.reduce((a, s) => a + (s.score || 0), 0) / students.length)
+  const resolveStudentYearGroup = (s: UserProfile): string => {
+    if (s.year_group && s.year_group.trim()) return s.year_group.trim();
+    const cls = s.class_id ? classes.find((c) => c.id === s.class_id) : undefined;
+    return (cls?.year_group || cls?.stage || '').trim();
+  };
+
+  const classroomFilteredBase = students.filter((s) => {
+    if (classroomFilterClassId !== 'all') {
+      if (classroomFilterClassId === '__unassigned__') {
+        if (s.class_id) return false;
+      } else if (s.class_id !== classroomFilterClassId) {
+        return false;
+      }
+    }
+    if (classroomFilterYearGroup !== 'all') {
+      const yg = resolveStudentYearGroup(s);
+      if (yg.toLowerCase() !== classroomFilterYearGroup.toLowerCase()) return false;
+    }
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      if (
+        !s.full_name.toLowerCase().includes(q) &&
+        !(s.username || '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const rankedStudents = assignPlaces(classroomFilteredBase);
+  const avgScore = classroomFilteredBase.length
+    ? Math.round(classroomFilteredBase.reduce((a, s) => a + (s.score || 0), 0) / classroomFilteredBase.length)
     : 0;
+  const hasClassroomFilters =
+    classroomFilterClassId !== 'all' || classroomFilterYearGroup !== 'all' || Boolean(search.trim());
 
   return (
     <div className="space-y-6">
@@ -3753,23 +4553,23 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         <div>
           <h2 className="text-2xl font-bold text-slate-900">Classroom &amp; User Management</h2>
           <p className="mt-0.5 text-sm text-slate-600">
-            Organize classes, register students &amp; parents, and export class leaderboards to PDF or Excel.
+            Filter students by Year Group or Class, organize rosters, and export leaderboards to PDF or Excel.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => exportClassDashboardExcel(students, currentUser.school_name)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            onClick={() => exportClassDashboardExcel(classroomFilteredBase, currentUser.school_name)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
             <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
             Excel
           </button>
           <button
             type="button"
-            onClick={() => exportClassDashboardPDF(students, currentUser.full_name, currentUser.school_name)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            onClick={() => exportClassDashboardPDF(classroomFilteredBase, currentUser.full_name, currentUser.school_name)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
             <FileText className="h-4 w-4 text-rose-600" />
             PDF
@@ -3780,11 +4580,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       {/* KPIs */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Students</p>
-          <p className="mt-1 font-mono-num text-2xl font-bold text-slate-900">{students.length}</p>
+          <p className="text-xs text-slate-500">
+            {hasClassroomFilters ? `Matching Students (${classroomFilteredBase.length} of ${students.length})` : 'Students'}
+          </p>
+          <p className="mt-1 font-mono-num text-2xl font-bold text-slate-900">{classroomFilteredBase.length}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Class Average</p>
+          <p className="text-xs text-slate-500">Average Score</p>
           <p className="mt-1 font-mono-num text-2xl font-bold text-blue-700">{avgScore} pts</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -4153,15 +4955,66 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
         {/* Right: Class Dashboard Table */}
         <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 ${readOnly ? 'lg:col-span-12' : 'lg:col-span-8'}`}>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-base font-bold text-slate-900">Class Roster &amp; Rankings</h3>
-            <input
-              type="search"
-              placeholder="Search student…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full sm:w-56 rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-            />
+          <div className="mb-4 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-slate-900">
+                Class Roster &amp; Rankings ({rankedStudents.length})
+              </h3>
+              {hasClassroomFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClassroomFilterClassId('all');
+                    setClassroomFilterYearGroup('all');
+                    setSearch('');
+                  }}
+                  className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <select
+                value={classroomFilterYearGroup}
+                onChange={(e) => setClassroomFilterYearGroup(e.target.value)}
+                aria-label="Filter by Year Group"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm"
+              >
+                <option value="all">All Year Groups</option>
+                {Array.from(
+                  new Set([
+                    ...yearGroupOptions,
+                    ...students.map((s) => resolveStudentYearGroup(s)).filter(Boolean),
+                  ]),
+                ).map((yg) => (
+                  <option key={yg} value={yg}>
+                    {yg}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={classroomFilterClassId}
+                onChange={(e) => setClassroomFilterClassId(e.target.value)}
+                aria-label="Filter by Class"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm"
+              >
+                <option value="all">All Classes</option>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+                <option value="__unassigned__">No Class Assigned</option>
+              </select>
+              <input
+                type="search"
+                placeholder="Search student…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+              />
+            </div>
           </div>
 
           <div className="overflow-x-auto">
