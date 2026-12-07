@@ -9,6 +9,8 @@ import {
   Pencil,
   Plus,
   Ruler,
+  Search,
+  Send,
   Trash2,
   Upload,
   UserPlus,
@@ -198,7 +200,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [answerGroups, setAnswerGroups] = useState<AnswerGroup[]>([]);
   const [qFilterSubject, setQFilterSubject] = useState('all');
   const [qFilterTopic, setQFilterTopic] = useState('all');
-  const [qFilterOrigin, setQFilterOrigin] = useState<'all' | 'owner' | 'mine'>('all');
+  const [qFilterOrigin, setQFilterOrigin] = useState<'all' | 'teachers' | 'shared_to_me' | 'owner' | 'mine'>('all');
+  const [qFilterSchool, setQFilterSchool] = useState('all');
+  const [qFilterTeacher, setQFilterTeacher] = useState('all');
+  const [qSearchQuery, setQSearchQuery] = useState('');
   const [publishingQ, setPublishingQ] = useState(false);
   const [qPublishMode, setQPublishMode] = useState<'single' | 'batch'>('single');
   const [batchItems, setBatchItems] = useState<BatchDraftItem[]>([]);
@@ -207,13 +212,31 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [draftStdInput, setDraftStdInput] = useState('');
   const [savingStd, setSavingStd] = useState(false);
 
-  // Question assignment state (All, Class, Year Group, Selected Students)
+  // Question assignment state (All, Class, Year Group, Selected Students) + Bulk Selection
   const [expandedAssignQId, setExpandedAssignQId] = useState<string | null>(null);
   const [draftAssignScope, setDraftAssignScope] = useState<'none' | 'all' | 'class' | 'year_group' | 'selected'>('none');
   const [draftAssignClassId, setDraftAssignClassId] = useState<string>('');
   const [draftAssignYearGroup, setDraftAssignYearGroup] = useState<string>('');
   const [draftAssignStudentIds, setDraftAssignStudentIds] = useState<string[]>([]);
   const [savingAssign, setSavingAssign] = useState(false);
+
+  const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
+  const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
+  const [bulkAssignScope, setBulkAssignScope] = useState<'none' | 'all' | 'class' | 'year_group' | 'selected'>('class');
+  const [bulkAssignClassId, setBulkAssignClassId] = useState<string>('');
+  const [bulkAssignYearGroup, setBulkAssignYearGroup] = useState<string>('');
+  const [bulkAssignStudentIds, setBulkAssignStudentIds] = useState<string[]>([]);
+  const [bulkAssignStudentSearch, setBulkAssignStudentSearch] = useState('');
+  const [savingBulkAssign, setSavingBulkAssign] = useState(false);
+
+  // Owner Send-to-Teachers Modal state
+  const [shareModalQIds, setShareModalQIds] = useState<string[]>([]);
+  const [shareTargetTeacherIds, setShareTargetTeacherIds] = useState<string[]>([]);
+  const [shareTeacherSearch, setShareTeacherSearch] = useState('');
+  const [shareTeacherSchoolFilter, setShareTeacherSchoolFilter] = useState('all');
+  const [shareNote, setShareNote] = useState('');
+  const [sendingShare, setSendingShare] = useState(false);
+  const [revokingShareKey, setRevokingShareKey] = useState<string | null>(null);
 
   // Edit published question & answers modal state
   const [editingQuestion, setEditingQuestion] = useState<MathQuestion | null>(null);
@@ -1250,6 +1273,127 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       onNotify(err.message || 'Could not save question assignment.', 'error');
     } finally {
       setSavingAssign(false);
+    }
+  };
+
+  const toggleSelectQuestion = (questionId: string) => {
+    setSelectedQuestionIds((prev) =>
+      prev.includes(questionId) ? prev.filter((id) => id !== questionId) : [...prev, questionId],
+    );
+  };
+
+  const handleBulkAssignSubmit = async () => {
+    if (selectedQuestionIds.length === 0) {
+      onNotify('Select at least one question first.', 'error');
+      return;
+    }
+    const targetClassId = bulkAssignClassId || classes[0]?.id || '';
+    const targetYearGroup = bulkAssignYearGroup || yearGroupOptions[0] || '';
+    if (bulkAssignScope === 'class' && !targetClassId) {
+      onNotify('Select a class to assign the selected questions.', 'error');
+      return;
+    }
+    if (bulkAssignScope === 'year_group' && !targetYearGroup) {
+      onNotify('Select a Year Group to assign the selected questions.', 'error');
+      return;
+    }
+    if (bulkAssignScope === 'selected' && bulkAssignStudentIds.length === 0) {
+      onNotify('Select at least one student or switch assignment scope.', 'error');
+      return;
+    }
+
+    setSavingBulkAssign(true);
+    try {
+      const res = await apiRequest<{ updated_count: number }>('/api/questions/bulk-assign', {
+        method: 'PUT',
+        body: JSON.stringify({
+          question_ids: selectedQuestionIds,
+          scope: bulkAssignScope,
+          class_id: bulkAssignScope === 'class' ? targetClassId : null,
+          year_group: bulkAssignScope === 'year_group' ? targetYearGroup : null,
+          student_ids: bulkAssignScope === 'selected' ? bulkAssignStudentIds : [],
+        }),
+      });
+      const assignedClassName = classes.find((c) => c.id === targetClassId)?.name || 'Class';
+      onNotify(
+        bulkAssignScope === 'none'
+          ? `${res.updated_count} question(s) set to Teachers Only.`
+          : bulkAssignScope === 'all'
+            ? `${res.updated_count} question(s) assigned to all accessible students.`
+            : bulkAssignScope === 'class'
+              ? `${res.updated_count} question(s) assigned to class "${assignedClassName}".`
+              : bulkAssignScope === 'year_group'
+                ? `${res.updated_count} question(s) assigned to Year Group "${targetYearGroup}".`
+                : `${res.updated_count} question(s) assigned to ${bulkAssignStudentIds.length} student(s).`,
+        'success',
+      );
+      setBulkAssignOpen(false);
+      setSelectedQuestionIds([]);
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not bulk-assign selected questions.', 'error');
+    } finally {
+      setSavingBulkAssign(false);
+    }
+  };
+
+  const openShareToTeachersModal = (questionIds: string[]) => {
+    if (questionIds.length === 0) return;
+    setShareModalQIds(questionIds);
+    setShareTargetTeacherIds([]);
+    setShareTeacherSearch('');
+    setShareTeacherSchoolFilter('all');
+    setShareNote('');
+  };
+
+  const handleSendQuestionsToTeachers = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (shareModalQIds.length === 0 || shareTargetTeacherIds.length === 0) {
+      onNotify('Select at least one teacher to receive the selected question(s).', 'error');
+      return;
+    }
+    setSendingShare(true);
+    try {
+      const res = await apiRequest<{ added_count: number; question_count: number; teacher_count: number }>(
+        '/api/owner/questions/share',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            question_ids: shareModalQIds,
+            teacher_ids: shareTargetTeacherIds,
+            note: shareNote.trim() || undefined,
+          }),
+        },
+      );
+      onNotify(
+        `Sent ${res.question_count} question(s) to ${res.teacher_count} teacher(s) (${res.added_count} new share${res.added_count === 1 ? '' : 's'}).`,
+        'success',
+      );
+      setShareModalQIds([]);
+      setShareTargetTeacherIds([]);
+      setSelectedQuestionIds([]);
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not send questions to teachers.', 'error');
+    } finally {
+      setSendingShare(false);
+    }
+  };
+
+  const handleRevokeTeacherShare = async (questionId: string, teacherId: string) => {
+    const key = `${questionId}:${teacherId}`;
+    setRevokingShareKey(key);
+    try {
+      await apiRequest('/api/owner/questions/share', {
+        method: 'DELETE',
+        body: JSON.stringify({ question_id: questionId, teacher_id: teacherId }),
+      });
+      onNotify('Removed teacher share access.', 'info');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not remove teacher share.', 'error');
+    } finally {
+      setRevokingShareKey(null);
     }
   };
 
@@ -2374,26 +2518,82 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     const activeSubjectObj = editableSubjects.find((s) => s.id === activeSubjectId) || null;
     const subjectTopics = topics.filter((t) => t.subject_id === activeSubjectId);
 
+    const teacherContributors = Array.from(
+      new Map(
+        questions
+          .filter((q) => {
+            const cRole = q.created_by_role || users.find((u) => u.id === q.created_by)?.role;
+            return Boolean(q.created_by && cRole === 'teacher');
+          })
+          .map((q) => [
+            q.created_by!,
+            {
+              id: q.created_by!,
+              name: q.created_by_name || users.find((u) => u.id === q.created_by)?.full_name || 'Teacher',
+              schoolName:
+                q.created_by_school_name ||
+                schools.find((s) => s.id === (q.created_by_school_id || users.find((u) => u.id === q.created_by)?.school_id))?.name ||
+                '',
+            },
+          ]),
+      ).values(),
+    ).sort((a, b) => a.name.localeCompare(b.name));
+
     const filteredQs = questions.filter((q) => {
       if (qFilterTopic !== 'all' && q.topic_id !== qFilterTopic) return false;
       if (qFilterSubject !== 'all') {
         const t = topics.find((x) => x.id === q.topic_id);
         if (!t || t.subject_id !== qFilterSubject) return false;
       }
-      const creatorRole = q.created_by_role || users.find((u) => u.id === q.created_by)?.role;
+      const creatorUser = q.created_by ? users.find((u) => u.id === q.created_by) : undefined;
+      const creatorRole = q.created_by_role || creatorUser?.role;
+      const creatorSchoolId = q.created_by_school_id ?? creatorUser?.school_id ?? null;
+      if (qFilterOrigin === 'teachers' && creatorRole !== 'teacher') return false;
+      if (qFilterOrigin === 'shared_to_me' && !q.shared_by_owner) return false;
       if (qFilterOrigin === 'owner' && creatorRole !== 'owner') return false;
       if (qFilterOrigin === 'mine' && q.created_by !== currentUser.id) return false;
+      if (isOwner && qFilterSchool !== 'all' && creatorSchoolId !== qFilterSchool) return false;
+      if (isOwner && qFilterTeacher !== 'all' && q.created_by !== qFilterTeacher) return false;
+      if (qSearchQuery.trim()) {
+        const needle = qSearchQuery.trim().toLowerCase();
+        const t = topics.find((x) => x.id === q.topic_id);
+        const s = t ? subjects.find((sub) => sub.id === t.subject_id) : undefined;
+        const haystack = [
+          q.title,
+          q.created_by_name || '',
+          q.created_by_school_name || '',
+          t?.name || q.topic_name || '',
+          s?.name || q.subject_name || '',
+          ...(q.standards || []),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(needle)) return false;
+      }
       return true;
     });
+
+    const filteredIdSet = new Set(filteredQs.map((q) => q.id));
+    const selectedVisibleCount = selectedQuestionIds.filter((id) => filteredIdSet.has(id)).length;
+    const allVisibleSelected = filteredQs.length > 0 && selectedVisibleCount === filteredQs.length;
+    const teacherBankCount = questions.filter((q) => {
+      const cRole = q.created_by_role || users.find((u) => u.id === q.created_by)?.role;
+      return cRole === 'teacher';
+    }).length;
+    const sharedToMeCount = questions.filter((q) => Boolean(q.shared_by_owner)).length;
 
     return (
       <div className="space-y-6">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900">Subjects, Topics &amp; Question Bank</h2>
+          <h2 className="text-2xl font-bold text-slate-900">
+            {isOwner ? 'Subjects, Teacher Question Bank & Global Bank' : 'Subjects, Topics & Question Bank'}
+          </h2>
           <p className="mt-0.5 text-sm text-slate-600">
-            {isOwnerOrAdmin
-              ? 'Add or remove school subjects, divide each subject into topics, assign subject teachers, and publish visual practice questions.'
-              : 'Divide your assigned subjects into organized topics and publish visual practice questions.'}
+            {isOwner
+              ? 'Manage subjects and topics, browse every question uploaded by teachers across all schools with full author attribution, send questions to other teachers, or bulk-assign multiple questions.'
+              : isOwnerOrAdmin
+                ? 'Add or remove school subjects, divide each subject into topics, assign subject teachers, and bulk-assign visual practice questions.'
+                : 'Divide your assigned subjects into organized topics, publish visual practice questions, and assign one or multiple questions at once.'}
           </p>
         </div>
 
@@ -3710,56 +3910,346 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </form>
           )}
 
-          <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 ${readOnly || qPublishMode === 'batch' ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-base font-bold text-slate-900">Published Questions ({filteredQs.length})</h3>
-              <div className="flex flex-wrap gap-2">
-                <select
-                  value={qFilterOrigin}
-                  onChange={(e) => setQFilterOrigin(e.target.value as 'all' | 'owner' | 'mine')}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-                >
-                  <option value="all">All Questions</option>
-                  <option value="owner">Added by Owner</option>
-                  <option value="mine">My Uploads</option>
-                </select>
-                <select
-                  value={qFilterSubject}
-                  onChange={(e) => {
-                    setQFilterSubject(e.target.value);
-                    setQFilterTopic('all');
-                  }}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-                >
-                  <option value="all">{isOwnerOrAdmin ? 'All Subjects' : 'My Subject(s)'}</option>
-                  {(isOwnerOrAdmin ? subjects : editableSubjects).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.icon} {s.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={qFilterTopic}
-                  onChange={(e) => setQFilterTopic(e.target.value)}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-                >
-                  <option value="all">All Topics</option>
-                  {topics
-                    .filter((t) => qFilterSubject === 'all' || t.subject_id === qFilterSubject)
-                    .map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.icon} {t.name}
-                      </option>
-                    ))}
-                </select>
+          <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 space-y-4 ${readOnly || qPublishMode === 'batch' ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 tabular-nums">
+                  {isOwner && qFilterOrigin === 'teachers'
+                    ? `Teacher Question Bank (${filteredQs.length})`
+                    : `Published Questions (${filteredQs.length})`}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {isOwner
+                    ? `All teacher-uploaded questions (${teacherBankCount}) are saved here with contributor details. Select questions to assign or send to other teachers.`
+                    : sharedToMeCount > 0
+                      ? `Includes ${sharedToMeCount} question(s) sent to you by the Platform Owner. Select multiple questions to assign together.`
+                      : 'Select one or multiple questions using checkboxes to assign them together to a class, year group, or students.'}
+                </p>
               </div>
+              {!readOnly && filteredQs.length > 0 && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (allVisibleSelected) {
+                        setSelectedQuestionIds((prev) => prev.filter((id) => !filteredIdSet.has(id)));
+                      } else {
+                        setSelectedQuestionIds((prev) =>
+                          Array.from(new Set([...prev, ...filteredQs.map((q) => q.id)])),
+                        );
+                      }
+                    }}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {allVisibleSelected ? 'Deselect All' : `Select All (${filteredQs.length})`}
+                  </button>
+                  {selectedQuestionIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedQuestionIds([]);
+                        setBulkAssignOpen(false);
+                      }}
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[180px]">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={qSearchQuery}
+                  onChange={(e) => setQSearchQuery(e.target.value)}
+                  placeholder="Search title, teacher, school, or standard…"
+                  className="w-full rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-sm"
+                />
+              </div>
+              <select
+                value={qFilterOrigin}
+                onChange={(e) =>
+                  setQFilterOrigin(e.target.value as 'all' | 'teachers' | 'shared_to_me' | 'owner' | 'mine')
+                }
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+              >
+                <option value="all">All Questions</option>
+                {isOwner && (
+                  <option value="teachers">Teacher Question Bank ({teacherBankCount})</option>
+                )}
+                {currentUser.role === 'teacher' && (
+                  <option value="shared_to_me">Sent by Owner ({sharedToMeCount})</option>
+                )}
+                <option value="owner">Added by Owner</option>
+                <option value="mine">My Uploads</option>
+              </select>
+              {isOwner && (
+                <>
+                  <select
+                    value={qFilterSchool}
+                    onChange={(e) => setQFilterSchool(e.target.value)}
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+                  >
+                    <option value="all">All Schools</option>
+                    {schools.map((sc) => (
+                      <option key={sc.id} value={sc.id}>
+                        {sc.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={qFilterTeacher}
+                    onChange={(e) => setQFilterTeacher(e.target.value)}
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+                  >
+                    <option value="all">All Teachers ({teacherContributors.length})</option>
+                    {teacherContributors.map((tc) => (
+                      <option key={tc.id} value={tc.id}>
+                        {tc.name}
+                        {tc.schoolName ? ` (${tc.schoolName})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+              <select
+                value={qFilterSubject}
+                onChange={(e) => {
+                  setQFilterSubject(e.target.value);
+                  setQFilterTopic('all');
+                }}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+              >
+                <option value="all">{isOwnerOrAdmin ? 'All Subjects' : 'My Subject(s)'}</option>
+                {(isOwnerOrAdmin ? subjects : editableSubjects).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.icon} {s.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={qFilterTopic}
+                onChange={(e) => setQFilterTopic(e.target.value)}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+              >
+                <option value="all">All Topics</option>
+                {topics
+                  .filter((t) => qFilterSubject === 'all' || t.subject_id === qFilterSubject)
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.icon} {t.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            {selectedQuestionIds.length > 0 && !readOnly && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <p className="text-xs font-bold text-slate-900 tabular-nums">
+                    {selectedQuestionIds.length} question{selectedQuestionIds.length === 1 ? '' : 's'} selected
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!bulkAssignOpen) {
+                          setBulkAssignClassId((prev) => prev || classes[0]?.id || '');
+                          setBulkAssignYearGroup((prev) => prev || yearGroupOptions[0] || '');
+                        }
+                        setBulkAssignOpen((prev) => !prev);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      {bulkAssignOpen
+                        ? 'Hide Bulk Assign'
+                        : `Assign Selected (${selectedQuestionIds.length})`}
+                    </button>
+                    {isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => openShareToTeachersModal(selectedQuestionIds)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        Send to Teachers ({selectedQuestionIds.length})
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {bulkAssignOpen && (
+                  <div className="rounded-lg border border-blue-200 bg-white p-3 space-y-2.5 text-xs">
+                    <p className="font-bold text-slate-900">
+                      Assign all {selectedQuestionIds.length} selected question{selectedQuestionIds.length === 1 ? '' : 's'} to:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          { id: 'none', label: 'Teachers Only' },
+                          { id: 'all', label: 'All Students' },
+                          { id: 'class', label: 'Class' },
+                          { id: 'year_group', label: 'Year Group' },
+                          { id: 'selected', label: 'Specific Students' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setBulkAssignScope(opt.id)}
+                          className={`rounded-lg px-2.5 py-1 font-semibold border whitespace-nowrap shrink-0 cursor-pointer ${
+                            bulkAssignScope === opt.id
+                              ? 'bg-blue-700 text-white border-blue-700'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {bulkAssignScope === 'class' && (
+                      <select
+                        value={bulkAssignClassId || classes[0]?.id || ''}
+                        onChange={(e) => setBulkAssignClassId(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="">Select Class…</option>
+                        {classes.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {bulkAssignScope === 'year_group' && (
+                      <select
+                        value={bulkAssignYearGroup || yearGroupOptions[0] || ''}
+                        onChange={(e) => setBulkAssignYearGroup(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="">Select Year Group…</option>
+                        {yearGroupOptions.map((yg) => (
+                          <option key={yg} value={yg}>
+                            {yg}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {bulkAssignScope === 'selected' && (
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={bulkAssignStudentSearch}
+                            onChange={(e) => setBulkAssignStudentSearch(e.target.value)}
+                            placeholder="Filter students by name or class…"
+                            className="flex-1 min-w-[160px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setBulkAssignStudentIds(students.map((s) => s.id))}
+                            className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            Select All ({students.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBulkAssignStudentIds([])}
+                            className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-500 hover:bg-slate-50 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                        <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/50 p-2 space-y-1">
+                          {students.length === 0 ? (
+                            <p className="text-slate-500">No students available in your scope.</p>
+                          ) : (
+                            students
+                              .filter((st) => {
+                                if (!bulkAssignStudentSearch.trim()) return true;
+                                const q = bulkAssignStudentSearch.trim().toLowerCase();
+                                const clsName = classes.find((c) => c.id === st.class_id)?.name || '';
+                                return (
+                                  st.full_name.toLowerCase().includes(q) ||
+                                  clsName.toLowerCase().includes(q) ||
+                                  (st.year_group || '').toLowerCase().includes(q)
+                                );
+                              })
+                              .map((st) => {
+                                const checked = bulkAssignStudentIds.includes(st.id);
+                                const stClassName = classes.find((c) => c.id === st.class_id)?.name;
+                                return (
+                                  <label key={st.id} className="flex items-center gap-2 text-slate-800 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        setBulkAssignStudentIds((prev) =>
+                                          checked ? prev.filter((id) => id !== st.id) : [...prev, st.id],
+                                        )
+                                      }
+                                    />
+                                    <span className="truncate">
+                                      {st.full_name} {stClassName ? `(${stClassName})` : ''}
+                                      {st.year_group ? ` · ${st.year_group}` : ''}
+                                    </span>
+                                  </label>
+                                );
+                              })
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setBulkAssignOpen(false)}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-600 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingBulkAssign}
+                        onClick={handleBulkAssignSubmit}
+                        className="rounded-lg bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        {savingBulkAssign
+                          ? 'Assigning…'
+                          : `Apply to ${selectedQuestionIds.length} Question${selectedQuestionIds.length === 1 ? '' : 's'}`}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {filteredQs.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center text-sm text-slate-500">
+                No questions match the current filters. Try clearing filters or upload a new question.
+              </div>
+            ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {filteredQs.map((q) => {
                 const topic = topics.find((t) => t.id === q.topic_id);
                 const subject = subjects.find((s) => s.id === topic?.subject_id);
-                const creatorRole = q.created_by_role || users.find((u) => u.id === q.created_by)?.role;
+                const topicName = topic?.name || q.topic_name || '';
+                const subjectName = subject?.name || q.subject_name || '';
+                const creatorUser = q.created_by ? users.find((u) => u.id === q.created_by) : undefined;
+                const creatorRole = q.created_by_role || creatorUser?.role;
+                const creatorSchoolName =
+                  q.created_by_school_name ||
+                  (creatorUser?.school_id ? schools.find((s) => s.id === creatorUser.school_id)?.name : null) ||
+                  null;
                 const isOwnerQuestion = creatorRole === 'owner';
                 const assignment = questionAssignments.find(
                   (a) => a.question_id === q.id && a.teacher_id === currentUser.id,
@@ -3771,13 +4261,40 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     (currentUser.role === 'admin' && !isOwnerQuestion) ||
                     q.created_by === currentUser.id ||
                     supervisedStaffIds.has(q.created_by || ''));
+                const canEditStandards =
+                  !readOnly &&
+                  (isOwnerOrAdmin || !q.shared_by_owner || canEditQuestion);
+                const isSelected = selectedQuestionIds.includes(q.id);
                 const isAssigningThis = expandedAssignQId === q.id;
                 const assignedClassLabel = assignment?.class_id
                   ? classes.find((c) => c.id === assignment.class_id)?.name || assignment.class_name || 'Class'
                   : '';
                 return (
-                  <div key={q.id} className="flex flex-col justify-between rounded-xl border border-slate-200 p-4 space-y-3">
+                  <div
+                    key={q.id}
+                    className={`flex flex-col justify-between rounded-xl border p-4 space-y-3 transition-colors ${
+                      isSelected ? 'border-blue-500 bg-blue-50/20 ring-1 ring-blue-500/20' : 'border-slate-200 bg-white'
+                    }`}
+                  >
                     <div>
+                      <div className="mb-2 flex items-start justify-between gap-2">
+                        {!readOnly ? (
+                          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectQuestion(q.id)}
+                              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                            />
+                            <span>{isSelected ? 'Selected' : 'Select'}</span>
+                          </label>
+                        ) : (
+                          <span />
+                        )}
+                        <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                          {q.points} pts
+                        </span>
+                      </div>
                       {q.image_url && (
                         <img
                           src={q.image_url}
@@ -3797,10 +4314,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         </div>
                       )}
                       <p className="mt-2 text-xs text-slate-500">
-                        {subject ? `${subject.name} · ` : ''}
-                        {topic?.name ? `${topic.name} · ` : ''}
+                        {subjectName ? `${subjectName} · ` : ''}
+                        {topicName ? `${topicName} · ` : ''}
                         {q.stage}
-                        {q.target_year_group ? ` · ${q.target_year_group}` : ''} · {q.points} pts
+                        {q.target_year_group ? ` · ${q.target_year_group}` : ''}
                         {q.audio_url ? ' · Listening Audio' : ''}
                         {q.answer_mode === 'match'
                           ? ' · Match Pairs'
@@ -3809,12 +4326,26 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             : q.answer_mode === 'explanation'
                               ? ' · AI Meaning Check'
                               : ''}
-                        {q.created_by_name ? ` · By ${q.created_by_name}` : ''}
+                        {q.created_by_name
+                          ? ` · Added by ${q.created_by_name}${creatorSchoolName ? ` (${creatorSchoolName})` : ''}`
+                          : ''}
                       </p>
                       <h4 className="mt-1 text-sm font-bold text-slate-900">{q.title}</h4>
                       {q.standards && q.standards.length > 0 && (
                         <p className="mt-1 text-[11px] font-medium text-teal-800">
                           Standards: {q.standards.join(' · ')}
+                        </p>
+                      )}
+                      {q.shared_by_owner && currentUser.role === 'teacher' && (
+                        <p className="mt-1 text-[11px] font-semibold text-teal-700">
+                          Sent by Platform Owner · Original author: {q.created_by_name || 'Teacher'}
+                          {creatorSchoolName ? ` (${creatorSchoolName})` : ''}
+                        </p>
+                      )}
+                      {isOwner && q.shared_to_teachers && q.shared_to_teachers.length > 0 && (
+                        <p className="mt-1 text-[11px] font-semibold text-blue-700 tabular-nums">
+                          Sent to {q.shared_to_teachers.length} teacher{q.shared_to_teachers.length === 1 ? '' : 's'}:{' '}
+                          {q.shared_to_teachers.map((st) => st.teacher_name).join(', ')}
                         </p>
                       )}
                       {q.answer_mode === 'match' && q.match_pairs && q.match_pairs.length > 0 && (
@@ -3885,25 +4416,25 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         )}
 
                       {(isOwnerQuestion || assignment) && (
-                        <div className="mt-2">
+                        <div className="mt-2 text-[11px] font-semibold">
                           {assignment?.scope === 'all' ? (
-                            <span className="inline-block rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                              {isOwnerQuestion ? 'Added by Owner · ' : ''}Assigned to All Students
+                            <span className="text-emerald-700">
+                              {isOwnerQuestion ? 'Owner Question · ' : ''}Assigned to All Students
                             </span>
                           ) : assignment?.scope === 'class' ? (
-                            <span className="inline-block rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
-                              {isOwnerQuestion ? 'Added by Owner · ' : ''}Assigned to Class: {assignedClassLabel}
+                            <span className="text-blue-700">
+                              {isOwnerQuestion ? 'Owner Question · ' : ''}Assigned to Class: {assignedClassLabel}
                             </span>
                           ) : assignment?.scope === 'year_group' ? (
-                            <span className="inline-block rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800">
-                              {isOwnerQuestion ? 'Added by Owner · ' : ''}Assigned to Year Group: {assignment.year_group}
+                            <span className="text-indigo-700">
+                              {isOwnerQuestion ? 'Owner Question · ' : ''}Assigned to Year Group: {assignment.year_group}
                             </span>
                           ) : assignment?.scope === 'selected' ? (
-                            <span className="inline-block rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
-                              {isOwnerQuestion ? 'Added by Owner · ' : ''}Assigned to {assignment.student_ids.length} Student(s)
+                            <span className="text-teal-700 tabular-nums">
+                              {isOwnerQuestion ? 'Owner Question · ' : ''}Assigned to {assignment.student_ids.length} Student(s)
                             </span>
                           ) : isOwnerQuestion ? (
-                            <span className="inline-block rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                            <span className="text-amber-700">
                               {isOwnerOrAdmin
                                 ? 'Owner Question · Visible to Teachers Only Until Assigned'
                                 : 'Added by Owner · Teachers Only (Unassigned)'}
@@ -3946,6 +4477,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               {assignment ? 'Edit Assignment' : 'Assign Students'}
                             </button>
                           )}
+                          {isOwner && !readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => openShareToTeachersModal([q.id])}
+                              className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                            >
+                              <Send className="h-3 w-3" />
+                              Send to Teachers
+                            </button>
+                          )}
                           {canEditQuestion && (
                             <button
                               type="button"
@@ -3956,7 +4497,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               Edit Q &amp; Answers
                             </button>
                           )}
-                          {!readOnly && (
+                          {canEditStandards && (
                             <button
                               type="button"
                               onClick={() => {
@@ -3967,7 +4508,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                   setDraftStdInput((q.standards || []).join(', '));
                                 }
                               }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
                             >
                               Standards
                             </button>
@@ -3979,6 +4520,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             onClick={async () => {
                               try {
                                 await apiRequest(`/api/questions/${q.id}`, { method: 'DELETE' });
+                                setSelectedQuestionIds((prev) => prev.filter((id) => id !== q.id));
                                 onNotify('Question deleted.', 'info');
                                 await onRefresh();
                               } catch (err: any) {
@@ -4148,6 +4690,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 );
               })}
             </div>
+            )}
           </div>
         </div>
 
@@ -4505,6 +5048,236 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </form>
           </div>
         )}
+
+        {/* Owner Send Questions to Other Teachers Modal */}
+        {shareModalQIds.length > 0 && isOwner && !readOnly && (() => {
+          const modalQuestions = questions.filter((q) => shareModalQIds.includes(q.id));
+          const singleSharedQuestion = modalQuestions.length === 1 ? modalQuestions[0] : null;
+          const visibleTeachers = teachers.filter((t) => {
+            if (shareTeacherSchoolFilter !== 'all' && (t.school_id || '') !== shareTeacherSchoolFilter) {
+              return false;
+            }
+            if (shareTeacherSearch.trim()) {
+              const q = shareTeacherSearch.trim().toLowerCase();
+              const scName = schools.find((s) => s.id === t.school_id)?.name || '';
+              if (
+                !t.full_name.toLowerCase().includes(q) &&
+                !(t.email || '').toLowerCase().includes(q) &&
+                !scName.toLowerCase().includes(q)
+              ) {
+                return false;
+              }
+            }
+            return true;
+          });
+
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4 backdrop-blur-sm">
+              <form
+                onSubmit={handleSendQuestionsToTeachers}
+                className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 sm:p-6 shadow-2xl space-y-4"
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+                  <div>
+                    <h3 className="text-lg font-bold text-slate-900">
+                      Send Question{modalQuestions.length === 1 ? '' : 's'} to Teachers
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Recipients will see {modalQuestions.length === 1 ? 'this question' : `these ${modalQuestions.length} questions`} in their Question Bank and can assign {modalQuestions.length === 1 ? 'it' : 'them'} to their students.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShareModalQIds([])}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5 text-xs">
+                  <p className="font-bold text-slate-800 tabular-nums">
+                    Selected Question{modalQuestions.length === 1 ? '' : 's'} ({modalQuestions.length})
+                  </p>
+                  <div className="max-h-24 overflow-y-auto space-y-1 text-slate-700">
+                    {modalQuestions.map((mq) => (
+                      <div key={mq.id} className="truncate">
+                        • {mq.title}
+                        {mq.created_by_name ? ` (Added by ${mq.created_by_name})` : ''}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {singleSharedQuestion?.shared_to_teachers && singleSharedQuestion.shared_to_teachers.length > 0 && (
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3 space-y-2 text-xs">
+                    <p className="font-bold text-slate-900 tabular-nums">
+                      Already Sent To ({singleSharedQuestion.shared_to_teachers.length})
+                    </p>
+                    <div className="space-y-1.5 max-h-28 overflow-y-auto">
+                      {singleSharedQuestion.shared_to_teachers.map((st) => {
+                        const revokeKey = `${singleSharedQuestion.id}:${st.teacher_id}`;
+                        return (
+                          <div
+                            key={st.teacher_id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5"
+                          >
+                            <span className="truncate font-medium text-slate-800">
+                              {st.teacher_name}
+                              {st.school_name ? ` · ${st.school_name}` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={revokingShareKey === revokeKey}
+                              onClick={() => handleRevokeTeacherShare(singleSharedQuestion.id, st.teacher_id)}
+                              className="text-xs font-semibold text-rose-600 hover:underline disabled:opacity-50 shrink-0 cursor-pointer"
+                            >
+                              {revokingShareKey === revokeKey ? 'Removing…' : 'Remove'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 min-w-[160px]">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={shareTeacherSearch}
+                        onChange={(e) => setShareTeacherSearch(e.target.value)}
+                        placeholder="Search teachers by name, email, or school…"
+                        className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs"
+                      />
+                    </div>
+                    <select
+                      value={shareTeacherSchoolFilter}
+                      onChange={(e) => setShareTeacherSchoolFilter(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="all">All Schools</option>
+                      {schools.map((sc) => (
+                        <option key={sc.id} value={sc.id}>
+                          {sc.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-700 tabular-nums">
+                      Select Teachers ({shareTargetTeacherIds.length} selected)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShareTargetTeacherIds((prev) =>
+                            Array.from(new Set([...prev, ...visibleTeachers.map((t) => t.id)])),
+                          )
+                        }
+                        className="font-semibold text-teal-700 hover:underline cursor-pointer"
+                      >
+                        Select All Visible ({visibleTeachers.length})
+                      </button>
+                      {shareTargetTeacherIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShareTargetTeacherIds([])}
+                          className="font-semibold text-slate-500 hover:underline cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/50 p-2.5 space-y-1.5 text-xs">
+                    {visibleTeachers.length === 0 ? (
+                      <p className="p-2 text-center text-slate-500">No teacher accounts match your search.</p>
+                    ) : (
+                      visibleTeachers.map((t) => {
+                        const checked = shareTargetTeacherIds.includes(t.id);
+                        const tSchool = schools.find((s) => s.id === t.school_id)?.name || 'Unassigned School';
+                        const tSubjects = (t.subject_ids || [])
+                          .map((sid) => subjects.find((s) => s.id === sid)?.name)
+                          .filter(Boolean)
+                          .join(', ');
+                        const alreadySent = Boolean(
+                          singleSharedQuestion?.shared_to_teachers?.some((st) => st.teacher_id === t.id),
+                        );
+                        return (
+                          <label
+                            key={t.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 cursor-pointer hover:bg-slate-50"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setShareTargetTeacherIds((prev) =>
+                                    checked ? prev.filter((id) => id !== t.id) : [...prev, t.id],
+                                  )
+                                }
+                              />
+                              <div className="min-w-0">
+                                <p className="truncate font-semibold text-slate-900">{t.full_name}</p>
+                                <p className="truncate text-[11px] text-slate-500">
+                                  {tSchool}
+                                  {tSubjects ? ` · ${tSubjects}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            {alreadySent && (
+                              <span className="text-[11px] font-semibold text-blue-700 shrink-0">Already sent</span>
+                            )}
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Optional Note to Teachers
+                    </label>
+                    <input
+                      type="text"
+                      value={shareNote}
+                      onChange={(e) => setShareNote(e.target.value)}
+                      placeholder="e.g. Recommended practice set for Stage 5 fractions"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setShareModalQIds([])}
+                    className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={sendingShare || shareTargetTeacherIds.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {sendingShare
+                      ? 'Sending…'
+                      : `Send to ${shareTargetTeacherIds.length} Teacher${shareTargetTeacherIds.length === 1 ? '' : 's'}`}
+                  </button>
+                </div>
+              </form>
+            </div>
+          );
+        })()}
       </div>
     );
   }

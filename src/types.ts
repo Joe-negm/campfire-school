@@ -102,9 +102,28 @@ export interface MatchPair {
   right: string;
 }
 
+export interface QuestionShareRecipient {
+  teacher_id: string;
+  teacher_name: string;
+  school_id?: string | null;
+  school_name?: string | null;
+  shared_at: string;
+}
+
+export interface QuestionTeacherShare {
+  id: string;
+  question_id: string;
+  shared_by: string;
+  target_teacher_id: string;
+  note?: string | null;
+  created_at: string;
+}
+
 export interface MathQuestion {
   id: string;
   topic_id: string;
+  topic_name?: string;
+  subject_name?: string;
   title: string;
   stage: string;
   target_year_group?: string | null;
@@ -126,6 +145,11 @@ export interface MathQuestion {
   created_by?: string | null;
   created_by_name?: string | null;
   created_by_role?: UserRole | null;
+  created_by_school_id?: string | null;
+  created_by_school_name?: string | null;
+  shared_by_owner?: boolean;
+  shared_at?: string | null;
+  shared_to_teachers?: QuestionShareRecipient[];
   created_at: string;
 }
 

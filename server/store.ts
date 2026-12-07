@@ -401,6 +401,14 @@ export interface StoredDatabase {
     assigned_at: string;
     updated_at: string;
   }>;
+  question_teacher_shares: Array<{
+    id: string;
+    question_id: string;
+    shared_by: string;
+    target_teacher_id: string;
+    note?: string | null;
+    created_at: string;
+  }>;
   weekly_plans: Array<{
     id: string;
     school_id?: string | null;
@@ -950,6 +958,7 @@ function createInitialSeed(): StoredDatabase {
     student_evaluations: [],
     deployed_games: [],
     question_assignments: [],
+    question_teacher_shares: [],
     standard_assessments: [],
     tasks: [],
     chat_groups: [],
@@ -1080,6 +1089,10 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.question_assignments)) {
     db.question_assignments = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.question_teacher_shares)) {
+    db.question_teacher_shares = [];
     dirty = true;
   }
   if (!Array.isArray(db.quiz_submissions)) {
