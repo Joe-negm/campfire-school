@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { BookOpen, CheckCircle2, GraduationCap, ShieldCheck, Sparkles, Users } from 'lucide-react';
 import { apiRequest, setAuthToken } from '../lib/api';
 import type { UserProfile } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthScreenProps {
   needsOwnerSetup: boolean;
@@ -174,13 +175,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               className="h-full w-full object-cover"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-[#0F2942]/90 via-[#0F2942]/45 to-transparent" />
-            <div className="absolute bottom-5 left-6 right-6 text-white">
-              <p className="text-xs font-semibold tracking-wide text-amber-300">
-                Primary &amp; Lower Secondary · Multi-Subject School Hub
-              </p>
-              <h1 className="mt-1 text-balance text-2xl font-bold tracking-tight sm:text-3xl">
-                Campfire
-              </h1>
+            <div className="absolute bottom-5 left-6 right-6 flex items-end justify-between gap-3 text-white">
+              <div className="flex items-center gap-3 min-w-0">
+                <img
+                  src="/icon.svg"
+                  alt="Campfire app icon"
+                  className="h-11 w-11 rounded-xl border border-white/25 bg-white/10 shadow-md shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold tracking-wide text-amber-300 truncate">
+                    Primary &amp; Lower Secondary · Multi-Subject School Hub
+                  </p>
+                  <h1 className="mt-0.5 text-balance text-2xl font-bold tracking-tight sm:text-3xl">
+                    Campfire
+                  </h1>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -233,9 +243,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
             </div>
 
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 text-xs text-slate-500">
-              <span>Supabase &amp; GitHub ready architecture</span>
-              <span>Real-time Parent-Teacher messaging</span>
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 text-xs text-slate-500">
+              <span>Installable on Android, iOS, Mac &amp; Windows</span>
+              <PWAInstallButton />
             </div>
           </div>
         </section>

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="48" y1="32" x2="464" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F2942" />
+      <stop offset="55%" stop-color="#0F5257" />
+      <stop offset="100%" stop-color="#0D9488" />
+    </linearGradient>
+    <radialGradient id="emberGlow" cx="50%" cy="48%" r="44%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.34" />
+      <stop offset="65%" stop-color="#F59E0B" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="outerFlame" x1="256" y1="92" x2="256" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047" />
+      <stop offset="48%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#EA580C" />
+    </linearGradient>
+    <linearGradient id="innerFlame" x1="256" y1="176" x2="256" y2="338" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFBEB" />
+      <stop offset="60%" stop-color="#FDE047" />
+      <stop offset="100%" stop-color="#FB923C" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded app badge background -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bgGrad)" />
+  <rect x="16" y="16" width="480" height="480" rx="112" stroke="#2DD4BF" stroke-opacity="0.28" stroke-width="6" />
+  <circle cx="256" cy="248" r="200" fill="url(#emberGlow)" />
+
+  <!-- Subtle spark accents -->
+  <circle cx="152" cy="148" r="8" fill="#FDE047" fill-opacity="0.9" />
+  <circle cx="364" cy="166" r="6" fill="#FDBA74" fill-opacity="0.85" />
+  <circle cx="344" cy="118" r="5" fill="#FEF08A" fill-opacity="0.85" />
+
+  <!-- Outer Campfire Flame -->
+  <path
+    d="M256 90C256 90 302 138 308 186C312 214 328 214 338 192C358 218 368 250 364 282C358 326 316 352 256 352C196 352 154 326 148 282C144 244 166 204 196 178C194 202 206 210 214 196C228 172 226 126 256 90Z"
+    fill="url(#outerFlame)"
+  />
+
+  <!-- Inner Bright Flame -->
+  <path
+    d="M256 176C256 176 290 212 294 246C298 284 280 328 256 328C232 328 214 284 218 246C222 212 256 176 256 176Z"
+    fill="url(#innerFlame)"
+  />
+
+  <!-- Crossed Campfire Logs / Open Book Base -->
+  <rect
+    x="148"
+    y="356"
+    width="216"
+    height="32"
+    rx="16"
+    transform="rotate(-11 256 372)"
+    fill="#FFFFFF"
+    fill-opacity="0.92"
+  />
+  <rect
+    x="148"
+    y="356"
+    width="216"
+    height="32"
+    rx="16"
+    transform="rotate(11 256 372)"
+    fill="#CCFBF1"
+  />
+  <circle cx="256" cy="372" r="10" fill="#F59E0B" />
+</svg>

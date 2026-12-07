@@ -39,6 +39,7 @@ import { DataAnalysisView } from './components/DataAnalysisView';
 import { GamesGalleryView } from './components/GamesGalleryView';
 import { MaterialsLessonsView } from './components/MaterialsLessonsView';
 import { MeasuringToolsModal } from './components/MeasuringToolsModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ProtectedWatermarkOverlay } from './components/AntiCheatShield';
 import { MessagesModal } from './components/MessagesModal';
 import { QuizMakerView } from './components/QuizMakerView';
@@ -738,6 +739,7 @@ export default function App() {
           onAuthenticated={handleAuthenticated}
           onNotify={notify}
         />
+        <OfflineIndicator />
         <ToastStack toasts={toasts} />
       </>
     );
@@ -1012,9 +1014,11 @@ export default function App() {
               className="h-9 w-9 rounded-xl border border-slate-200 bg-white object-contain p-0.5 shrink-0"
             />
           ) : (
-            <div className="h-9 w-9 rounded-xl bg-teal-600 text-white flex items-center justify-center shrink-0">
-              <GraduationCap className="h-5 w-5" />
-            </div>
+            <img
+              src="/icon.svg"
+              alt="Campfire icon"
+              className="h-9 w-9 rounded-xl border border-slate-200 bg-white object-cover shrink-0"
+            />
           )}
           <div className="min-w-0">
             <p className="text-sm font-extrabold text-slate-900 truncate font-['Outfit']">
@@ -1136,9 +1140,11 @@ export default function App() {
                     className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
                   />
                 ) : (
-                  <div className="h-8 w-8 rounded-lg bg-teal-600 text-white flex items-center justify-center">
-                    <GraduationCap className="h-4 w-4" />
-                  </div>
+                  <img
+                    src="/icon.svg"
+                    alt="Campfire icon"
+                    className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-cover"
+                  />
                 )}
                 <span className="text-sm font-extrabold text-slate-900 font-['Outfit']">
                   Campfire
@@ -1204,6 +1210,9 @@ export default function App() {
                 </select>
               </div>
             )}
+            <div className="p-3 border-t border-slate-200 bg-slate-50/70">
+              <PWAInstallButton fullWidth variant="subtle" />
+            </div>
           </aside>
         </div>
       )}
@@ -1364,6 +1373,8 @@ export default function App() {
                 <UserAvatar name={effectiveUser.full_name} avatarUrl={effectiveUser.avatar_url} size="xs" />
               </button>
             )}
+
+            <PWAInstallButton compactOnMobile />
 
             <button
               type="button"
@@ -1582,6 +1593,7 @@ export default function App() {
         </div>
       )}
 
+      <OfflineIndicator />
       <ToastStack toasts={toasts} />
     </div>
   );
