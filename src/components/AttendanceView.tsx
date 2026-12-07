@@ -10,6 +10,7 @@ interface AttendanceViewProps {
   users: UserProfile[];
   realtimeTick: number;
   readOnly?: boolean;
+  addOnly?: boolean;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -43,8 +44,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   users,
   realtimeTick,
   readOnly = false,
+  addOnly = false,
   onNotify,
 }) => {
+  const canAdd = !readOnly || addOnly;
   const isStaff = ['owner', 'admin', 'teacher'].includes(currentUser.role);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 10));
   const [selectedYearGroup, setSelectedYearGroup] = useState<string>('all');
@@ -111,6 +114,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     return true;
   });
 
+  const alreadyMarkedIds = new Set(
+    records.filter((r) => r.date === selectedDate).map((r) => r.student_id),
+  );
+
   const handleSetDraft = (studentId: string, status: AttendanceStatus) => {
     setDraftStatuses((prev) => ({
       ...prev,
@@ -128,16 +135,27 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const handleMarkAllPresent = () => {
     const next = { ...draftStatuses };
     for (const s of students) {
+      if (readOnly && addOnly && alreadyMarkedIds.has(s.id)) continue;
       next[s.id] = { status: 'present', note: next[s.id]?.note || '' };
     }
     setDraftStatuses(next);
   };
 
   const handleSaveRollCall = async () => {
-    if (students.length === 0) return;
+    const targetStudents =
+      readOnly && addOnly ? students.filter((s) => !alreadyMarkedIds.has(s.id)) : students;
+    if (targetStudents.length === 0) {
+      onNotify(
+        readOnly && addOnly
+          ? 'All students in view already have attendance marked for this date.'
+          : 'No students selected.',
+        'info',
+      );
+      return;
+    }
     setSaving(true);
     try {
-      const entries = students.map((s) => ({
+      const entries = targetStudents.map((s) => ({
         student_id: s.id,
         class_id: selectedClassId !== 'all' ? selectedClassId : s.class_id || 'unassigned',
         date: selectedDate,
@@ -266,21 +284,25 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
               <h3 className="text-base font-bold text-slate-900">Class Roll Call · {selectedDate}</h3>
               <p className="text-xs text-slate-500">{students.length} student(s) in current view</p>
             </div>
-            {!readOnly && (
+            {canAdd && (
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={handleMarkAllPresent}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   <UserCheck className="h-4 w-4 text-emerald-600" />
                   Mark All Present
                 </button>
                 <button
                   type="button"
-                  disabled={saving || students.length === 0}
+                  disabled={
+                    saving ||
+                    students.length === 0 ||
+                    (readOnly && addOnly && students.every((s) => alreadyMarkedIds.has(s.id)))
+                  }
                   onClick={handleSaveRollCall}
-                  className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                  className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
                 >
                   {saving ? 'Syncing…' : 'Save & Broadcast Attendance'}
                 </button>
@@ -313,7 +335,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       <tr key={s.id} className="hover:bg-slate-50/70">
                         <td className="px-3 py-3 font-medium text-slate-900">
                           {s.full_name}
-                          <span className="ml-2 text-xs text-slate-400">{s.username}</span>
+                          <span className="ml-2 text-xs text-slate-400">{s.username || 'pending'}</span>
                         </td>
                         <td className="px-3 py-3 text-xs text-slate-600">{clsName}</td>
                         <td className="px-3 py-3">
@@ -321,11 +343,12 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                             {(['present', 'late', 'absent', 'excused'] as AttendanceStatus[]).map((st) => {
                               const meta = STATUS_META[st];
                               const active = current === st;
+                              const rowDisabled = readOnly && (!addOnly || alreadyMarkedIds.has(s.id));
                               return (
                                 <button
                                   key={st}
                                   type="button"
-                                  disabled={readOnly}
+                                  disabled={rowDisabled}
                                   onClick={() => handleSetDraft(s.id, st)}
                                   className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-75 ${
                                     active
@@ -343,7 +366,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                         <td className="px-3 py-3">
                           <input
                             type="text"
-                            disabled={readOnly}
+                            disabled={readOnly && (!addOnly || alreadyMarkedIds.has(s.id))}
                             placeholder="Optional note…"
                             value={draftStatuses[s.id]?.note || ''}
                             onChange={(e) => handleSetNote(s.id, e.target.value)}

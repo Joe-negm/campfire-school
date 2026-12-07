@@ -6,6 +6,7 @@ export interface UserProfile {
   full_name: string;
   email?: string;
   username?: string;
+  credentials_pending?: boolean;
   school_id?: string | null;
   school_name?: string;
   teacher_id?: string | null;

@@ -49,6 +49,7 @@ interface DataAnalysisViewProps {
   bankQuestions: MathQuestion[];
   realtimeTick: number;
   readOnly?: boolean;
+  addOnly?: boolean;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -94,8 +95,10 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   bankQuestions,
   realtimeTick,
   readOnly = false,
+  addOnly = false,
   onNotify,
 }) => {
+  const canAdd = !readOnly || addOnly;
   const [assessments, setAssessments] = useState<StandardsAssessment[]>([]);
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [submissions, setSubmissions] = useState<QuizSubmission[]>([]);
@@ -280,8 +283,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   }, [loadData, populateFromAssessment, realtimeTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedAssessment = assessments.find((a) => a.id === selectedId) || null;
-  const canEdit =
-    !readOnly && (!selectedAssessment || isLeader || selectedAssessment.teacher_id === currentUser.id);
+  const canEdit = selectedAssessment
+    ? !readOnly && (isLeader || selectedAssessment.teacher_id === currentUser.id)
+    : canAdd;
 
   // Quick lookup for a standard's board & meaning (checks saved pool first, then built-in Cambridge/Edexcel catalog)
   const getStandardMeta = useCallback(
@@ -998,7 +1002,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
             Cambridge &amp; Edexcel Standards Reference
           </button>
 
-          {!readOnly && (
+          {canAdd && (
             <>
               {quizzes.some((q) => (q.questions?.length || 0) > 0) && (
                 <button
@@ -1024,7 +1028,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       </div>
 
       {/* Optional Import Quiz Picker */}
-      {quizImportOpen && !readOnly && (
+      {quizImportOpen && canAdd && (
         <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-teal-950">
@@ -1234,6 +1238,11 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                SUB-VIEW 1: DETAILS, PAPERS, SEPARATE STANDARDS POOL, QUESTIONS & MARKS
                ========================================== */
             <div className="space-y-5">
+              {selectedAssessment && readOnly && addOnly && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                  Existing analysis assessments cannot be edited or deleted in Add-Only mode. Click &ldquo;New Analysis Assessment&rdquo; or &ldquo;Import from Quiz&rdquo; above to add a new one.
+                </div>
+              )}
               {/* 1. Assessment Details + Papers */}
               <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
                 <h3 className="text-base font-bold text-slate-900">1. Assessment Details &amp; Papers</h3>

@@ -45,6 +45,7 @@ export interface PublicUser {
   full_name: string;
   email?: string;
   username?: string;
+  credentials_pending?: boolean;
   school_id?: string | null;
   school_name?: string;
   teacher_id?: string | null;
@@ -595,7 +596,11 @@ export function verifySessionToken(token: string): { uid: string; role: UserRole
 
 export function toPublicUser(user: StoredUser): PublicUser {
   const { password_salt: _s, password_hash: _h, ...pub } = user;
-  return pub;
+  return {
+    ...pub,
+    credentials_pending:
+      user.role === 'student' ? Boolean(!user.username || !user.password_hash) : false,
+  };
 }
 
 function createInitialSeed(): StoredDatabase {

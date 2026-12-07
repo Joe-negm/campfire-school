@@ -23,6 +23,7 @@ interface ScheduleViewProps {
   users: UserProfile[];
   realtimeTick: number;
   readOnly?: boolean;
+  addOnly?: boolean;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -60,8 +61,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   users,
   realtimeTick,
   readOnly = false,
+  addOnly = false,
   onNotify,
 }) => {
+  const canAdd = !readOnly || addOnly;
   const isStaff = ['owner', 'admin', 'teacher'].includes(currentUser.role);
   const isTeacher = currentUser.role === 'teacher';
   const canManageAll = currentUser.role === 'owner' || currentUser.role === 'admin';
@@ -330,7 +333,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
       )}
 
-      {isStaff && !readOnly && (
+      {isStaff && (editingId ? !readOnly : canAdd) && (
         <form
           onSubmit={handleSubmitSlot}
           className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4"

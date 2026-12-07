@@ -4,42 +4,13 @@
       "id": "sch-3d6be049-b782-448d-a2bf-c2685e135deb",
       "name": "Eastlands International School",
       "district": "El Shorouk/ Cairo",
-      "created_at": "2026-12-03T04:36:20.562Z"
+      "created_at": "2026-12-03T04:36:20.562Z",
+      "logo_url": "/uploads/1796392424126-785fd57f17de4abe.png"
     },
     {
       "id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
       "name": "Private",
       "created_at": "2026-12-04T09:53:11.661Z"
-    },
-    {
-      "id": "sch-2974d38a-c3cf-43f4-9e46-41e423cb5546",
-      "name": "Isolate Academy Alpha",
-      "created_at": "2026-12-04T10:40:24.819Z"
-    },
-    {
-      "id": "sch-cd98028a-9169-4b3b-a943-a74724a3b837",
-      "name": "Isolate Academy Beta",
-      "created_at": "2026-12-04T10:40:24.948Z"
-    },
-    {
-      "id": "sch-3915e058-4054-4cb9-8e2e-465b570a6790",
-      "name": "Isolate Academy Alpha 1796380948227",
-      "created_at": "2026-12-04T10:42:28.351Z"
-    },
-    {
-      "id": "sch-acd0aff7-04f6-42db-b662-46493e04cf94",
-      "name": "Isolate Academy Beta 1796380948227",
-      "created_at": "2026-12-04T10:42:28.494Z"
-    },
-    {
-      "id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
-      "name": "Isolate Academy Alpha 1796380977970",
-      "created_at": "2026-12-04T10:42:58.113Z"
-    },
-    {
-      "id": "sch-99f05ae2-63ce-45c9-8ba7-13329c6a72e7",
-      "name": "Isolate Academy Beta 1796380977970",
-      "created_at": "2026-12-04T10:42:58.249Z"
     }
   ],
   "classes": [
@@ -69,85 +40,31 @@
       "created_at": "2026-12-04T09:53:54.195Z"
     },
     {
-      "id": "cls-0ad0c7f4-593d-45f5-921d-4d5cf181e7b5",
-      "name": "Alpha 5A",
-      "stage": "Primary Stage 5",
-      "year_group": "Year 5",
-      "teacher_id": "usr-cbb29636-6115-41bf-9dc1-9f8f0aa181ec",
-      "school_id": "sch-2974d38a-c3cf-43f4-9e46-41e423cb5546",
-      "created_at": "2026-12-04T10:40:25.003Z"
-    },
-    {
-      "id": "cls-f2d7556e-d74a-4a23-9b3a-1a9c763b07e6",
-      "name": "Alpha 6B",
+      "id": "cls-e092f438-fa2f-4cd7-aacf-30c971812e7f",
+      "name": "Year 6 private",
       "stage": "Primary Stage 6",
-      "year_group": "Year 6",
-      "teacher_id": "usr-545409c1-2497-4c45-a798-a061303a1a0d",
-      "school_id": "sch-2974d38a-c3cf-43f4-9e46-41e423cb5546",
-      "created_at": "2026-12-04T10:40:25.007Z"
+      "year_group": "Primary Stage 6",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "created_at": "2026-12-04T12:16:00.992Z"
     },
     {
-      "id": "cls-c72c11c5-ba45-4c5e-8387-7a854f0a15e2",
-      "name": "Beta 7C",
-      "stage": "Secondary Year 7",
-      "year_group": "Year 7",
-      "teacher_id": "usr-05775903-a7b2-464d-bdbd-c7748ba9aea6",
-      "school_id": "sch-cd98028a-9169-4b3b-a943-a74724a3b837",
-      "created_at": "2026-12-04T10:40:25.012Z"
+      "id": "cls-c5354e60-bd7e-44e9-930a-6973cf66e5c4",
+      "name": "IB private",
+      "stage": "Ib myp",
+      "year_group": "Lower Secondary Stage 8",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "created_at": "2026-12-05T07:11:09.666Z"
     },
     {
-      "id": "cls-adf3122f-cc3e-4af6-8302-13f0992f5b1a",
-      "name": "Alpha 5A",
-      "stage": "Primary Stage 5",
-      "year_group": "Year 5",
-      "teacher_id": "usr-50423b79-b2df-4ffd-8498-3079ec30a4ba",
-      "school_id": "sch-3915e058-4054-4cb9-8e2e-465b570a6790",
-      "created_at": "2026-12-04T10:42:28.621Z"
-    },
-    {
-      "id": "cls-e6659fe6-cc6c-41ce-b6d0-a03bd22f6f68",
-      "name": "Alpha 6B",
-      "stage": "Primary Stage 6",
-      "year_group": "Year 6",
-      "teacher_id": "usr-536df23b-bc14-47be-892f-fcd266ca143f",
-      "school_id": "sch-3915e058-4054-4cb9-8e2e-465b570a6790",
-      "created_at": "2026-12-04T10:42:28.653Z"
-    },
-    {
-      "id": "cls-18aff258-f896-47d0-aea2-8375a49bccfe",
-      "name": "Beta 7C",
-      "stage": "Secondary Year 7",
-      "year_group": "Year 7",
-      "teacher_id": "usr-d1e9ac45-8289-491c-9fb2-4f34f516f808",
-      "school_id": "sch-acd0aff7-04f6-42db-b662-46493e04cf94",
-      "created_at": "2026-12-04T10:42:28.811Z"
-    },
-    {
-      "id": "cls-c801f3b7-d67d-4651-b592-3d61e8de152d",
-      "name": "Alpha 5A",
-      "stage": "Primary Stage 5",
-      "year_group": "Year 5",
-      "teacher_id": "usr-8b1c39da-97b3-4998-bd39-5fa5a9eb8bbf",
-      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
-      "created_at": "2026-12-04T10:42:58.344Z"
-    },
-    {
-      "id": "cls-b9e5ac5f-7392-487f-9a24-066255cbd603",
-      "name": "Alpha 6B",
-      "stage": "Primary Stage 6",
-      "year_group": "Year 6",
-      "teacher_id": "usr-328a275e-2b79-45a3-b23b-46b89a2b3f0a",
-      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
-      "created_at": "2026-12-04T10:42:58.362Z"
-    },
-    {
-      "id": "cls-6d182e7a-2230-4da4-971a-a897bb7874d6",
-      "name": "Beta 7C",
-      "stage": "Secondary Year 7",
-      "year_group": "Year 7",
-      "teacher_id": "usr-2e4026a6-0d74-421f-92f8-6c217757e172",
-      "school_id": "sch-99f05ae2-63ce-45c9-8ba7-13329c6a72e7",
-      "created_at": "2026-12-04T10:42:58.542Z"
+      "id": "cls-d8af6f72-3bae-4e16-b4dd-36fbd1a0ef63",
+      "name": "Middle one",
+      "stage": "Middle 1",
+      "year_group": "Lower Secondary Stage 7",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "created_at": "2026-12-05T14:04:51.823Z"
     }
   ],
   "departments": [
@@ -178,7 +95,8 @@
       "score": 0,
       "questions_solved": 0,
       "subscription_waived": true,
-      "created_at": "2026-12-03T04:35:44.312Z"
+      "created_at": "2026-12-03T04:35:44.312Z",
+      "last_seen_at": "2026-12-07T05:28:02.449Z"
     },
     {
       "id": "usr-0f6903ee-f95e-4dd6-ba8b-c7bca7ea8247",
@@ -201,7 +119,8 @@
       "questions_solved": 0,
       "trial_ends_at": "2027-01-02T04:38:19.407Z",
       "subscription_waived": true,
-      "created_at": "2026-12-03T04:38:19.407Z"
+      "created_at": "2026-12-03T04:38:19.407Z",
+      "last_seen_at": "2026-12-05T13:52:09.836Z"
     },
     {
       "id": "usr-91a95557-3e17-40a2-8ecb-206c973e1df5",
@@ -243,7 +162,8 @@
       "questions_solved": 0,
       "trial_ends_at": null,
       "subscription_waived": false,
-      "created_at": "2026-12-03T05:32:21.182Z"
+      "created_at": "2026-12-03T05:32:21.182Z",
+      "last_seen_at": "2026-12-07T10:02:15.330Z"
     },
     {
       "id": "usr-869c8f4a-71e6-486c-becb-20ba521b1ecf",
@@ -273,7 +193,8 @@
       ],
       "score": 0,
       "questions_solved": 0,
-      "created_at": "2026-12-03T08:19:05.255Z"
+      "created_at": "2026-12-03T08:19:05.255Z",
+      "last_seen_at": "2026-12-06T10:09:45.725Z"
     },
     {
       "id": "usr-52bfa3ea-7845-4156-9d36-b638e2328842",
@@ -287,7 +208,8 @@
       "score": 0,
       "questions_solved": 0,
       "subscription_waived": true,
-      "created_at": "2026-12-04T09:45:39.589Z"
+      "created_at": "2026-12-04T09:45:39.589Z",
+      "last_seen_at": "2026-12-06T01:31:24.510Z"
     },
     {
       "id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
@@ -301,8 +223,12 @@
       "score": 0,
       "questions_solved": 0,
       "trial_ends_at": "2027-01-03T09:53:11.773Z",
-      "subscription_waived": false,
-      "created_at": "2026-12-04T09:53:11.773Z"
+      "subscription_waived": true,
+      "created_at": "2026-12-04T09:53:11.773Z",
+      "subject_ids": [
+        "sub-math"
+      ],
+      "last_seen_at": "2026-12-07T08:27:13.230Z"
     },
     {
       "id": "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
@@ -325,199 +251,121 @@
       "created_at": "2026-12-04T09:54:25.964Z"
     },
     {
-      "id": "usr-cbb29636-6115-41bf-9dc1-9f8f0aa181ec",
-      "role": "teacher",
-      "full_name": "Teacher One Alpha",
-      "email": "t1-alpha@example.com",
-      "password_salt": "26cbef7c45375f6706db1a308fccffd7",
-      "password_hash": "d3d0e4acb9d73a6e8acc59ead915480f5463dcc9ef226056e08209a96aa37216b2a46d998e0204d48b72d60d6377640321d7ef76d48698dc1e30a7d2b4d7239a",
-      "school_id": "sch-2974d38a-c3cf-43f4-9e46-41e423cb5546",
-      "school_name": "Isolate Academy Alpha",
+      "id": "usr-5b5600d7-4297-488f-a8be-13462554cfd2",
+      "role": "owner",
+      "full_name": "Platform Owner",
+      "email": "youssef@pri.com",
+      "password_salt": "bf5c8113554e0978499987d79a029e6e",
+      "password_hash": "d5ec32ca1e841fd089b59af4c534115f466926f1105dcbd1189acbe53200ebd9960c395e7e240ae96c5153bfe6c8f862dd38d109631904d88696fbca8491033f",
+      "school_id": null,
+      "school_name": "Platform Owner",
       "score": 0,
       "questions_solved": 0,
-      "trial_ends_at": "2027-01-03T10:40:24.879Z",
-      "subscription_waived": false,
-      "created_at": "2026-12-04T10:40:24.879Z"
+      "subscription_waived": true,
+      "created_at": "2026-12-04T10:53:12.169Z"
     },
     {
-      "id": "usr-545409c1-2497-4c45-a798-a061303a1a0d",
-      "role": "teacher",
-      "full_name": "Teacher Two Alpha",
-      "email": "t2-alpha@example.com",
-      "password_salt": "217e0c09fb8ec59246da97e8c49ec09a",
-      "password_hash": "1acba9f24fdd8dbaf92c790e0416c51e3b92fad3d896bb7101101fe63c1bc739bb03c20b3e72efb1d938d3bdc02ebcefdb0b9215b6aaab70bee90497220bbbf2",
-      "school_id": "sch-2974d38a-c3cf-43f4-9e46-41e423cb5546",
-      "school_name": "Isolate Academy Alpha",
-      "score": 0,
-      "questions_solved": 0,
-      "trial_ends_at": "2027-01-03T10:40:24.942Z",
-      "subscription_waived": false,
-      "created_at": "2026-12-04T10:40:24.942Z"
-    },
-    {
-      "id": "usr-05775903-a7b2-464d-bdbd-c7748ba9aea6",
-      "role": "teacher",
-      "full_name": "Teacher One Beta",
-      "email": "t1-beta@example.com",
-      "password_salt": "f20e221f018cdff4ad69590b540d604a",
-      "password_hash": "359fc7caa1156eb40238e087f3e6f87c23297ff444b4da9c6a2d9553e841d630e35e9e2d322451bcd50f767802a375264d75d7b8e4d81317c5840471a3c819d8",
-      "school_id": "sch-cd98028a-9169-4b3b-a943-a74724a3b837",
-      "school_name": "Isolate Academy Beta",
-      "score": 0,
-      "questions_solved": 0,
-      "trial_ends_at": "2027-01-03T10:40:24.992Z",
-      "subscription_waived": false,
-      "created_at": "2026-12-04T10:40:24.992Z"
-    },
-    {
-      "id": "usr-50423b79-b2df-4ffd-8498-3079ec30a4ba",
-      "role": "teacher",
-      "full_name": "Teacher One Alpha",
-      "email": "t1-alpha-1796380948227@example.com",
-      "password_salt": "ab22a5bee42b8c49968201ef7b785ff8",
-      "password_hash": "584f5e63ca5d338ecd4acf8bd2bc2ae4a74407dfac9bc62c9f629b689fc1797aeb2d52038e61bc7872910ce2d752b363a349773c7fdbb5bf3deed88ff769435a",
-      "school_id": "sch-3915e058-4054-4cb9-8e2e-465b570a6790",
-      "school_name": "Isolate Academy Alpha 1796380948227",
-      "score": 0,
-      "questions_solved": 0,
-      "trial_ends_at": "2027-01-03T10:42:28.419Z",
-      "subscription_waived": false,
-      "created_at": "2026-12-04T10:42:28.419Z"
-    },
-    {
-      "id": "usr-536df23b-bc14-47be-892f-fcd266ca143f",
-      "role": "teacher",
-      "full_name": "Teacher Two Alpha",
-      "email": "t2-alpha-1796380948227@example.com",
-      "password_salt": "86d6bb3bde5aba0e1bb239c9863a0aab",
-      "password_hash": "54a3c86fd7f8e51795fe57400c50853f0bfeb4c70269fd8c07c26eeeeea10f4641c3039d49d209f142d3abb77049fc51903337011a4a5c2f23093037055f9f20",
-      "school_id": "sch-3915e058-4054-4cb9-8e2e-465b570a6790",
-      "school_name": "Isolate Academy Alpha 1796380948227",
-      "score": 0,
-      "questions_solved": 0,
-      "trial_ends_at": "2027-01-03T10:42:28.483Z",
-      "subscription_waived": false,
-      "created_at": "2026-12-04T10:42:28.483Z"
-    },
-    {
-      "id": "usr-d1e9ac45-8289-491c-9fb2-4f34f516f808",
-      "role": "teacher",
-      "full_name": "Teacher One Beta",
-      "email": "t1-beta-1796380948227@example.com",
-      "password_salt": "0f99ca7634659ad89a2d757fc88d2341",
-      "password_hash": "d9e065dad32711d916f0a705976c7ddb8876edfbd566790a770dab7d8df03a786b9ef72b1247dd0e9d4d3e901152619db384be89e542a5d256bbde8e185c59c3",
-      "school_id": "sch-acd0aff7-04f6-42db-b662-46493e04cf94",
-      "school_name": "Isolate Academy Beta 1796380948227",
-      "score": 0,
-      "questions_solved": 0,
-      "trial_ends_at": "2027-01-03T10:42:28.542Z",
-      "subscription_waived": false,
-      "created_at": "2026-12-04T10:42:28.542Z"
-    },
-    {
-      "id": "usr-8b1c39da-97b3-4998-bd39-5fa5a9eb8bbf",
-      "role": "teacher",
-      "full_name": "Teacher One Alpha",
-      "email": "t1-alpha-1796380977970@example.com",
-      "password_salt": "7a8cdbb2eba5653695b4ae5b95b51ed7",
-      "password_hash": "9d3a4311e7c8c8e88223b646fb85982658a8fd27915e134b955673b3ee7863494dc5a42f6caa44bf98d63eea484a1ba484a499cf806e54a520173ed1c3cedb06",
-      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
-      "school_name": "Isolate Academy Alpha 1796380977970",
-      "score": 0,
-      "questions_solved": 0,
-      "trial_ends_at": "2027-01-03T10:42:58.176Z",
-      "subscription_waived": false,
-      "created_at": "2026-12-04T10:42:58.176Z"
-    },
-    {
-      "id": "usr-328a275e-2b79-45a3-b23b-46b89a2b3f0a",
-      "role": "teacher",
-      "full_name": "Teacher Two Alpha",
-      "email": "t2-alpha-1796380977970@example.com",
-      "password_salt": "2ff58bcbc46f47b4a4c9a542b980d6d2",
-      "password_hash": "ed8f6a9775736155a799f183e73f2f69d48bab17ef34dd171e0b161836362460ceddabc5a5cf552f8f9fe2ca350e1e0725a5d3b8f0b14a0440285d0a1b687d4d",
-      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
-      "school_name": "Isolate Academy Alpha 1796380977970",
-      "score": 0,
-      "questions_solved": 0,
-      "trial_ends_at": "2027-01-03T10:42:58.238Z",
-      "subscription_waived": false,
-      "created_at": "2026-12-04T10:42:58.238Z"
-    },
-    {
-      "id": "usr-2e4026a6-0d74-421f-92f8-6c217757e172",
-      "role": "teacher",
-      "full_name": "Teacher One Beta",
-      "email": "t1-beta-1796380977970@example.com",
-      "password_salt": "6275f958d5e293c5009efad10c5ac33d",
-      "password_hash": "28c68cf8a623e6fb43f337270a1ceef965966417f4073127ab51014f15e74ae4359df792c9486e314d6b8984ab748c0ca40e1f97f497dc14d9138c5b8305db43",
-      "school_id": "sch-99f05ae2-63ce-45c9-8ba7-13329c6a72e7",
-      "school_name": "Isolate Academy Beta 1796380977970",
-      "score": 0,
-      "questions_solved": 0,
-      "trial_ends_at": "2027-01-03T10:42:58.298Z",
-      "subscription_waived": false,
-      "created_at": "2026-12-04T10:42:58.298Z"
-    },
-    {
-      "id": "usr-bd478f9b-3642-4e1c-8e3e-68394f57621b",
+      "id": "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634",
       "role": "student",
-      "full_name": "Student Alpha One",
-      "username": "s1a_1796380977970",
-      "password_salt": "6ccae21ac873d97a043ad1f0c70aa97f",
-      "password_hash": "9796cc20c6f45a9a73b3f95dfb3654823c60b719fb00e3289d1e650dbe7cd52eae59decf8aef5a8531f5171ac80380adebd882aa2c535c2289f75f0f9d0c0262",
-      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
-      "school_name": "Isolate Academy Alpha 1796380977970",
-      "teacher_id": "usr-8b1c39da-97b3-4998-bd39-5fa5a9eb8bbf",
-      "class_id": "cls-c801f3b7-d67d-4651-b592-3d61e8de152d",
-      "year_group": "Year 5",
+      "full_name": "Youssef",
+      "username": "joe8",
+      "password_salt": "2877b8aa85c2bf86c80dfa87ce8667d9",
+      "password_hash": "7da9befae22a3383c42d94da93356a49b9bfc99a4fbc67a78825fc5759addc90dc59a1aa6a3f3ff2b6ea37c2a4e374e8f84c906fb5c1b59b9b962d06013591ef",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "school_name": "Private",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "class_id": "cls-15ca905c-5dfd-4adc-86dd-5dcc30f84e5c",
+      "year_group": "Lower Secondary Stage 8",
+      "department_id": null,
+      "child_ids": [],
+      "score": 20,
+      "questions_solved": 2,
+      "trial_ends_at": null,
+      "subscription_waived": false,
+      "created_at": "2026-12-04T11:15:18.992Z",
+      "last_seen_at": "2026-12-07T08:29:09.222Z"
+    },
+    {
+      "id": "usr-c4c488d1-849f-48e8-b18c-5bac9ac30f9b",
+      "role": "student",
+      "full_name": "Karas",
+      "username": "karaseels",
+      "password_salt": "534aae99fd539f47acb4ddce87b5fa74",
+      "password_hash": "e39ff86b61cfb2ae0a98bfc733500c99d5325292aa78af9818bd50437bf78f8ff4b3be0a7b9c3e4336444bf9918b0eccc3d4e8fb2ed995caae0485573d63ee8c",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "school_name": "Private",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "class_id": "cls-e092f438-fa2f-4cd7-aacf-30c971812e7f",
+      "year_group": "Primary Stage 6",
       "department_id": null,
       "child_ids": [],
       "score": 0,
       "questions_solved": 0,
       "trial_ends_at": null,
       "subscription_waived": false,
-      "created_at": "2026-12-04T10:42:58.628Z"
+      "created_at": "2026-12-04T12:16:46.378Z",
+      "last_seen_at": "2026-12-05T14:03:38.037Z"
     },
     {
-      "id": "usr-9c8b4f90-7704-4b23-89b4-67bdbd32aa2f",
+      "id": "usr-2d9b0d1e-0cd2-44af-aa7c-5355a17571b1",
       "role": "student",
-      "full_name": "Student Alpha Two",
-      "username": "s2a_1796380977970",
-      "password_salt": "7c83bb00b7de9031deccdd631423dba7",
-      "password_hash": "fb2601760675eaaba6ae1a3481544b7cf040c06639901f8950b4829c2c60138ff97e17a53b04a5bc402f434fc48e98c3d5561cd4a2a5f99e1aa449eaec8bc171",
-      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
-      "school_name": "Isolate Academy Alpha 1796380977970",
-      "teacher_id": "usr-328a275e-2b79-45a3-b23b-46b89a2b3f0a",
-      "class_id": "cls-b9e5ac5f-7392-487f-9a24-066255cbd603",
-      "year_group": "Year 6",
+      "full_name": "Tia",
+      "username": "ti_marwan1",
+      "password_salt": "0d25d40ce388bce7cc86fe9ec4373a84",
+      "password_hash": "0b625d86f66f6bf9f155dda9b09881027b923509af6756344e21f35cc492fe1883d25ab1d5761861d4dddd496eeb1b86df661ea8c9b790df66c85342541ff0a7",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "school_name": "Private",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "class_id": "cls-c5354e60-bd7e-44e9-930a-6973cf66e5c4",
+      "year_group": "Lower Secondary Stage 8",
       "department_id": null,
       "child_ids": [],
       "score": 0,
       "questions_solved": 0,
       "trial_ends_at": null,
       "subscription_waived": false,
-      "created_at": "2026-12-04T10:42:58.695Z"
+      "created_at": "2026-12-05T07:12:28.403Z"
     },
     {
-      "id": "usr-6ca1ffcb-c307-4e82-98b3-431c75ecd4b8",
+      "id": "usr-1c010637-7d96-4f43-80eb-d263710792b4",
       "role": "student",
-      "full_name": "Student Beta Three",
-      "username": "s1b_1796380977970",
-      "password_salt": "69e0aeaf85ea193e4852a283f0d0d57d",
-      "password_hash": "87219390cbeba38f2f2710d090db4f8a0b75d7fb4caddee8d437529c9ddc531e8439460f9140381a88f60dbf751aec87752f4bd478a586799f2e18610d812ca7",
-      "school_id": "sch-99f05ae2-63ce-45c9-8ba7-13329c6a72e7",
-      "school_name": "Isolate Academy Beta 1796380977970",
-      "teacher_id": "usr-2e4026a6-0d74-421f-92f8-6c217757e172",
-      "class_id": "cls-6d182e7a-2230-4da4-971a-a897bb7874d6",
-      "year_group": "Year 7",
+      "full_name": "Raneem",
+      "username": "raneemeels",
+      "password_salt": "7b9b27a87b460259fd73dad29c924ba4",
+      "password_hash": "53612442b13d0393ac295caa478570e8bad7306b4dab596f0e26c6db11f0985cf3fb4ddea8826d8e1f3114791b118c763506bd3de1313c20015a0aa60e8fcd87",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "school_name": "Private",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "class_id": "cls-e092f438-fa2f-4cd7-aacf-30c971812e7f",
+      "year_group": "Primary Stage 6",
       "department_id": null,
       "child_ids": [],
       "score": 0,
       "questions_solved": 0,
       "trial_ends_at": null,
       "subscription_waived": false,
-      "created_at": "2026-12-04T10:42:58.773Z"
+      "created_at": "2026-12-05T09:45:53.101Z",
+      "last_seen_at": "2026-12-05T11:57:31.446Z"
+    },
+    {
+      "id": "usr-1a13903a-4876-421a-a23b-e6fb87f65cb7",
+      "role": "student",
+      "full_name": "Alley",
+      "username": "alley",
+      "password_salt": "b3fcd94b3c3005ffb4c9a07c41358709",
+      "password_hash": "d29f8b0fb8838d4bef5229779f8ab99304daf8249c6b6137ce4fcd957b76359b4a976ed5de016c7b248d4bdfbd266bb7bcc18f1487f3941cd4780dbca14a0812",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "school_name": "Private",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "class_id": "cls-d8af6f72-3bae-4e16-b4dd-36fbd1a0ef63",
+      "year_group": "Lower Secondary Stage 7",
+      "department_id": null,
+      "child_ids": [],
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": null,
+      "subscription_waived": false,
+      "created_at": "2026-12-05T14:05:36.538Z"
     }
   ],
   "subjects": [
@@ -532,236 +380,1277 @@
   ],
   "topics": [
     {
-      "id": "top-angles",
+      "id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
       "subject_id": "sub-math",
-      "name": "Angles & Geometry",
-      "icon": "📐",
-      "stage_group": "Primary & Lower Secondary",
-      "description": "Triangle interior angles, straight lines, and protractor measurement."
+      "name": "01_Place_value_ordering_and_comparing_numbers (Year 8)",
+      "icon": "📌",
+      "stage_group": "Lower Secondary",
+      "description": ""
     },
     {
-      "id": "top-fractions",
+      "id": "top-7b36010a-d635-47db-bfbe-11a1d8180876",
       "subject_id": "sub-math",
-      "name": "Fractions & Decimals",
-      "icon": "🥧",
-      "stage_group": "Primary Stages 3–6",
-      "description": "Visual grid fractions, equivalence, and shaded area ratios."
+      "name": "01_Place_Value_Ordering_Comparing_Numbers",
+      "icon": "📌",
+      "stage_group": "Primary",
+      "description": ""
     },
     {
-      "id": "top-measurement",
+      "id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
       "subject_id": "sub-math",
-      "name": "Measurement & Scale",
-      "icon": "📏",
-      "stage_group": "Primary & Lower Secondary",
-      "description": "Perimeter, area, and calibrated ruler measurements."
-    },
-    {
-      "id": "top-ratio",
-      "subject_id": "sub-math",
-      "name": "Ratio & Proportion",
-      "icon": "⚖️",
-      "stage_group": "Stage 6 & Lower Secondary",
-      "description": "Comparing quantities, simplifying ratios, and proportional scaling."
-    },
-    {
-      "id": "top-algebra",
-      "subject_id": "sub-math",
-      "name": "Algebra & Sequences",
-      "icon": "🔢",
-      "stage_group": "Lower Secondary Stages 7–9",
-      "description": "Balance scale equations, linear sequences, and unknown variables."
+      "name": "Rounding (Year 8)",
+      "icon": "📈",
+      "stage_group": "Lower Secondary",
+      "description": ""
     }
   ],
   "questions": [
     {
-      "id": "q-tri-angle",
-      "topic_id": "top-angles",
-      "title": "Find missing angle x in triangle ABC",
-      "stage": "Primary Stage 6",
-      "image_url": "/src/assets/images/math_angles_triangle_1796152402628.jpg",
-      "points": 15,
-      "require_multi": false,
-      "image_width_cm": null,
-      "answer_groups": [
-        {
-          "values": [
-            "60",
-            "60°",
-            "60 deg",
-            "60 degrees"
-          ]
-        }
-      ],
-      "created_at": "2026-12-02T17:48:07.029Z"
-    },
-    {
-      "id": "q-frac-grid",
-      "topic_id": "top-fractions",
-      "title": "What fraction of the 12-square grid is shaded blue?",
-      "stage": "Primary Stage 5",
-      "image_url": "/src/assets/images/math_fractions_grid_1796152403051.jpg",
+      "id": "q-2985bf43-75c9-455f-9bbd-5587125ef529",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q01",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581674741-b6ff7b950e989462.png",
+      "audio_url": null,
+      "audio_name": null,
       "points": 10,
-      "require_multi": false,
-      "image_width_cm": null,
-      "answer_groups": [
-        {
-          "values": [
-            "5/12",
-            "5 / 12"
-          ]
-        }
-      ],
-      "created_at": "2026-12-02T17:48:07.029Z"
-    },
-    {
-      "id": "q-proto-angle",
-      "topic_id": "top-angles",
-      "title": "Use the Protractor tool to measure acute angle AOB (degrees)",
-      "stage": "Primary Stage 5",
-      "image_url": "/src/assets/images/math_protractor_angle_1796152403982.jpg",
-      "points": 15,
-      "require_multi": false,
-      "image_width_cm": null,
-      "answer_groups": [
-        {
-          "values": [
-            "43",
-            "44",
-            "45",
-            "46",
-            "47",
-            "45°"
-          ]
-        }
-      ],
-      "created_at": "2026-12-02T17:48:07.029Z"
-    },
-    {
-      "id": "q-rect-pa",
-      "topic_id": "top-measurement",
-      "title": "Enter (1) Perimeter in cm and (2) Area in cm² of the rectangle",
-      "stage": "Primary Stage 5",
-      "image_url": "/diagrams/rectangle_area.svg",
-      "points": 20,
       "require_multi": true,
       "image_width_cm": null,
+      "answer_mode": "short",
       "answer_groups": [
         {
           "values": [
-            "38",
-            "38 cm",
-            "38cm"
+            "31.46"
+          ],
+          "prompt": "a)"
+        },
+        {
+          "values": [
+            "30"
+          ],
+          "prompt": "b)"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-a5a04283-b64f-4f4c-ab58-a659c0910a6d",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q02",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581674742-042d3374b7c2feef.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "792000"
           ]
         },
         {
           "values": [
-            "84",
-            "84 cm2",
-            "84cm2",
-            "84 cm²"
+            "0.40"
           ]
         }
       ],
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
     },
     {
-      "id": "q-ratio-1",
-      "topic_id": "top-ratio",
-      "title": "Write the ratio of Red counters to Blue counters (Red : Blue)",
-      "stage": "Primary Stage 6",
-      "image_url": "/diagrams/ratio_counters.svg",
+      "id": "q-79fb6084-4611-4b0f-9492-0ad7cecd36f1",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q03",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581674751-d1148f36a22d3cf0.png",
+      "audio_url": null,
+      "audio_name": null,
       "points": 10,
       "require_multi": false,
       "image_width_cm": null,
+      "answer_mode": "short",
       "answer_groups": [
         {
           "values": [
-            "3:5",
-            "3 : 5"
+            "199"
           ]
         }
       ],
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
     },
     {
-      "id": "q-alg-bal",
-      "topic_id": "top-algebra",
-      "title": "Balance scale: solve for x",
-      "stage": "Lower Secondary Stage 7",
-      "image_url": "/diagrams/algebra_balance.svg",
-      "points": 15,
+      "id": "q-afb0ec9d-d9f3-40f2-9329-345ad2b0c49e",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q04",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581674835-96e0431679e7048c.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "3.46"
+          ],
+          "prompt": "45 ÷ 13 ="
+        },
+        {
+          "values": [
+            "6.87"
+          ],
+          "prompt": "103 ÷ 15 ="
+        },
+        {
+          "values": [
+            "1.55"
+          ],
+          "prompt": "17÷11 ="
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-36525dfd-c619-407b-921f-057518f3d949",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q05",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581674847-81a85522c1221682.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "0.045"
+          ]
+        },
+        {
+          "values": [
+            "17000"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-9cf12182-43c9-468a-b8c0-b4bce85e5ed1",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q06",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581674917-cb06a907add66a2e.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "0.00451"
+          ]
+        },
+        {
+          "values": [
+            "779000"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-78cb6247-90de-437f-8b1b-c18d802aaae6",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q07",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581674925-9e1122be2d40cebc.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
       "require_multi": false,
       "image_width_cm": null,
+      "answer_mode": "short",
       "answer_groups": [
         {
           "values": [
-            "12",
-            "x=12",
-            "x = 12"
+            "15.18"
           ]
         }
       ],
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
     },
     {
-      "id": "q-ruler-seg",
-      "topic_id": "top-measurement",
-      "title": "Use the Ruler tool to measure segment AB in cm (round to nearest 0.5 cm)",
-      "stage": "Primary Stage 4",
-      "image_url": "/diagrams/measure_segment.svg",
-      "points": 15,
-      "require_multi": false,
-      "image_width_cm": 12,
+      "id": "q-f0aeb171-7955-43ed-8593-15186705336d",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q08",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581674929-0e8a6630e7459bd1.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
       "answer_groups": [
         {
           "values": [
-            "7.5",
-            "7.5 cm",
-            "7.5cm",
-            "7",
-            "8"
+            "249000"
+          ],
+          "prompt": "a)"
+        },
+        {
+          "values": [
+            "52.7"
+          ],
+          "prompt": "b)"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-8f540ffa-f9af-4569-b9a1-323f085aa214",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q09",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581674939-6654a2cf0db361d2.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "0.039"
+          ],
+          "prompt": "a) 0.03864 Rounded to 2 significant figure"
+        },
+        {
+          "values": [
+            "3.02"
+          ],
+          "prompt": "a) 3.0249 Rounded to 2 decimal places"
+        },
+        {
+          "values": [
+            "3.0"
+          ],
+          "prompt": "a) 3.0249 Rounded to 2 significant figure"
+        },
+        {
+          "values": [
+            "Any number between 3950 and 4049"
+          ],
+          "prompt": "b) Number"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-06c52899-4392-42cb-93ed-8e025973d39a",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q10 (Write True or False)",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581674958-28222bd12cf0062b.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "values": [
+            "False"
           ]
         }
       ],
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
     },
     {
-      "id": "q-straight-y",
-      "topic_id": "top-angles",
-      "title": "Angles on a straight line: find angle y",
-      "stage": "Lower Secondary Stage 7",
-      "image_url": "/diagrams/straight_line_angle.svg",
-      "points": 15,
+      "id": "q-2619cfad-ebf9-484f-a198-c80c5ddfe072",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q11",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581674974-7333467c767f1cda.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
       "require_multi": false,
       "image_width_cm": null,
+      "answer_mode": "short",
       "answer_groups": [
         {
           "values": [
-            "48",
-            "48°",
-            "48 deg"
+            "15.79"
           ]
         }
       ],
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
     },
     {
-      "id": "q-seq-next",
-      "topic_id": "top-algebra",
-      "title": "Find the next number in the linear sequence 4, 9, 14, ...",
+      "id": "q-a623aced-2d35-44ab-a6c0-7457adbe46f4",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q12",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581675010-10ecf103299fb60f.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "203"
+          ],
+          "prompt": "a)"
+        },
+        {
+          "values": [
+            "203.50"
+          ],
+          "prompt": "b)"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-7099951f-9f73-4d61-9979-473b24088dbd",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q13",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581675016-2ede570376f669f3.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "874.59"
+          ],
+          "prompt": "a)"
+        },
+        {
+          "values": [
+            "870"
+          ],
+          "prompt": "b)"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-b5998cb6-d0be-4fc2-883a-5d39d6840654",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q14",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581675025-bf5df98e53ce670e.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "Any number from 43 995 to 44 004"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-5ee1e5b2-12dc-40ed-8390-9efc20b3a106",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q15",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581675046-68834a69050aaa1f.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "40 000 000"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-f036d2b5-986a-49f6-8aa1-bf0b47ed0787",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q16",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581675052-06d44c2e7bf1dffc.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "18000"
+          ],
+          "prompt": "a)"
+        },
+        {
+          "values": [
+            "2.1"
+          ],
+          "prompt": "b)"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-0ca2d975-ede9-4354-94c7-12291ba1d441",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q17",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581675058-4ae69d52b36565d4.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "6.85"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-a4bd9bdd-5afb-437e-8900-542a4062846d",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q18",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581675069-5da61032158a4b6a.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "18000"
+          ]
+        },
+        {
+          "values": [
+            "0.0060"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-1aa31d4e-eba4-41cd-a8a6-488274773902",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q19",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581675071-9d0346111479a9d8.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "5.455"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-9b858bed-7566-4257-9db9-2c4cec9ccf7a",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q20",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581675078-dbdbe8bd8d2d44c5.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "92900000"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-170b2a82-8d4e-48f2-894f-3294c52b1e90",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q21",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581675084-c47296f9ea9b4455.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "276.52"
+          ],
+          "prompt": "i)"
+        },
+        {
+          "values": [
+            "280"
+          ],
+          "prompt": "ii)"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-45d77c81-0b4e-46b0-9276-0ea5c913d04b",
+      "topic_id": "top-17b5627c-9e49-460b-bfb6-12da2140c5ee",
+      "title": "Q22",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796581675089-b5de9c3c15bc375e.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "3.75"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T18:28:05.372Z"
+    },
+    {
+      "id": "q-393ef1be-1e1e-4e89-b596-628caa5cffa4",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q06",
       "stage": "Primary Stage 5",
-      "image_url": "/diagrams/number_sequence.svg",
+      "target_year_group": null,
+      "image_url": "/uploads/1796538604824-71681922814bc33f.png",
+      "audio_url": null,
+      "audio_name": null,
       "points": 10,
-      "require_multi": false,
+      "require_multi": true,
       "image_width_cm": null,
+      "answer_mode": "short",
       "answer_groups": [
+        {
+          "values": [
+            "7",
+            "350"
+          ],
+          "prompt": "Natural numbers"
+        },
+        {
+          "values": [
+            "-3"
+          ],
+          "prompt": "Integers"
+        },
+        {
+          "values": [
+            "0.32",
+            "192.7",
+            "1/5"
+          ],
+          "prompt": "Rational numbers"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T06:30:09.351Z"
+    },
+    {
+      "id": "q-d224f645-59ca-4c41-9972-d4ba1e52f25f",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q07",
+      "stage": "Primary Stage 5",
+      "target_year_group": null,
+      "image_url": "/uploads/1796538604846-a1c930455b1b7cdf.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "Any decimal number between 10.132 and 10.133"
+          ],
+          "prompt": "a)"
+        },
+        {
+          "values": [
+            "Any mixed number between 10 1/4 and 10 3/8 but has to be in a mixed number form"
+          ],
+          "prompt": "b)"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T06:30:09.351Z"
+    },
+    {
+      "id": "q-eec23654-af4a-4c6e-9682-7c5295b9b532",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q08",
+      "stage": "Primary Stage 5",
+      "target_year_group": null,
+      "image_url": "/uploads/1796538604927-622929e2e69f085b.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "17"
+          ]
+        },
+        {
+          "values": [
+            "18"
+          ]
+        },
         {
           "values": [
             "19"
           ]
         }
       ],
-      "created_at": "2026-12-02T17:48:07.029Z"
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T06:30:09.351Z"
+    },
+    {
+      "id": "q-70e9c5b3-4083-4718-8157-05472be6174b",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q09",
+      "stage": "Primary Stage 5",
+      "target_year_group": null,
+      "image_url": "/uploads/1796538604935-6b9f73f310bb37ba.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "="
+          ],
+          "prompt": "Answer the following using < , > , ="
+        },
+        {
+          "values": [
+            "> or 0.44"
+          ],
+          "prompt": "Answer the following using < , > , ="
+        },
+        {
+          "values": [
+            "< or 0.44"
+          ],
+          "prompt": "Answer the following using < , > , ="
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T06:30:09.351Z"
+    },
+    {
+      "id": "q-36975172-3b53-49ac-b375-67bd35d81059",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q10",
+      "stage": "Primary Stage 5",
+      "target_year_group": null,
+      "image_url": "/uploads/1796538605017-ab2efb39c6b28c86.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "Any decimal number between 11.375 and 11.38"
+          ],
+          "prompt": "a)"
+        },
+        {
+          "values": [
+            "Any decimal number between 1 and 0.99"
+          ],
+          "prompt": "b)"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T06:30:09.351Z"
+    },
+    {
+      "id": "q-a33c9311-6efc-4776-822d-15fdcaa015fc",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q11",
+      "stage": "Primary Stage 5",
+      "target_year_group": null,
+      "image_url": "/uploads/1796538605025-341e8206e04304b3.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "tenths"
+          ]
+        },
+        {
+          "values": [
+            "thousandths"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T06:30:09.351Z"
+    },
+    {
+      "id": "q-5c42cbca-e858-4c4a-94aa-05e926410b53",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q12",
+      "stage": "Primary Stage 5",
+      "target_year_group": null,
+      "image_url": "/uploads/1796538605039-c81a219ce29058cd.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "0.7"
+          ],
+          "prompt": "smallest"
+        },
+        {
+          "values": [
+            "0.75"
+          ]
+        },
+        {
+          "values": [
+            "1.1"
+          ]
+        },
+        {
+          "values": [
+            "1.2"
+          ]
+        },
+        {
+          "values": [
+            "2.1"
+          ],
+          "prompt": "Largest"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T06:30:09.351Z"
+    },
+    {
+      "id": "q-49d1602e-8719-4377-9e30-2d5ce76712be",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q13",
+      "stage": "Primary Stage 5",
+      "target_year_group": null,
+      "image_url": "/uploads/1796538605047-582b88485837186b.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "1.070"
+          ],
+          "prompt": "Smallest"
+        },
+        {
+          "values": [
+            "1.24"
+          ]
+        },
+        {
+          "values": [
+            "1.3"
+          ]
+        },
+        {
+          "values": [
+            "1.39"
+          ]
+        },
+        {
+          "values": [
+            "1.5"
+          ],
+          "prompt": "Largest"
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-06T06:30:09.351Z"
+    },
+    {
+      "id": "q-a8986b99-26dc-4c99-98db-aab18c89eae4",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q01",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796486810024-a8645a3e34e579e4.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "Any decimal between 0.009 and 0.01"
+          ]
+        },
+        {
+          "values": [
+            "Any decimal between  0.01 and 0.011"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-05T16:06:52.126Z"
+    },
+    {
+      "id": "q-34eb9896-c3f3-4d93-b894-b624666f513d",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q02",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796486810026-883f05f84e148b33.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "10"
+          ]
+        },
+        {
+          "values": [
+            "12"
+          ]
+        },
+        {
+          "values": [
+            "14"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-05T16:06:52.126Z"
+    },
+    {
+      "id": "q-4785076d-4997-4c9f-91c9-3b6d95ac3b85",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q03",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796486810039-b2d44cf5220d5551.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "241"
+          ]
+        },
+        {
+          "values": [
+            "243"
+          ]
+        },
+        {
+          "values": [
+            "245"
+          ]
+        },
+        {
+          "values": [
+            "421"
+          ]
+        },
+        {
+          "values": [
+            "423"
+          ]
+        },
+        {
+          "values": [
+            "425"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-05T16:06:52.126Z"
+    },
+    {
+      "id": "q-12a07f0f-bb8d-43a3-9c28-22a46f623d8e",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q04",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796486810131-896f2453b7f1cbb6.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            ">"
+          ]
+        },
+        {
+          "values": [
+            "<"
+          ]
+        },
+        {
+          "values": [
+            "="
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-05T16:06:52.126Z"
+    },
+    {
+      "id": "q-2e2009f0-23ca-43ec-8e12-ef0986e97ff7",
+      "topic_id": "top-5fa048a8-1164-402d-b4ea-c1bbc83f11b3",
+      "title": "Q05",
+      "stage": "Lower Secondary Stage 8",
+      "target_year_group": "Lower Secondary Stage 8",
+      "image_url": "/uploads/1796486810139-237b4d4fd6759a3b.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "4/1000"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-05T16:06:52.126Z"
+    },
+    {
+      "id": "q-8e582370-6b89-44d4-b0d1-8d4efec50833",
+      "topic_id": "top-7b36010a-d635-47db-bfbe-11a1d8180876",
+      "title": "Answer the following question",
+      "stage": "Primary Stage 6",
+      "target_year_group": "Primary Stage 6",
+      "image_url": "/uploads/1796477884078-0123a38a2be4792a.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "3018",
+            "3108"
+          ]
+        },
+        {
+          "values": [
+            "8"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-05T13:38:06.378Z"
+    },
+    {
+      "id": "q-3f136727-5f4f-479a-8cf6-3f7eafff8fe1",
+      "topic_id": "top-7b36010a-d635-47db-bfbe-11a1d8180876",
+      "title": "Q003 pdfpage6Answer the following question (use >,<,=)",
+      "stage": "Primary Stage 6",
+      "target_year_group": "Primary Stage 6",
+      "image_url": "/uploads/1796477884086-6444b540e1193150.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            ">"
+          ]
+        },
+        {
+          "values": [
+            "<"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-05T13:38:06.378Z"
+    },
+    {
+      "id": "q-ad040537-d891-44eb-9e61-924884e49c5e",
+      "topic_id": "top-7b36010a-d635-47db-bfbe-11a1d8180876",
+      "title": "Answer the following question",
+      "stage": "Primary Stage 6",
+      "target_year_group": "Primary Stage 6",
+      "image_url": "/uploads/1796477884089-81123039547c1e37.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "690402"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-05T13:38:06.378Z"
+    },
+    {
+      "id": "q-e5895740-8381-4777-9a31-6f2c6950966e",
+      "topic_id": "top-7b36010a-d635-47db-bfbe-11a1d8180876",
+      "title": "Answer the following question",
+      "stage": "Primary Stage 6",
+      "target_year_group": "Primary Stage 6",
+      "image_url": "/uploads/1796477884092-c5aeaf2043cf9e3c.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": true,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "35.2"
+          ]
+        },
+        {
+          "values": [
+            "38.7"
+          ]
+        },
+        {
+          "values": [
+            "33.9"
+          ]
+        },
+        {
+          "values": [
+            "36.4"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-05T13:38:06.378Z"
+    },
+    {
+      "id": "q-2b44f881-2a61-4ecd-8082-66eef86a8af6",
+      "topic_id": "top-7b36010a-d635-47db-bfbe-11a1d8180876",
+      "title": "Answer the following question",
+      "stage": "Primary Stage 6",
+      "target_year_group": "Primary Stage 6",
+      "image_url": "/uploads/1796477884165-b52df6e171d81876.png",
+      "audio_url": null,
+      "audio_name": null,
+      "points": 10,
+      "require_multi": false,
+      "image_width_cm": null,
+      "answer_mode": "short",
+      "answer_groups": [
+        {
+          "values": [
+            "300304"
+          ]
+        }
+      ],
+      "created_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_by_name": "Platform Owner",
+      "created_at": "2026-12-05T13:38:06.378Z"
     }
   ],
   "schedule": [
@@ -818,7 +1707,26 @@
       "created_at": "2026-12-02T17:48:07.029Z"
     }
   ],
-  "attempts": [],
+  "attempts": [
+    {
+      "id": "att-198fa75a-fb26-4725-872c-ac5975d899ca",
+      "student_id": "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634",
+      "question_id": "q-5fe5863a-51e3-4cb4-a914-c5545f968c3e",
+      "answer": "[\"0.0095\",\"0.0102\"]",
+      "is_correct": true,
+      "points_awarded": 10,
+      "created_at": "2026-12-04T11:16:04.607Z"
+    },
+    {
+      "id": "att-035eb6f5-10fc-47ea-b9e1-354b4eba0ab6",
+      "student_id": "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634",
+      "question_id": "q-a8986b99-26dc-4c99-98db-aab18c89eae4",
+      "answer": "[\"0.0095\",\"0.0105\"]",
+      "is_correct": true,
+      "points_awarded": 10,
+      "created_at": "2026-12-06T01:45:01.155Z"
+    }
+  ],
   "attendance": [],
   "materials": [
     {
@@ -827,7 +1735,7 @@
       "description": "Step-by-step interactive slides with quick concept checks and formulas.",
       "type": "interactive",
       "class_id": null,
-      "topic_id": "top-angles",
+      "topic_id": null,
       "teacher_id": "system",
       "school_id": null,
       "slides": [
@@ -862,17 +1770,7 @@
   "lessons": [],
   "quizzes": [],
   "quiz_marks": [],
-  "posts": [
-    {
-      "id": "pst-2dc51b0e-7593-474d-bfe3-68f5224312e5",
-      "author_id": "usr-8b1c39da-97b3-4998-bd39-5fa5a9eb8bbf",
-      "school_id": "sch-55c299a9-3a96-4a9d-b4bb-e3d718202a8d",
-      "content": "Alpha School Post",
-      "image_url": null,
-      "reactions": {},
-      "created_at": "2026-12-04T10:42:59.048Z"
-    }
-  ],
+  "posts": [],
   "messages": [],
   "challenges": [],
   "crossword_challenges": [],
@@ -880,6 +1778,16 @@
   "student_notes": [],
   "student_evaluations": [],
   "deployed_games": [
+    {
+      "id": "game-53031007-711",
+      "title": "IB crossword puzzle",
+      "description": "",
+      "cover_image_url": null,
+      "entry_url": "/games/game-53031007-711/index.html",
+      "file_name": "index.html",
+      "deployed_by": "usr-616f959f-ad97-4d72-b512-7d364faf69f8",
+      "created_at": "2026-12-05T07:10:03.001Z"
+    },
     {
       "id": "game-38dda8e3-1f3",
       "title": "Math Cross word Puzzle",
@@ -891,7 +1799,204 @@
       "created_at": "2026-12-03T04:37:10.457Z"
     }
   ],
-  "question_assignments": [],
+  "question_assignments": [
+    {
+      "id": "qa-899076ac-8901-4040-9412-59761cb688cc",
+      "question_id": "q-a8986b99-26dc-4c99-98db-aab18c89eae4",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "selected",
+      "student_ids": [
+        "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
+        "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634"
+      ],
+      "assigned_at": "2026-12-06T01:33:08.752Z",
+      "updated_at": "2026-12-06T01:33:08.752Z"
+    },
+    {
+      "id": "qa-a1cb6f13-e688-45b5-950d-4748c6d25866",
+      "question_id": "q-34eb9896-c3f3-4d93-b894-b624666f513d",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "selected",
+      "student_ids": [
+        "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
+        "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634"
+      ],
+      "assigned_at": "2026-12-06T01:33:21.509Z",
+      "updated_at": "2026-12-06T01:33:21.509Z"
+    },
+    {
+      "id": "qa-9c477a76-9984-475f-8687-4bab140e0ac1",
+      "question_id": "q-4785076d-4997-4c9f-91c9-3b6d95ac3b85",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "selected",
+      "student_ids": [
+        "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
+        "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634"
+      ],
+      "assigned_at": "2026-12-06T01:33:29.604Z",
+      "updated_at": "2026-12-06T01:33:29.604Z"
+    },
+    {
+      "id": "qa-a9be6d46-c629-42c7-b7a3-de73e7b573fe",
+      "question_id": "q-12a07f0f-bb8d-43a3-9c28-22a46f623d8e",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "selected",
+      "student_ids": [
+        "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
+        "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634"
+      ],
+      "assigned_at": "2026-12-06T01:33:39.632Z",
+      "updated_at": "2026-12-06T01:33:39.632Z"
+    },
+    {
+      "id": "qa-fa9deb39-1d24-4a00-b7ea-2c176bd5fc14",
+      "question_id": "q-2e2009f0-23ca-43ec-8e12-ef0986e97ff7",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "selected",
+      "student_ids": [
+        "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
+        "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634"
+      ],
+      "assigned_at": "2026-12-06T01:33:54.254Z",
+      "updated_at": "2026-12-06T01:33:54.254Z"
+    },
+    {
+      "id": "qa-6e693a7c-bb62-4c95-ad85-69d12e08331e",
+      "question_id": "q-393ef1be-1e1e-4e89-b596-628caa5cffa4",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "year_group",
+      "student_ids": [],
+      "assigned_at": "2026-12-06T06:33:08.522Z",
+      "updated_at": "2026-12-07T04:17:12.209Z",
+      "class_id": null,
+      "year_group": "Lower Secondary Stage 8"
+    },
+    {
+      "id": "qa-005ee512-2e4d-4c5e-8926-2cf3b05eaf48",
+      "question_id": "q-d224f645-59ca-4c41-9972-d4ba1e52f25f",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "year_group",
+      "student_ids": [],
+      "assigned_at": "2026-12-06T06:33:17.872Z",
+      "updated_at": "2026-12-07T04:17:18.454Z",
+      "class_id": null,
+      "year_group": "Lower Secondary Stage 8"
+    },
+    {
+      "id": "qa-c31c7a05-e7f4-4c6b-86b5-4c93e47f166b",
+      "question_id": "q-eec23654-af4a-4c6e-9682-7c5295b9b532",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "year_group",
+      "student_ids": [],
+      "assigned_at": "2026-12-06T06:33:32.900Z",
+      "updated_at": "2026-12-07T04:17:24.486Z",
+      "class_id": null,
+      "year_group": "Lower Secondary Stage 8"
+    },
+    {
+      "id": "qa-af994cfa-9068-46cf-84ae-1514f61cd137",
+      "question_id": "q-70e9c5b3-4083-4718-8157-05472be6174b",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "year_group",
+      "student_ids": [],
+      "assigned_at": "2026-12-06T06:33:42.015Z",
+      "updated_at": "2026-12-07T04:17:31.045Z",
+      "class_id": null,
+      "year_group": "Lower Secondary Stage 8"
+    },
+    {
+      "id": "qa-1396fe03-23bf-4c32-ac4e-e2468a3bf2eb",
+      "question_id": "q-a33c9311-6efc-4776-822d-15fdcaa015fc",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "selected",
+      "student_ids": [
+        "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
+        "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634"
+      ],
+      "assigned_at": "2026-12-06T06:34:01.566Z",
+      "updated_at": "2026-12-06T06:34:01.566Z"
+    },
+    {
+      "id": "qa-48a5791b-18ce-4845-9635-ba46fc157a0f",
+      "question_id": "q-36975172-3b53-49ac-b375-67bd35d81059",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "selected",
+      "student_ids": [
+        "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
+        "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634"
+      ],
+      "assigned_at": "2026-12-06T06:34:10.114Z",
+      "updated_at": "2026-12-06T06:34:10.114Z"
+    },
+    {
+      "id": "qa-98841e2d-5663-4980-b14e-cc64ad7b25f5",
+      "question_id": "q-5c42cbca-e858-4c4a-94aa-05e926410b53",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "selected",
+      "student_ids": [
+        "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
+        "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634"
+      ],
+      "assigned_at": "2026-12-06T06:34:22.042Z",
+      "updated_at": "2026-12-06T06:34:22.042Z"
+    },
+    {
+      "id": "qa-1be397a4-f217-46f4-bb19-c0704c0e22fd",
+      "question_id": "q-49d1602e-8719-4377-9e30-2d5ce76712be",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "selected",
+      "student_ids": [
+        "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
+        "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634"
+      ],
+      "assigned_at": "2026-12-06T06:34:30.878Z",
+      "updated_at": "2026-12-06T06:34:30.878Z"
+    },
+    {
+      "id": "qa-914f493a-540a-415c-bd31-413f2edcc830",
+      "question_id": "q-2985bf43-75c9-455f-9bbd-5587125ef529",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "year_group",
+      "class_id": null,
+      "year_group": "Lower Secondary Stage 8",
+      "student_ids": [],
+      "assigned_at": "2026-12-07T04:16:27.033Z",
+      "updated_at": "2026-12-07T04:16:27.033Z"
+    },
+    {
+      "id": "qa-47c9e713-baf2-4017-8329-04f48c1c7134",
+      "question_id": "q-a5a04283-b64f-4f4c-ab58-a659c0910a6d",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "year_group",
+      "class_id": null,
+      "year_group": "Lower Secondary Stage 8",
+      "student_ids": [],
+      "assigned_at": "2026-12-07T04:16:34.685Z",
+      "updated_at": "2026-12-07T04:16:34.685Z"
+    },
+    {
+      "id": "qa-3cbce303-5443-4f6b-90ca-69227e4f7972",
+      "question_id": "q-79fb6084-4611-4b0f-9492-0ad7cecd36f1",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "year_group",
+      "class_id": null,
+      "year_group": "Lower Secondary Stage 8",
+      "student_ids": [],
+      "assigned_at": "2026-12-07T04:16:43.195Z",
+      "updated_at": "2026-12-07T04:16:43.195Z"
+    },
+    {
+      "id": "qa-cce0f138-ef12-4c09-8765-47197e542268",
+      "question_id": "q-afb0ec9d-d9f3-40f2-9329-345ad2b0c49e",
+      "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "scope": "year_group",
+      "class_id": null,
+      "year_group": "Lower Secondary Stage 8",
+      "student_ids": [],
+      "assigned_at": "2026-12-07T04:16:52.675Z",
+      "updated_at": "2026-12-07T04:16:52.675Z"
+    }
+  ],
   "quiz_submissions": [],
   "standard_assessments": [],
   "year_groups": [
@@ -936,23 +2041,14 @@
       "name": "Lower Secondary Stage 9",
       "created_by": "system",
       "created_at": "2026-12-04T08:14:22.545Z"
-    },
-    {
-      "id": "yg-4dd3ca95-201f-4ceb-b7ce-33dd30140bdd",
-      "school_id": "sch-acd0aff7-04f6-42db-b662-46493e04cf94",
-      "name": "Beta Only Stage 1796380948227",
-      "created_by": "usr-d1e9ac45-8289-491c-9fb2-4f34f516f808",
-      "created_at": "2026-12-04T10:42:29.007Z"
-    },
-    {
-      "id": "yg-7a94a17f-897c-4fa9-b82d-6a8cf8545092",
-      "school_id": "sch-99f05ae2-63ce-45c9-8ba7-13329c6a72e7",
-      "name": "Beta Only Stage 1796380977970",
-      "created_by": "usr-2e4026a6-0d74-421f-92f8-6c217757e172",
-      "created_at": "2026-12-04T10:42:58.911Z"
     }
   ],
   "tasks": [],
   "chat_groups": [],
-  "group_messages": []
+  "group_messages": [],
+  "arcade_runs": [],
+  "arcade_challenges": [],
+  "quiz_integrity_logs": [],
+  "weekly_plans": [],
+  "question_teacher_shares": []
 }

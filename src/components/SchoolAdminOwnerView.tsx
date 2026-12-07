@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
   Building2,
   Compass,
+  Download,
   Eye,
+  EyeOff,
   FileSpreadsheet,
   FileText,
   Headphones,
+  KeyRound,
   Pencil,
   Plus,
   Ruler,
@@ -15,6 +19,7 @@ import {
   Upload,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { apiRequest, uploadFile, uploadFilesBatch } from '../lib/api';
 import { UserAvatar } from './UserAvatar';
@@ -84,6 +89,7 @@ interface SchoolAdminOwnerViewProps {
   questions: MathQuestion[];
   questionAssignments?: QuestionAssignment[];
   readOnly?: boolean;
+  addOnly?: boolean;
   onInspectStaff?: (staff: UserProfile) => void;
   onRefresh: () => Promise<void>;
   onOpenZoom: (url: string) => void;
@@ -105,6 +111,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   questions,
   questionAssignments = [],
   readOnly = false,
+  addOnly = false,
   onInspectStaff,
   onRefresh,
   onOpenZoom,
@@ -112,6 +119,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   onOpenInboxWith,
   onNotify,
 }) => {
+  const canAdd = !readOnly || addOnly;
   // School form
   const [schoolName, setSchoolName] = useState('');
   const [schoolDistrict, setSchoolDistrict] = useState('');
@@ -153,6 +161,32 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [search, setSearch] = useState('');
   const [classroomFilterClassId, setClassroomFilterClassId] = useState<string>('all');
   const [classroomFilterYearGroup, setClassroomFilterYearGroup] = useState<string>('all');
+  const [classroomFilterLoginStatus, setClassroomFilterLoginStatus] = useState<'all' | 'pending' | 'ready'>('all');
+
+  // Excel Student Import state
+  const [excelRows, setExcelRows] = useState<
+    Array<{
+      localId: string;
+      full_name: string;
+      class_id: string;
+      class_name: string;
+      year_group: string;
+      username: string;
+      password: string;
+    }>
+  >([]);
+  const [excelFileName, setExcelFileName] = useState('');
+  const [excelDefaultClassId, setExcelDefaultClassId] = useState('');
+  const [excelDefaultYearGroup, setExcelDefaultYearGroup] = useState('');
+  const [excelParseError, setExcelParseError] = useState('');
+  const [importingExcel, setImportingExcel] = useState(false);
+
+  // Set / Update student username & password modal state
+  const [credStudent, setCredStudent] = useState<UserProfile | null>(null);
+  const [credUsername, setCredUsername] = useState('');
+  const [credPassword, setCredPassword] = useState('');
+  const [credShowPassword, setCredShowPassword] = useState(false);
+  const [savingCreds, setSavingCreds] = useState(false);
 
   // Subject form (Owner & Admin)
   const [subName, setSubName] = useState('');
@@ -377,6 +411,214 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       await onRefresh();
     } catch (err: any) {
       onNotify(err.message, 'error');
+    }
+  };
+
+  const downloadStudentExcelTemplate = () => {
+    const sampleClass = classes[0]?.name || 'Stage 5 Maths';
+    const sampleYg = yearGroupOptions[0] || 'Primary Stage 5';
+    const sampleRows = [
+      {
+        'Full Name': 'Amina Hassan',
+        Class: sampleClass,
+        'Year Group': sampleYg,
+        Username: '',
+        Password: '',
+      },
+      {
+        'Full Name': 'Omar Khalid',
+        Class: sampleClass,
+        'Year Group': sampleYg,
+        Username: 'omar.k5',
+        Password: 'Password123',
+      },
+    ];
+    const ws = XLSX.utils.json_to_sheet(sampleRows);
+    ws['!cols'] = [{ wch: 24 }, { wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 16 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Students');
+    XLSX.writeFile(wb, 'students-import-template.xlsx');
+  };
+
+  const handleExcelFileChange = async (file: File | null) => {
+    if (!file) return;
+    setExcelParseError('');
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const firstSheetName = wb.SheetNames[0];
+      if (!firstSheetName) {
+        setExcelParseError('This spreadsheet has no sheets.');
+        return;
+      }
+      const sheet = wb.Sheets[firstSheetName];
+      const rawRecords = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+      if (rawRecords.length === 0) {
+        setExcelParseError('The spreadsheet is empty. Add at least one student row.');
+        return;
+      }
+
+      const normKey = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const pickField = (rec: Record<string, unknown>, candidates: string[]): string => {
+        for (const [key, val] of Object.entries(rec)) {
+          if (candidates.includes(normKey(key))) {
+            return String(val ?? '').trim();
+          }
+        }
+        return '';
+      };
+
+      const parsed: typeof excelRows = [];
+      for (let i = 0; i < rawRecords.length; i += 1) {
+        const rec = rawRecords[i];
+        const fullName = pickField(rec, ['fullname', 'name', 'studentname', 'student', 'studentfullname']);
+        if (!fullName) {
+          const allEmpty = Object.values(rec).every((v) => String(v ?? '').trim() === '');
+          if (allEmpty) continue;
+          continue;
+        }
+        const classLabel = pickField(rec, ['class', 'classname', 'classroom', 'section']);
+        const matchedClass = classLabel
+          ? classes.find((c) => c.name.trim().toLowerCase() === classLabel.toLowerCase())
+          : undefined;
+        const yg = pickField(rec, ['yeargroup', 'year', 'grade', 'stage']);
+        const username = pickField(rec, ['username', 'user', 'login', 'studentusername'])
+          .toLowerCase()
+          .replace(/[^a-z0-9_.]/g, '');
+        const password = pickField(rec, ['password', 'pass', 'passcode']);
+        parsed.push({
+          localId: `xl-${i}-${Math.random().toString(36).slice(2, 7)}`,
+          full_name: fullName,
+          class_id: matchedClass?.id || '',
+          class_name: matchedClass ? '' : classLabel,
+          year_group: yg,
+          username,
+          password,
+        });
+      }
+
+      if (parsed.length === 0) {
+        setExcelParseError(
+          'Could not find a "Full Name" or "Name" column. Download the template to check column names.',
+        );
+        return;
+      }
+      if (parsed.length > 300) {
+        setExcelParseError('Spreadsheets are limited to 300 students per import.');
+        return;
+      }
+      setExcelRows(parsed);
+      setExcelFileName(file.name);
+      onNotify(`Loaded ${parsed.length} student row(s) from ${file.name}.`, 'info');
+    } catch {
+      setExcelParseError('Could not read this file. Upload a valid .xlsx, .xls, or .csv spreadsheet.');
+    }
+  };
+
+  const handleImportExcelStudents = async () => {
+    if (excelRows.length === 0) return;
+    setImportingExcel(true);
+    try {
+      const res = await apiRequest<{ created_count: number; users: UserProfile[] }>(
+        '/api/users/bulk-students',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            default_class_id: excelDefaultClassId || null,
+            default_year_group: excelDefaultYearGroup || null,
+            students: excelRows.map((r) => ({
+              full_name: r.full_name.trim(),
+              class_id: r.class_id || null,
+              class_name: !r.class_id && r.class_name ? r.class_name.trim() : null,
+              year_group: r.year_group.trim() || null,
+              username: r.username.trim() || null,
+              password: r.password || null,
+            })),
+          }),
+        },
+      );
+      const pendingAdded = (res.users || []).filter(
+        (u) => u.credentials_pending || !u.username,
+      ).length;
+      setExcelRows([]);
+      setExcelFileName('');
+      setExcelParseError('');
+      if (pendingAdded > 0) {
+        setClassroomFilterLoginStatus('pending');
+        onNotify(
+          `Imported ${res.created_count} student(s)! ${pendingAdded} need a username & password — click "Add Login" next to each student below.`,
+          'success',
+        );
+      } else {
+        onNotify(`Imported ${res.created_count} student(s) from spreadsheet!`, 'success');
+      }
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not import students from spreadsheet.', 'error');
+    } finally {
+      setImportingExcel(false);
+    }
+  };
+
+  const suggestUsernameFromName = (fullName: string): string => {
+    const base = fullName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9\s.]/g, '')
+      .replace(/\s+/g, '.')
+      .replace(/\.+/g, '.')
+      .replace(/^\.|\.$/g, '');
+    if (base.length >= 3) return base.slice(0, 24);
+    return `student.${Math.floor(100 + Math.random() * 900)}`;
+  };
+
+  const openCredentialsModal = (student: UserProfile) => {
+    setCredStudent(student);
+    setCredUsername(student.username || '');
+    setCredPassword('');
+    setCredShowPassword(false);
+  };
+
+  const handleSaveCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!credStudent) return;
+    const isPending = Boolean(credStudent.credentials_pending || !credStudent.username);
+    const cleanUsername = credUsername.trim().toLowerCase().replace(/[^a-z0-9_.]/g, '');
+    if (cleanUsername.length < 3) {
+      onNotify('Username must be at least 3 characters (letters, numbers, . or _).', 'error');
+      return;
+    }
+    if (isPending && credPassword.length < 6) {
+      onNotify('Password must be at least 6 characters.', 'error');
+      return;
+    }
+    if (!isPending && credPassword.length > 0 && credPassword.length < 6) {
+      onNotify('New password must be at least 6 characters.', 'error');
+      return;
+    }
+    setSavingCreds(true);
+    try {
+      await apiRequest(`/api/users/${credStudent.id}/credentials`, {
+        method: 'POST',
+        body: JSON.stringify({
+          username: cleanUsername,
+          password: credPassword,
+        }),
+      });
+      onNotify(
+        isPending
+          ? `Username & password saved for ${credStudent.full_name}.`
+          : `Updated login credentials for ${credStudent.full_name}.`,
+        'success',
+      );
+      setCredStudent(null);
+      setCredUsername('');
+      setCredPassword('');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not save student login credentials.', 'error');
+    } finally {
+      setSavingCreds(false);
     }
   };
 
@@ -1407,7 +1649,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </p>
         </div>
 
-        {!readOnly && (
+        {canAdd && (
           <form onSubmit={handleCreateSchool} className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 sm:grid-cols-12">
             <input
               type="text"
@@ -1723,7 +1965,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         </div>
 
         {/* Provision Staff / Leadership Account */}
-        {!readOnly && (
+        {canAdd && (
         <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           <h3 className="mb-3 text-base font-bold text-slate-900">
             {isOwnerOrAdmin
@@ -1969,7 +2211,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </p>
               </div>
 
-              {isOwnerOrAdmin && !readOnly && (
+              {isOwnerOrAdmin && canAdd && (
                 <form onSubmit={handleCreateDepartment} className="space-y-3 border-b border-slate-200 pb-4">
                   <input
                     type="text"
@@ -2620,7 +2862,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </p>
             </div>
 
-            {isOwnerOrAdmin && !readOnly && (
+            {isOwnerOrAdmin && canAdd && (
               <form onSubmit={handleCreateSubject} className="space-y-2.5 border-b border-slate-200 pb-4">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
                   <input
@@ -2734,7 +2976,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </select>
             </div>
 
-            {!readOnly && (
+            {canAdd && (
               <form onSubmit={handleCreateTopic} className="space-y-2.5 border-b border-slate-200 pb-4">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
                   <input
@@ -2885,7 +3127,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
         {/* Row 2: Publish Visual Question (Single or Batch) + Bank */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {!readOnly && qPublishMode === 'batch' && (
+          {canAdd && qPublishMode === 'batch' && (
             <div className="lg:col-span-12 min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
                 <div>
@@ -3415,7 +3657,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
           )}
 
-          {!readOnly && qPublishMode === 'single' && (
+          {canAdd && qPublishMode === 'single' && (
           <form
             onSubmit={handlePublishQuestion}
             className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5"
@@ -3910,7 +4152,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </form>
           )}
 
-          <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 space-y-4 ${readOnly || qPublishMode === 'batch' ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
+          <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 space-y-4 ${!canAdd || qPublishMode === 'batch' ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900 tabular-nums">
@@ -5289,6 +5531,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     return (cls?.year_group || cls?.stage || '').trim();
   };
 
+  const pendingLoginCount = students.filter(
+    (s) => Boolean(s.credentials_pending || !s.username),
+  ).length;
+
   const classroomFilteredBase = students.filter((s) => {
     if (classroomFilterClassId !== 'all') {
       if (classroomFilterClassId === '__unassigned__') {
@@ -5300,6 +5546,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     if (classroomFilterYearGroup !== 'all') {
       const yg = resolveStudentYearGroup(s);
       if (yg.toLowerCase() !== classroomFilterYearGroup.toLowerCase()) return false;
+    }
+    if (classroomFilterLoginStatus !== 'all') {
+      const isPending = Boolean(s.credentials_pending || !s.username);
+      if (classroomFilterLoginStatus === 'pending' && !isPending) return false;
+      if (classroomFilterLoginStatus === 'ready' && isPending) return false;
     }
     if (search.trim()) {
       const q = search.trim().toLowerCase();
@@ -5318,7 +5569,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     ? Math.round(classroomFilteredBase.reduce((a, s) => a + (s.score || 0), 0) / classroomFilteredBase.length)
     : 0;
   const hasClassroomFilters =
-    classroomFilterClassId !== 'all' || classroomFilterYearGroup !== 'all' || Boolean(search.trim());
+    classroomFilterClassId !== 'all' ||
+    classroomFilterYearGroup !== 'all' ||
+    classroomFilterLoginStatus !== 'all' ||
+    Boolean(search.trim());
 
   return (
     <div className="space-y-6">
@@ -5372,7 +5626,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Classes & Register Student/Parent */}
-        {!readOnly && (
+        {canAdd && (
         <div className="space-y-5 min-w-0 lg:col-span-4">
           <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <div>
@@ -5413,7 +5667,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             <div className="max-h-48 space-y-1.5 overflow-y-auto">
               {yearGroups.map((yg) => (
                 <div key={yg.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs">
-                  {editingYgId === yg.id ? (
+                  {editingYgId === yg.id && !readOnly ? (
                     <div className="flex flex-1 min-w-0 items-center gap-1.5">
                       <input
                         type="text"
@@ -5451,29 +5705,31 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   ) : (
                     <>
                       <span className="font-semibold text-slate-800 truncate">{yg.name}</span>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingYgId(yg.id);
-                            setEditingYgName(yg.name);
-                          }}
-                          className="inline-flex items-center gap-1 text-slate-600 hover:text-teal-700 cursor-pointer"
-                        >
-                          <Pencil className="h-3 w-3" /> Rename
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await apiRequest(`/api/year-groups/${yg.id}`, { method: 'DELETE' });
-                            onNotify('Year Group removed.', 'info');
-                            await onRefresh();
-                          }}
-                          className="text-rose-600 hover:underline cursor-pointer"
-                        >
-                          Delete
-                        </button>
-                      </div>
+                      {!readOnly && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingYgId(yg.id);
+                              setEditingYgName(yg.name);
+                            }}
+                            className="inline-flex items-center gap-1 text-slate-600 hover:text-teal-700 cursor-pointer"
+                          >
+                            <Pencil className="h-3 w-3" /> Rename
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiRequest(`/api/year-groups/${yg.id}`, { method: 'DELETE' });
+                              onNotify('Year Group removed.', 'info');
+                              await onRefresh();
+                            }}
+                            className="text-rose-600 hover:underline cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -5512,7 +5768,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             />
             <button
               type="submit"
-              className="w-full rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              className="w-full rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
             >
               Add Class
             </button>
@@ -5523,20 +5779,203 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     {c.name}
                     {(c.year_group || c.stage) ? ` · ${c.year_group || c.stage}` : ''}
                   </span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await apiRequest(`/api/classes/${c.id}`, { method: 'DELETE' });
-                      await onRefresh();
-                    }}
-                    className="text-rose-600 hover:underline shrink-0"
-                  >
-                    Delete
-                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiRequest(`/api/classes/${c.id}`, { method: 'DELETE' });
+                        await onRefresh();
+                      }}
+                      className="text-rose-600 hover:underline shrink-0 cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
           </form>
+
+          {/* Excel Student Bulk Import */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                  Import Students from Excel
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Upload a .xlsx, .xls, or .csv sheet. Leave Username &amp; Password blank to assign them for each student afterwards.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={downloadStudentExcelTemplate}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5 text-teal-600" />
+                Template
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <select
+                value={excelDefaultClassId}
+                onChange={(e) => setExcelDefaultClassId(e.target.value)}
+                aria-label="Default class for imported students"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="">Default Class (if blank in sheet)</option>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={excelDefaultYearGroup}
+                onChange={(e) => setExcelDefaultYearGroup(e.target.value)}
+                aria-label="Default year group for imported students"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="">Default Year Group (if blank)</option>
+                {yearGroupOptions.map((yg) => (
+                  <option key={yg} value={yg}>
+                    {yg}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-teal-400 bg-teal-50/40 px-3 py-3 text-xs font-semibold text-teal-900 hover:bg-teal-50 cursor-pointer">
+              <Upload className="h-4 w-4 text-teal-700 shrink-0" />
+              <span className="truncate">
+                {excelFileName ? `Selected: ${excelFileName}` : 'Choose Excel / CSV File (.xlsx, .xls, .csv)'}
+              </span>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] || null;
+                  e.target.value = '';
+                  void handleExcelFileChange(f);
+                }}
+              />
+            </label>
+
+            {excelParseError && (
+              <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {excelParseError}
+              </p>
+            )}
+
+            {excelRows.length > 0 && (
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-900 tabular-nums">
+                    Preview ({excelRows.length} student{excelRows.length === 1 ? '' : 's'})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExcelRows([]);
+                      setExcelFileName('');
+                      setExcelParseError('');
+                    }}
+                    className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+
+                <div className="max-h-60 space-y-2 overflow-y-auto pr-0.5">
+                  {excelRows.map((row, idx) => (
+                    <div
+                      key={row.localId}
+                      className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <input
+                          type="text"
+                          value={row.full_name}
+                          onChange={(e) =>
+                            setExcelRows((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, full_name: e.target.value } : item)),
+                            )
+                          }
+                          placeholder="Full Name"
+                          className="flex-1 min-w-0 rounded border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExcelRows((prev) => prev.filter((item) => item.localId !== row.localId))
+                          }
+                          className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                          aria-label={`Remove row ${idx + 1}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <select
+                          value={row.class_id}
+                          onChange={(e) =>
+                            setExcelRows((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, class_id: e.target.value, class_name: '' } : item,
+                              ),
+                            )
+                          }
+                          className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-[11px]"
+                        >
+                          <option value="">
+                            {row.class_name ? `Unmatched: ${row.class_name}` : 'Use Default / None'}
+                          </option>
+                          {classes.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={row.year_group}
+                          onChange={(e) =>
+                            setExcelRows((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, year_group: e.target.value } : item)),
+                            )
+                          }
+                          placeholder="Year Group (optional)"
+                          className="w-full rounded border border-slate-200 px-2 py-1 text-[11px]"
+                        />
+                      </div>
+                      <p className="text-[11px] font-medium text-slate-500">
+                        {row.username && row.password ? (
+                          <span className="text-emerald-700">Login included: {row.username}</span>
+                        ) : (
+                          <span className="text-amber-700">Username &amp; password will be added afterwards</span>
+                        )}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={importingExcel || excelRows.length === 0}
+                  onClick={handleImportExcelStudents}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  {importingExcel
+                    ? 'Importing Students…'
+                    : `Import ${excelRows.length} Student${excelRows.length === 1 ? '' : 's'}`}
+                </button>
+              </div>
+            )}
+          </div>
 
           <form onSubmit={handleRegisterUser} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
@@ -5727,18 +6166,36 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         )}
 
         {/* Right: Class Dashboard Table */}
-        <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 ${readOnly ? 'lg:col-span-12' : 'lg:col-span-8'}`}>
+        <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 ${canAdd ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
           <div className="mb-4 flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-slate-900">
-                Class Roster &amp; Rankings ({rankedStudents.length})
-              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-bold text-slate-900">
+                  Class Roster &amp; Rankings ({rankedStudents.length})
+                </h3>
+                {pendingLoginCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setClassroomFilterLoginStatus((prev) => (prev === 'pending' ? 'all' : 'pending'))
+                    }
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer tabular-nums ${
+                      classroomFilterLoginStatus === 'pending'
+                        ? 'border-amber-600 bg-amber-600 text-white'
+                        : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                    }`}
+                  >
+                    {pendingLoginCount} Pending Login{pendingLoginCount === 1 ? '' : 's'}
+                  </button>
+                )}
+              </div>
               {hasClassroomFilters && (
                 <button
                   type="button"
                   onClick={() => {
                     setClassroomFilterClassId('all');
                     setClassroomFilterYearGroup('all');
+                    setClassroomFilterLoginStatus('all');
                     setSearch('');
                   }}
                   className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
@@ -5747,7 +6204,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
               <select
                 value={classroomFilterYearGroup}
                 onChange={(e) => setClassroomFilterYearGroup(e.target.value)}
@@ -5780,6 +6237,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 ))}
                 <option value="__unassigned__">No Class Assigned</option>
               </select>
+              <select
+                value={classroomFilterLoginStatus}
+                onChange={(e) => setClassroomFilterLoginStatus(e.target.value as 'all' | 'pending' | 'ready')}
+                aria-label="Filter by Login Status"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm"
+              >
+                <option value="all">All Login Statuses</option>
+                <option value="pending">Needs Username / Password ({pendingLoginCount})</option>
+                <option value="ready">Login Set</option>
+              </select>
               <input
                 type="search"
                 placeholder="Search student…"
@@ -5808,11 +6275,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 {rankedStudents.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="px-3 py-8 text-center text-sm text-slate-500">
-                      No students registered yet.
+                      No students match this view yet.
                     </td>
                   </tr>
                 ) : (
-                  rankedStudents.map((s) => (
+                  rankedStudents.map((s) => {
+                    const isCredPending = Boolean(s.credentials_pending || !s.username);
+                    return (
                     <tr key={s.id} className="hover:bg-slate-50">
                       <td className="px-3 py-2.5 font-mono-num font-bold">
                         #{s.rank}
@@ -5823,7 +6292,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           <UserAvatar name={s.full_name} avatarUrl={s.avatar_url} size="sm" />
                           <div>
                             <span>{s.full_name}</span>
-                            <span className="block text-xs text-slate-400">{s.username}</span>
+                            {isCredPending ? (
+                              <span className="block text-xs font-semibold text-amber-700">
+                                Username &amp; password pending
+                              </span>
+                            ) : (
+                              <span className="block text-xs text-slate-400">{s.username}</span>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -5910,10 +6385,30 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       <td className="px-3 py-2.5 font-mono-num font-bold text-blue-700">{s.score} pts</td>
                       <td className="px-3 py-2.5 text-right">
                         <div className="flex justify-end gap-2">
+                          {isCredPending && canAdd && (
+                            <button
+                              type="button"
+                              onClick={() => openCredentialsModal(s)}
+                              className="inline-flex items-center gap-1 rounded border border-teal-300 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer whitespace-nowrap"
+                            >
+                              <KeyRound className="h-3 w-3" />
+                              Add Login
+                            </button>
+                          )}
+                          {!isCredPending && !readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => openCredentialsModal(s)}
+                              className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                            >
+                              <KeyRound className="h-3 w-3" />
+                              Edit Login
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onOpenInboxWith(s.id)}
-                            className="rounded border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            className="rounded border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                           >
                             {readOnly ? 'View Messages' : 'Message'}
                           </button>
@@ -5925,7 +6420,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 onNotify('Student removed.', 'info');
                                 await onRefresh();
                               }}
-                              className="rounded border border-rose-200 px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                              className="rounded border border-rose-200 px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
                             >
                               Delete
                             </button>
@@ -5933,7 +6428,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -6014,6 +6510,128 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {credStudent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onClick={() => !savingCreds && setCredStudent(null)}
+        >
+          <form
+            onSubmit={handleSaveCredentials}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 border border-teal-200">
+                  <KeyRound className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 truncate">
+                    {credStudent.credentials_pending || !credStudent.username
+                      ? 'Add Student Login'
+                      : 'Edit Student Login'}
+                  </h3>
+                  <p className="text-xs text-slate-500 truncate">{credStudent.full_name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingCreds}
+                onClick={() => setCredStudent(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                aria-label="Close login modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label htmlFor="cred-username-input" className="text-xs font-semibold text-slate-700">
+                    Student Username
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setCredUsername(suggestUsernameFromName(credStudent.full_name))}
+                    className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                  >
+                    Suggest username
+                  </button>
+                </div>
+                <input
+                  id="cred-username-input"
+                  type="text"
+                  required
+                  minLength={3}
+                  autoFocus
+                  placeholder="e.g. amina.hassan5"
+                  value={credUsername}
+                  onChange={(e) =>
+                    setCredUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.]/g, ''))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono focus:border-teal-600 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Lowercase letters, numbers, dots (.), or underscores (_).
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor="cred-password-input" className="mb-1 block text-xs font-semibold text-slate-700">
+                  {credStudent.credentials_pending || !credStudent.username
+                    ? 'Student Password (min 6 characters)'
+                    : 'New Password (leave blank to keep current password)'}
+                </label>
+                <div className="relative">
+                  <input
+                    id="cred-password-input"
+                    type={credShowPassword ? 'text' : 'password'}
+                    required={Boolean(credStudent.credentials_pending || !credStudent.username)}
+                    minLength={credPassword.length > 0 || credStudent.credentials_pending || !credStudent.username ? 6 : undefined}
+                    placeholder="Minimum 6 characters"
+                    value={credPassword}
+                    onChange={(e) => setCredPassword(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 py-2 pl-3 pr-10 text-sm focus:border-teal-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCredShowPassword((v) => !v)}
+                    className="absolute right-2.5 top-2 rounded p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    aria-label={credShowPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {credShowPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                disabled={savingCreds}
+                onClick={() => setCredStudent(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingCreds}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                {savingCreds
+                  ? 'Saving…'
+                  : credStudent.credentials_pending || !credStudent.username
+                    ? 'Save Login Credentials'
+                    : 'Update Login'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

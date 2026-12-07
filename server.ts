@@ -38,6 +38,7 @@ interface AuthedRequest extends Request {
   authUser?: StoredUser;
   realAuthUser?: StoredUser;
   isReadOnlyView?: boolean;
+  isAddOnlyStaffView?: boolean;
 }
 
 const PORT = Number(process.env.PORT || 3000);
@@ -218,6 +219,44 @@ function getBearerToken(req: Request): string | null {
   return header.slice(7).trim() || null;
 }
 
+const ADD_ONLY_EXACT_POST_PATHS = new Set<string>([
+  '/api/uploads',
+  '/api/uploads/batch',
+  '/api/year-groups',
+  '/api/classes',
+  '/api/users',
+  '/api/users/bulk-students',
+  '/api/departments',
+  '/api/subjects',
+  '/api/topics',
+  '/api/questions',
+  '/api/questions/batch',
+  '/api/schedule',
+  '/api/materials',
+  '/api/lessons',
+  '/api/quizzes',
+  '/api/student-notes',
+  '/api/student-evaluations',
+  '/api/standards-assessments',
+  '/api/attendance/mark',
+  '/api/tasks',
+  '/api/weekly-plans',
+  '/api/certificates/generate',
+  '/api/certificates/issue',
+  '/api/posts',
+  '/api/ai/hint',
+  '/api/ai/grade',
+  '/api/ai/report-comment',
+]);
+
+function isAddOnlyAllowedMutation(method: string, reqPath: string): boolean {
+  if (method !== 'POST') return false;
+  if (ADD_ONLY_EXACT_POST_PATHS.has(reqPath)) return true;
+  if (/^\/api\/users\/[^/]+\/credentials$/.test(reqPath)) return true;
+  if (/^\/api\/quizzes\/[^/]+\/marks$/.test(reqPath)) return true;
+  return false;
+}
+
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
   const token = getBearerToken(req);
   if (!token) {
@@ -237,6 +276,7 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
   }
   req.realAuthUser = user;
   req.isReadOnlyView = false;
+  req.isAddOnlyStaffView = false;
   req.authUser = user;
 
   // Record real authenticated user's online activity
@@ -250,12 +290,22 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
       res.status(403).json({ error: 'You do not have hierarchy permission to view this staff account.' });
       return;
     }
-    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
-      res.status(403).json({ error: 'Read-only staff view: you can view everything on this staff account, but editing is disabled.' });
-      return;
+    const reqPath = (req.originalUrl || req.path || '').split('?')[0];
+    const isSelfSessionRoute = reqPath === '/api/presence/ping' || reqPath === '/api/auth/logout';
+    if (!isSelfSessionRoute && req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      if (!isAddOnlyAllowedMutation(req.method, reqPath)) {
+        res.status(403).json({
+          error:
+            req.method === 'DELETE' || req.method === 'PUT' || req.method === 'PATCH'
+              ? 'Add-only staff view: editing or deleting anything on this staff account is disabled.'
+              : 'Add-only staff view: only adding new items is allowed on this staff account.',
+        });
+        return;
+      }
     }
     req.authUser = target;
     req.isReadOnlyView = true;
+    req.isAddOnlyStaffView = true;
   }
 
   next();
@@ -2290,8 +2340,16 @@ async function startServer(): Promise<void> {
 
     if (mode === 'student') {
       const username = String(req.body?.username || '').trim().toLowerCase();
-      const user = db.users.find((u) => u.role === 'student' && u.username?.toLowerCase() === username);
-      if (!user || !verifyPassword(password, user.password_salt, user.password_hash)) {
+      const user = username
+        ? db.users.find((u) => u.role === 'student' && u.username?.toLowerCase() === username)
+        : undefined;
+      if (
+        !user ||
+        !user.username ||
+        !user.password_salt ||
+        !user.password_hash ||
+        !verifyPassword(password, user.password_salt, user.password_hash)
+      ) {
         res.status(401).json({ error: 'Invalid student username or password.' });
         return;
       }
@@ -2916,6 +2974,247 @@ async function startServer(): Promise<void> {
     saveDb();
     res.json({ user: toEnrichedPublicUser(created) });
   });
+
+  app.post('/api/users/bulk-students', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    if (actor.role === 'teacher' && !isTeacherActive(actor)) {
+      res.status(403).json({ error: 'Your trial has expired.' });
+      return;
+    }
+    const rawStudents = Array.isArray(req.body?.students) ? req.body.students : [];
+    if (rawStudents.length === 0) {
+      res.status(400).json({ error: 'Upload or provide at least one student row.' });
+      return;
+    }
+    if (rawStudents.length > 300) {
+      res.status(400).json({ error: 'You can import up to 300 students per spreadsheet batch.' });
+      return;
+    }
+
+    const requestedSchoolId =
+      actor.role === 'owner'
+        ? req.body?.school_id
+          ? String(req.body.school_id)
+          : actor.school_id ?? null
+        : actor.school_id ?? null;
+    const schoolObj = db.schools.find((s) => s.id === requestedSchoolId);
+    const schoolName = String(req.body?.school_name || schoolObj?.name || actor.school_name || '').trim();
+
+    const accessibleClassIds = actor.role === 'teacher' ? getTeacherClassIds(actor) : null;
+    const accessibleTeacherIds = actor.role === 'teacher' ? getAccessibleTeacherIds(actor) : null;
+
+    const defaultClassId = req.body?.default_class_id ? String(req.body.default_class_id).trim() : null;
+    let defaultClassObj: StoredDatabase['classes'][number] | null = null;
+    if (defaultClassId) {
+      defaultClassObj = db.classes.find((c) => c.id === defaultClassId) || null;
+      if (!defaultClassObj) {
+        res.status(404).json({ error: 'Selected default class was not found.' });
+        return;
+      }
+      if (requestedSchoolId && !isSameSchool(defaultClassObj.school_id, requestedSchoolId)) {
+        res.status(403).json({ error: 'Selected default class does not belong to this school.' });
+        return;
+      }
+      if (accessibleClassIds && !accessibleClassIds.has(defaultClassObj.id)) {
+        res.status(403).json({ error: 'You can only assign students to your accessible classes.' });
+        return;
+      }
+    }
+
+    const defaultYearGroup = req.body?.default_year_group
+      ? String(req.body.default_year_group).trim() || null
+      : null;
+
+    const seenUsernames = new Set<string>(
+      db.users.filter((u) => u.username).map((u) => u.username!.toLowerCase()),
+    );
+
+    const prepared: StoredUser[] = [];
+    const nowIso = new Date().toISOString();
+
+    for (let idx = 0; idx < rawStudents.length; idx += 1) {
+      const row = rawStudents[idx] || {};
+      const rowLabel = `Row ${idx + 1}`;
+      const fullName = String(row.full_name || '').trim();
+      if (fullName.length < 2) {
+        res.status(400).json({ error: `${rowLabel}: Student full name must be at least 2 characters.` });
+        return;
+      }
+
+      let assignedCls: StoredDatabase['classes'][number] | null = null;
+      const rowClassId = row.class_id ? String(row.class_id).trim() : '';
+      const rowClassName = row.class_name ? String(row.class_name).trim() : '';
+      if (rowClassId) {
+        assignedCls = db.classes.find((c) => c.id === rowClassId) || null;
+        if (!assignedCls) {
+          res.status(404).json({ error: `${rowLabel} (${fullName}): Selected class was not found.` });
+          return;
+        }
+        if (requestedSchoolId && !isSameSchool(assignedCls.school_id, requestedSchoolId)) {
+          res.status(403).json({ error: `${rowLabel} (${fullName}): Class does not belong to this school.` });
+          return;
+        }
+        if (accessibleClassIds && !accessibleClassIds.has(assignedCls.id)) {
+          res.status(403).json({ error: `${rowLabel} (${fullName}): You can only assign students to your accessible classes.` });
+          return;
+        }
+      } else if (rowClassName) {
+        const lowerName = rowClassName.toLowerCase();
+        assignedCls =
+          db.classes.find(
+            (c) =>
+              c.name.trim().toLowerCase() === lowerName &&
+              (!requestedSchoolId || isSameSchool(c.school_id, requestedSchoolId)) &&
+              (!accessibleClassIds || accessibleClassIds.has(c.id)),
+          ) || null;
+        if (!assignedCls) {
+          res.status(400).json({
+            error: `${rowLabel} (${fullName}): Class "${rowClassName}" was not found. Select a class in the preview or create the class first.`,
+          });
+          return;
+        }
+      } else {
+        assignedCls = defaultClassObj;
+      }
+
+      const explicitYg = row.year_group ? String(row.year_group).trim() : null;
+      const resolvedYg = explicitYg || defaultYearGroup || assignedCls?.year_group || assignedCls?.stage || null;
+
+      const rawUsername = row.username !== undefined && row.username !== null ? String(row.username).trim() : '';
+      const cleanUsername = rawUsername ? rawUsername.toLowerCase().replace(/[^a-z0-9_.]/g, '') : '';
+      const rawPassword = row.password !== undefined && row.password !== null ? String(row.password) : '';
+
+      if ((rawUsername && !rawPassword) || (!rawUsername && rawPassword)) {
+        res.status(400).json({
+          error: `${rowLabel} (${fullName}): Provide both username and password, or leave both blank to add them afterwards.`,
+        });
+        return;
+      }
+
+      let finalUsername: string | undefined;
+      let salt = '';
+      let hash = '';
+      if (rawUsername && rawPassword) {
+        if (cleanUsername.length < 3) {
+          res.status(400).json({
+            error: `${rowLabel} (${fullName}): Username must be at least 3 letters/numbers.`,
+          });
+          return;
+        }
+        if (rawPassword.length < 6) {
+          res.status(400).json({
+            error: `${rowLabel} (${fullName}): Password must be at least 6 characters.`,
+          });
+          return;
+        }
+        if (seenUsernames.has(cleanUsername)) {
+          res.status(409).json({
+            error: `${rowLabel} (${fullName}): Username "${cleanUsername}" is already taken or duplicated in the sheet.`,
+          });
+          return;
+        }
+        seenUsernames.add(cleanUsername);
+        finalUsername = cleanUsername;
+        const hashed = hashPassword(rawPassword);
+        salt = hashed.salt;
+        hash = hashed.hash;
+      }
+
+      let assignedTeacherId: string | null = actor.id;
+      const reqTid = row.teacher_id ? String(row.teacher_id).trim() : '';
+      if (reqTid) {
+        if (actor.role === 'teacher') {
+          assignedTeacherId = accessibleTeacherIds?.has(reqTid) ? reqTid : actor.id;
+        } else {
+          const tUser = db.users.find(
+            (u) => u.id === reqTid && (u.role === 'teacher' || u.role === 'admin' || u.role === 'owner'),
+          );
+          assignedTeacherId =
+            tUser && (!requestedSchoolId || isSameSchool(tUser.school_id, requestedSchoolId)) ? tUser.id : actor.id;
+        }
+      }
+
+      prepared.push({
+        id: `usr-${crypto.randomUUID()}`,
+        role: 'student',
+        full_name: fullName,
+        username: finalUsername,
+        password_salt: salt,
+        password_hash: hash,
+        school_id: requestedSchoolId,
+        school_name: schoolName,
+        teacher_id: assignedTeacherId,
+        class_id: assignedCls?.id ?? null,
+        year_group: resolvedYg,
+        child_ids: [],
+        score: 0,
+        questions_solved: 0,
+        trial_ends_at: null,
+        subscription_waived: false,
+        created_at: nowIso,
+      });
+    }
+
+    db.users.push(...prepared);
+    saveDb();
+    res.status(201).json({
+      created_count: prepared.length,
+      users: prepared.map((u) => toEnrichedPublicUser(u)),
+    });
+  });
+
+  const setStudentCredentialsHandler = (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const target = db.users.find((u) => u.id === req.params.id && u.role === 'student');
+    if (!target || !canAccessStudent(actor, target)) {
+      res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+
+    const hasExistingCredentials = Boolean(target.username && target.password_hash);
+    if (req.isAddOnlyStaffView && hasExistingCredentials) {
+      res.status(403).json({
+        error: 'Add-only staff view: editing existing student login credentials is disabled.',
+      });
+      return;
+    }
+
+    const rawUsername = String(req.body?.username || '').trim();
+    const username = rawUsername.toLowerCase().replace(/[^a-z0-9_.]/g, '');
+    const password = req.body?.password !== undefined && req.body?.password !== null ? String(req.body.password) : '';
+
+    if (!username || username.length < 3) {
+      res.status(400).json({ error: 'Student username must be at least 3 characters (letters, numbers, . or _).' });
+      return;
+    }
+    if (db.users.some((u) => u.id !== target.id && u.username?.toLowerCase() === username)) {
+      res.status(409).json({ error: `Username "${username}" is already taken.` });
+      return;
+    }
+    if (!hasExistingCredentials && password.length < 6) {
+      res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      return;
+    }
+    if (hasExistingCredentials && password.length > 0 && password.length < 6) {
+      res.status(400).json({ error: 'New password must be at least 6 characters.' });
+      return;
+    }
+
+    target.username = username;
+    if (!hasExistingCredentials || password.length > 0) {
+      const { salt, hash } = hashPassword(password);
+      target.password_salt = salt;
+      target.password_hash = hash;
+    }
+
+    saveDb();
+    res.json({ user: toEnrichedPublicUser(target) });
+  };
+
+  app.post('/api/users/:id/credentials', requireAuth, requireRole('owner', 'admin', 'teacher'), setStudentCredentialsHandler);
+  app.patch('/api/users/:id/credentials', requireAuth, requireRole('owner', 'admin', 'teacher'), setStudentCredentialsHandler);
 
   app.patch('/api/users/:id/waive', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
@@ -5065,10 +5364,20 @@ async function startServer(): Promise<void> {
       const existing = db.attendance.find(
         (r) => r.student_id === studentId && r.date === date && r.class_id === classId,
       );
+      const nextNote = entry.note ? String(entry.note).trim() : '';
       const now = new Date().toISOString();
       if (existing) {
+        if (req.isAddOnlyStaffView) {
+          if (existing.status !== status || (existing.note || '') !== nextNote) {
+            res.status(403).json({
+              error: 'Add-only staff view: existing attendance records cannot be edited.',
+            });
+            return;
+          }
+          continue;
+        }
         existing.status = status;
-        existing.note = entry.note ? String(entry.note).trim() : '';
+        existing.note = nextNote;
         existing.marked_by = actor.id;
         existing.updated_at = now;
         updated.push({
@@ -6347,9 +6656,19 @@ async function startServer(): Promise<void> {
         continue;
       }
       const existing = db.quiz_marks.find((m) => m.quiz_id === quiz.id && m.student_id === studentId);
+      const cleanNote = item.note ? String(item.note).trim() : null;
       if (existing) {
+        if (req.isAddOnlyStaffView) {
+          if (existing.mark !== rawMark || (existing.note ?? null) !== cleanNote) {
+            res.status(403).json({
+              error: 'Add-only staff view: existing quiz marks cannot be edited.',
+            });
+            return;
+          }
+          continue;
+        }
         existing.mark = rawMark;
-        existing.note = item.note ? String(item.note).trim() : null;
+        existing.note = cleanNote;
         existing.ai_feedback = item.ai_feedback ? String(item.ai_feedback).trim() : existing.ai_feedback ?? null;
         existing.updated_at = now;
       } else {
@@ -6494,6 +6813,12 @@ async function startServer(): Promise<void> {
           ev.date === date,
       );
       if (existing) {
+        if (req.isAddOnlyStaffView) {
+          res.status(403).json({
+            error: 'Add-only staff view: editing existing evaluation marks is disabled.',
+          });
+          return;
+        }
         existing.score = score;
         existing.max_score = maxScore;
         existing.criterion = criterion;

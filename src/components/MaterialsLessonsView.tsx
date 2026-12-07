@@ -39,6 +39,7 @@ interface MaterialsLessonsViewProps {
   users: UserProfile[];
   realtimeTick: number;
   readOnly?: boolean;
+  addOnly?: boolean;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -58,12 +59,14 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   users,
   realtimeTick,
   readOnly = false,
+  addOnly = false,
   onNotify,
 }) => {
   const isStaff = ['owner', 'admin', 'teacher'].includes(currentUser.role);
   const isTeacher = currentUser.role === 'teacher';
   const isLeader = currentUser.role === 'owner' || currentUser.role === 'admin';
-  const canEditStaff = isStaff && !readOnly;
+  const canAddStaff = isStaff && (!readOnly || addOnly);
+  const canDeleteStaff = isStaff && !readOnly;
   const _hierarchyContext = { departments, users };
   void _hierarchyContext;
   const [materials, setMaterials] = useState<CourseMaterial[]>([]);
@@ -393,7 +396,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
         </div>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {canEditStaff && (
+          {canAddStaff && (
             <form
               onSubmit={handleCreateLesson}
               className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5"
@@ -506,7 +509,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
             </form>
           )}
 
-          <div className={`space-y-3 min-w-0 ${canEditStaff ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
+          <div className={`space-y-3 min-w-0 ${canAddStaff ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
             {filteredLessons.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
                 No virtual lessons scheduled for this filter yet.
@@ -524,7 +527,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                           {PLATFORM_LABELS[l.platform]} · {l.duration_min} min
                           {l.target_year_group ? ` · ${l.target_year_group}` : ''}
                         </p>
-                        {canEditStaff && (isLeader || l.teacher_id === currentUser.id) && (
+                        {canDeleteStaff && (isLeader || l.teacher_id === currentUser.id) && (
                           <button
                             type="button"
                             onClick={() => handleDeleteLesson(l.id)}
@@ -584,7 +587,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
         </div>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {canEditStaff && (
+          {canAddStaff && (
             <form
               onSubmit={handleCreateMaterial}
               className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5"
@@ -815,7 +818,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
             </form>
           )}
 
-          <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 min-w-0 ${canEditStaff ? 'lg:col-span-7' : 'lg:col-span-12 xl:grid-cols-3'}`}>
+          <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 min-w-0 ${canAddStaff ? 'lg:col-span-7' : 'lg:col-span-12 xl:grid-cols-3'}`}>
             {filteredMaterials.map((m) => {
               const attachedAudio = m.audio_url || (m.type === 'audio' ? m.file_url : undefined);
               return (
@@ -840,7 +843,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                           </>
                         )}
                       </div>
-                      {canEditStaff && m.teacher_id !== 'system' && (isLeader || m.teacher_id === currentUser.id) && (
+                      {canDeleteStaff && m.teacher_id !== 'system' && (isLeader || m.teacher_id === currentUser.id) && (
                         <button
                           type="button"
                           onClick={() => handleDeleteMaterial(m.id)}

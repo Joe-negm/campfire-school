@@ -23,6 +23,7 @@ interface CommunityViewsProps {
   yearGroups?: YearGroupConfig[];
   realtimeTick?: number;
   readOnly?: boolean;
+  addOnly?: boolean;
   onOpenZoom: (url: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
@@ -44,9 +45,11 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   yearGroups = [],
   realtimeTick = 0,
   readOnly = false,
+  addOnly = false,
   onOpenZoom,
   onNotify,
 }) => {
+  const canAdd = !readOnly || addOnly;
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [postContent, setPostContent] = useState('');
   const [postYearGroup, setPostYearGroup] = useState('');
@@ -258,7 +261,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
           )}
         </div>
 
-        {!readOnly && (
+        {canAdd && (
           <form onSubmit={handleCreatePost} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-base font-bold text-slate-900">Share an Update</h3>
@@ -518,9 +521,9 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   }
 
   if (tab === 'certificates') {
-    const canGenerateWeekly = !readOnly && (currentUser.role === 'owner' || currentUser.role === 'admin');
+    const canGenerateWeekly = canAdd && (currentUser.role === 'owner' || currentUser.role === 'admin');
     const canIssueCustom =
-      !readOnly && (currentUser.role === 'owner' || currentUser.role === 'admin' || currentUser.role === 'teacher');
+      canAdd && (currentUser.role === 'owner' || currentUser.role === 'admin' || currentUser.role === 'teacher');
 
     const handleIssueCertificate = async (e: React.FormEvent) => {
       e.preventDefault();

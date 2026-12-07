@@ -763,6 +763,7 @@ export default function App() {
             questions={questions}
             questionAssignments={questionAssignments}
             readOnly={isReadOnlyStaffView}
+            addOnly={isReadOnlyStaffView}
             onInspectStaff={enterStaffView}
             onRefresh={() => loadWorkspaceData(effectiveUser)}
             onOpenZoom={(url) => setZoomImageUrl(url)}
@@ -795,6 +796,7 @@ export default function App() {
             users={users}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
+            addOnly={isReadOnlyStaffView}
             onNotify={notify}
           />
         );
@@ -809,6 +811,7 @@ export default function App() {
             users={users}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
+            addOnly={isReadOnlyStaffView}
             onNotify={notify}
           />
         );
@@ -821,6 +824,7 @@ export default function App() {
             departments={departments}
             subjects={subjects}
             readOnly={isReadOnlyStaffView}
+            addOnly={isReadOnlyStaffView}
             onRefresh={() => loadWorkspaceData(effectiveUser)}
             onNotify={notify}
           />
@@ -834,6 +838,7 @@ export default function App() {
             users={users}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
+            addOnly={isReadOnlyStaffView}
             onNotify={notify}
           />
         );
@@ -849,6 +854,7 @@ export default function App() {
             users={users}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
+            addOnly={isReadOnlyStaffView}
             onNotify={notify}
           />
         );
@@ -883,6 +889,7 @@ export default function App() {
             bankQuestions={questions}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
+            addOnly={isReadOnlyStaffView}
             onOpenZoom={(url) => setZoomImageUrl(url)}
             onNotify={notify}
           />
@@ -950,6 +957,7 @@ export default function App() {
               topics={topics}
               users={users}
               readOnly={isReadOnlyStaffView}
+              addOnly={isReadOnlyStaffView}
               onNotify={notify}
             />
           </div>
@@ -966,6 +974,7 @@ export default function App() {
             bankQuestions={questions}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
+            addOnly={isReadOnlyStaffView}
             onNotify={notify}
           />
         );
@@ -982,6 +991,7 @@ export default function App() {
             users={users}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
+            addOnly={isReadOnlyStaffView}
             onOpenZoom={(url) => setZoomImageUrl(url)}
             onNotify={notify}
           />
@@ -1090,7 +1100,7 @@ export default function App() {
               <p className="text-[11px] text-slate-600 mt-0.5 truncate">
                 {currentHierarchyLabel}
                 {effectiveUser.role === 'student' ? ` · ${effectiveUser.score} pts` : ''}
-                {isReadOnlyStaffView ? ' · Read-Only' : ''}
+                {isReadOnlyStaffView ? ' · Add-Only' : ''}
               </p>
             </div>
           </div>
@@ -1225,7 +1235,7 @@ export default function App() {
             {isReadOnlyStaffView && (
               <>
                 <span className="mx-2 text-slate-300">·</span>
-                <span className="text-amber-700 font-bold">Read-Only Staff View</span>
+                <span className="text-amber-700 font-bold">Add-Only Staff View</span>
               </>
             )}
             {effectiveUser.role === 'student' && (
@@ -1394,10 +1404,10 @@ export default function App() {
                 <Eye className="h-4 w-4 text-amber-800 mt-0.5 shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-bold text-amber-950 truncate">
-                    Viewing {inspectedStaff.full_name}’s Account ({currentHierarchyLabel}) — Read-Only
+                    Viewing {inspectedStaff.full_name}’s Account ({currentHierarchyLabel}) — Add-Only
                   </p>
                   <p className="text-xs text-amber-800">
-                    Full access to view everything inside this staff member’s account. Editing, deleting, and sending messages are disabled.
+                    You can add new students, classes, questions, quizzes, weekly plans, materials, and marks here. Editing existing items, deleting, and sending messages are disabled.
                   </p>
                 </div>
               </div>

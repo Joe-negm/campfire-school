@@ -33,6 +33,7 @@ interface WeeklyPlansViewProps {
   users: UserProfile[];
   realtimeTick: number;
   readOnly?: boolean;
+  addOnly?: boolean;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -66,8 +67,10 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
   users,
   realtimeTick,
   readOnly = false,
+  addOnly = false,
   onNotify,
 }) => {
+  const canAdd = !readOnly || addOnly;
   const isStaff = ['owner', 'admin', 'teacher'].includes(currentUser.role);
   const isLeader = currentUser.role === 'owner' || currentUser.role === 'admin';
 
@@ -193,11 +196,9 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
   );
 
   const selectedPlan = plans.find((p) => p.id === selectedPlanId) || null;
-  const canEditSelected =
-    !readOnly &&
-    (!selectedPlan ||
-      isLeader ||
-      selectedPlan.teacher_id === currentUser.id);
+  const canEditSelected = selectedPlan
+    ? !readOnly && (isLeader || selectedPlan.teacher_id === currentUser.id)
+    : canAdd;
 
   const handleApplyDayPreset = (preset: string[]) => {
     setDays((prev) =>
@@ -534,7 +535,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
             Create and edit weekly lesson plans by class, year group, or individual students, and share them with students and parents.
           </p>
         </div>
-        {!readOnly && (
+        {canAdd && (
           <button
             type="button"
             onClick={() => loadPlanIntoEditor(null)}
@@ -689,6 +690,11 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                   ? `Created by ${selectedPlan.teacher_name || 'Teacher'} · Last updated ${new Date(selectedPlan.updated_at).toLocaleDateString()}`
                   : 'Outline weekly goals, daily activities, and homework, then choose whether to share with students and parents.'}
               </p>
+              {selectedPlan && readOnly && addOnly && (
+                <p className="mt-1 text-xs font-semibold text-amber-800">
+                  Existing plan is locked in Add-Only mode. Click &ldquo;New Weekly Plan&rdquo; above to add a new plan.
+                </p>
+              )}
             </div>
             {selectedPlan && canEditSelected && (
               <div>

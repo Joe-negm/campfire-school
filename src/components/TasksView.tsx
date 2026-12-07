@@ -26,6 +26,7 @@ interface TasksViewProps {
   departments: Department[];
   subjects: Subject[];
   readOnly?: boolean;
+  addOnly?: boolean;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
@@ -50,11 +51,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
   departments,
   subjects,
   readOnly = false,
+  addOnly = false,
   onRefresh,
   onNotify,
 }) => {
   const actorRank = getHierarchyRank(currentUser, departments, subjects);
-  const canAssignTasks = actorRank >= 1 && !readOnly;
+  const canAdd = !readOnly || addOnly;
+  const canAssignTasks = actorRank >= 1 && canAdd;
 
   const assignableStaff = useMemo(() => {
     if (actorRank < 1) return [];

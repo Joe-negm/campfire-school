@@ -58,6 +58,7 @@ interface QuizMakerViewProps {
   bankQuestions: MathQuestion[];
   realtimeTick: number;
   readOnly?: boolean;
+  addOnly?: boolean;
   onOpenZoom: (url: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
@@ -175,9 +176,11 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   bankQuestions,
   realtimeTick,
   readOnly = false,
+  addOnly = false,
   onOpenZoom,
   onNotify,
 }) => {
+  const canAddQuiz = !readOnly || addOnly;
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [submissions, setSubmissions] = useState<QuizSubmission[]>([]);
   const [loading, setLoading] = useState(true);
@@ -978,8 +981,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   // TEACHER / ADMIN / OWNER QUIZ MAKER WORKSPACE
   // ------------------------------------------
   const selectedQuiz = quizzes.find((q) => q.id === selectedQuizId) || null;
-  const canEditQuiz =
-    !readOnly && (!selectedQuiz || isLeader || selectedQuiz.teacher_id === currentUser.id);
+  const canEditQuiz = selectedQuiz
+    ? !readOnly && (isLeader || selectedQuiz.teacher_id === currentUser.id)
+    : canAddQuiz;
 
   const totalDraftPoints = Math.round(
     draftQuestions.reduce((sum, q) => sum + Math.max(0.5, Number(q.points) || 1), 0) * 10,
@@ -1326,7 +1330,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
             Create quizzes with Multiple Choice (MCQ), Short Answer, and AI Explanation questions. Student scores sync automatically to Marks &amp; Reports.
           </p>
         </div>
-        {!readOnly && (
+        {canAddQuiz && (
           <button
             type="button"
             onClick={() => loadQuizIntoEditor(null)}
@@ -1428,7 +1432,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   Student Submissions ({selectedQuizSubmissions.length})
                 </button>
               </div>
-              {canEditQuiz && (
+              {!readOnly && canEditQuiz && (
                 <div>
                   {confirmDeleteQuizId === selectedQuiz.id ? (
                     <div className="flex items-center gap-2 text-xs">
@@ -1619,6 +1623,11 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
             </div>
           ) : (
             <form onSubmit={handleSaveQuiz} className="space-y-5">
+              {selectedQuiz && readOnly && addOnly && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                  Existing quiz questions and settings are locked in Add-Only mode. Click &ldquo;New Interactive Quiz&rdquo; above to create a new quiz.
+                </div>
+              )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Quiz Title</label>

@@ -38,6 +38,7 @@ interface QuizMarksAndReportsViewProps {
   topics: Topic[];
   users: UserProfile[];
   readOnly?: boolean;
+  addOnly?: boolean;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -176,8 +177,10 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   topics,
   users,
   readOnly = false,
+  addOnly = false,
   onNotify,
 }) => {
+  const canAdd = !readOnly || addOnly;
   const isLeader = currentUser.role === 'owner' || currentUser.role === 'admin';
   // Teacher Marks Sub-tabs
   const [marksTab, setMarksTab] = useState<'quizzes' | 'criteria' | 'notes'>('quizzes');
@@ -434,6 +437,30 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   const selectedQuiz = quizzes.find((q) => q.id === selectedQuizId) || null;
   const canEditSelectedQuiz =
     !readOnly && Boolean(selectedQuiz && (isLeader || selectedQuiz.teacher_id === currentUser.id));
+  const canAddMarksOnQuiz = canAdd && Boolean(selectedQuiz);
+  const savedMarkStudentIds = useMemo(
+    () =>
+      new Set(
+        marks
+          .filter((m) => m.quiz_id === selectedQuizId && m.mark !== null && m.mark !== undefined)
+          .map((m) => m.student_id),
+      ),
+    [marks, selectedQuizId],
+  );
+  const savedEvalStudentIds = useMemo(
+    () =>
+      new Set(
+        evaluations
+          .filter(
+            (ev) =>
+              activeCriterionName &&
+              ev.criterion.toLowerCase() === activeCriterionName.toLowerCase() &&
+              ev.date === evalDate,
+          )
+          .map((ev) => ev.student_id),
+      ),
+    [activeCriterionName, evalDate, evaluations],
+  );
   const quizStudents = selectedQuiz
     ? selectedQuiz.assignment_scope === 'selected' && selectedQuiz.student_ids?.length
       ? students.filter((s) => selectedQuiz.student_ids?.includes(s.id))
@@ -446,7 +473,19 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
   const handleSaveMarks = async () => {
     if (!selectedQuiz) return;
-    const payload = quizStudents.map((s) => ({
+    const targetStudents =
+      readOnly && addOnly
+        ? quizStudents.filter((s) => {
+            if (savedMarkStudentIds.has(s.id)) return false;
+            const d = draftMarks[s.id];
+            return Boolean((d?.mark ?? '') !== '' || (d?.note ?? '').trim() !== '');
+          })
+        : quizStudents;
+    if (readOnly && addOnly && targetStudents.length === 0) {
+      onNotify('Enter at least one mark for an unmarked student first.', 'info');
+      return;
+    }
+    const payload = targetStudents.map((s) => ({
       student_id: s.id,
       mark: draftMarks[s.id]?.mark ?? '',
       note: draftMarks[s.id]?.note ?? '',
@@ -508,6 +547,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
     const targetStudents = students.filter((s) => {
       if (evalYearGroup && getStudentYearGroup(s) !== evalYearGroup) return false;
       if (evalClassId && s.class_id !== evalClassId) return false;
+      if (readOnly && addOnly && savedEvalStudentIds.has(s.id)) return false;
       return true;
     });
     const entries = targetStudents
@@ -522,7 +562,12 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
       }));
 
     if (entries.length === 0) {
-      onNotify('Enter at least one student mark to save.', 'error');
+      onNotify(
+        readOnly && addOnly
+          ? 'Enter at least one new mark for an unmarked student.'
+          : 'Enter at least one student mark to save.',
+        'error',
+      );
       return;
     }
     setSavingEvals(true);
@@ -725,7 +770,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           <div className="space-y-6">
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               <div className="space-y-5 min-w-0 lg:col-span-4">
-                {!readOnly && (
+                {canAdd && (
                   <form onSubmit={handleCreateQuiz} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
                     <h3 className="text-base font-bold text-slate-900">Create New Quiz</h3>
                     <input
@@ -852,7 +897,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <h3 className="mb-3 text-sm font-bold text-slate-900">
-                    {readOnly ? 'Staff Quizzes (Read-Only)' : 'My Quizzes'}
+                    {readOnly ? (addOnly ? 'Staff Quizzes (Add-Only)' : 'Staff Quizzes (Read-Only)') : 'My Quizzes'}
                   </h3>
                   {quizzes.length === 0 ? (
                     <p className="text-xs text-slate-500">No quizzes created yet.</p>
@@ -906,13 +951,13 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                             className="w-16 rounded border border-slate-300 bg-white px-2 py-0.5 text-center font-mono-num text-xs"
                           />
                         </label>
-                        {canEditSelectedQuiz && (
+                        {canAddMarksOnQuiz && (
                           <button
                             type="button"
                             onClick={handleSaveMarks}
                             className="rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
                           >
-                            Save Marks
+                            {readOnly && addOnly ? 'Add New Marks' : 'Save Marks'}
                           </button>
                         )}
                         <button
@@ -967,7 +1012,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                               <th className="px-3 py-2">%</th>
                               {eqTarget && <th className="px-3 py-2">Equivalent /{eqTarget}</th>}
                               <th className="px-3 py-2">Note</th>
-                              {canEditSelectedQuiz && <th className="px-3 py-2">AI Grade</th>}
+                              {canAddMarksOnQuiz && <th className="px-3 py-2">AI Grade</th>}
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -976,6 +1021,8 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                               const n = Number(d.mark);
                               const valid = d.mark !== '' && n >= 0 && n <= selectedQuiz.max_mark;
                               const eqVal = valid && eqTarget ? roundToOne((n / selectedQuiz.max_mark) * eqTarget) : null;
+                              const canEditStudentMark =
+                                canEditSelectedQuiz || (readOnly && addOnly && !savedMarkStudentIds.has(s.id));
                               return (
                                 <tr key={s.id}>
                                   <td className="px-3 py-2.5 font-medium text-slate-900">{s.full_name}</td>
@@ -985,7 +1032,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                                       min={0}
                                       max={selectedQuiz.max_mark}
                                       step={0.5}
-                                      disabled={!canEditSelectedQuiz}
+                                      disabled={!canEditStudentMark}
                                       value={d.mark}
                                       onChange={(e) =>
                                         setDraftMarks((prev) => ({
@@ -1007,8 +1054,8 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                                   <td className="px-3 py-2.5">
                                     <input
                                       type="text"
-                                      placeholder={canEditSelectedQuiz ? 'Optional note' : '—'}
-                                      disabled={!canEditSelectedQuiz}
+                                      placeholder={canEditStudentMark ? 'Optional note' : '—'}
+                                      disabled={!canEditStudentMark}
                                       value={d.note}
                                       onChange={(e) =>
                                         setDraftMarks((prev) => ({
@@ -1019,19 +1066,23 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                                       className="w-full min-w-[140px] rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs disabled:bg-slate-50"
                                     />
                                   </td>
-                                  {canEditSelectedQuiz && (
+                                  {canAddMarksOnQuiz && (
                                     <td className="px-3 py-2.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setAiGradeStudentId(s.id);
-                                          setAiWorkText('');
-                                        }}
-                                        className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer"
-                                      >
-                                        <Sparkles className="h-3.5 w-3.5" />
-                                        AI Grade
-                                      </button>
+                                      {canEditStudentMark ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setAiGradeStudentId(s.id);
+                                            setAiWorkText('');
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer"
+                                        >
+                                          <Sparkles className="h-3.5 w-3.5" />
+                                          AI Grade
+                                        </button>
+                                      ) : (
+                                        <span className="text-[11px] font-medium text-slate-400">Locked</span>
+                                      )}
                                     </td>
                                   )}
                                 </tr>
@@ -1231,7 +1282,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
         {marksTab === 'criteria' && (
           <div className="space-y-6">
-            {!readOnly && (
+            {canAdd && (
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
                 <div>
@@ -1368,6 +1419,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                         const d = evalDrafts[s.id] || { score: '', note: '' };
                         const n = Number(d.score);
                         const valid = d.score !== '' && n >= 0 && n <= evalMaxScore;
+                        const evalLocked = readOnly && addOnly && savedEvalStudentIds.has(s.id);
                         return (
                           <tr key={s.id}>
                             <td className="px-3 py-2.5 font-medium text-slate-900">{s.full_name}</td>
@@ -1377,6 +1429,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                                 min={0}
                                 max={evalMaxScore}
                                 step={0.5}
+                                disabled={evalLocked}
                                 value={d.score}
                                 onChange={(e) =>
                                   setEvalDrafts((prev) => ({
@@ -1384,7 +1437,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                                     [s.id]: { ...d, score: e.target.value },
                                   }))
                                 }
-                                className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-center font-mono-num text-sm"
+                                className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-center font-mono-num text-sm disabled:bg-slate-50"
                               />
                             </td>
                             <td className="px-3 py-2.5 font-mono-num text-xs font-semibold text-slate-700">
@@ -1393,6 +1446,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                             <td className="px-3 py-2.5">
                               <input
                                 type="text"
+                                disabled={evalLocked}
                                 placeholder="Observation or context"
                                 value={d.note}
                                 onChange={(e) =>
@@ -1401,7 +1455,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                                     [s.id]: { ...d, note: e.target.value },
                                   }))
                                 }
-                                className="w-full min-w-[160px] rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                                className="w-full min-w-[160px] rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs disabled:bg-slate-50"
                               />
                             </td>
                           </tr>
@@ -1485,7 +1539,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
         {marksTab === 'notes' && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {!readOnly && (
+            {canAdd && (
               <form
                 onSubmit={handleCreateNote}
                 className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5"
@@ -1507,7 +1561,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                     <option value="">Select student…</option>
                     {students.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.full_name} ({s.username})
+                        {s.full_name} ({s.username || 'pending login'})
                       </option>
                     ))}
                   </select>
@@ -1559,7 +1613,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               </form>
             )}
 
-            <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 space-y-4 ${readOnly ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
+            <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 space-y-4 ${canAdd ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-base font-bold text-slate-900">
                   Saved Student Notes ({filteredNotes.length})
@@ -1740,7 +1794,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {!readOnly && (
+            {canAdd && (
               <button
                 type="button"
                 disabled={aiCommentLoading}
