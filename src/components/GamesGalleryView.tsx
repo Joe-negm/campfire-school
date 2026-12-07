@@ -7,6 +7,7 @@ import {
   Flag,
   Gamepad2,
   Maximize2,
+  Minimize2,
   Play,
   Plus,
   Swords,
@@ -63,6 +64,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
   const [soloStartedAtMs, setSoloStartedAtMs] = useState<number | null>(null);
   const [raceClockMs, setRaceClockMs] = useState<number>(0);
   const [submittingFinish, setSubmittingFinish] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -412,13 +414,93 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
     }
   };
 
-  const handleFullscreen = () => {
-    const el = playerContainerRef.current;
-    if (!el) return;
-    if (document.fullscreenElement) {
+  useEffect(() => {
+    const onFsChange = () => {
+      const docWithWebkit = document as Document & { webkitFullscreenElement?: Element | null };
+      const fsEl = document.fullscreenElement || docWithWebkit.webkitFullscreenElement || null;
+      if (fsEl) {
+        setIsFullscreen(fsEl === playerContainerRef.current);
+      } else {
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullscreen]);
+
+  const closeActiveGame = useCallback(() => {
+    const docWithWebkit = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
-    } else if (el.requestFullscreen) {
-      el.requestFullscreen().catch(() => {});
+    } else if (docWithWebkit.webkitFullscreenElement && docWithWebkit.webkitExitFullscreen) {
+      Promise.resolve(docWithWebkit.webkitExitFullscreen()).catch(() => {});
+    }
+    setIsFullscreen(false);
+    setActiveGame(null);
+    setActiveChallengeId(null);
+    setSoloStartedAtMs(null);
+  }, []);
+
+  const handleFullscreen = async () => {
+    const el = playerContainerRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
+    if (!el) return;
+    const docWithWebkit = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const activeFsEl = document.fullscreenElement || docWithWebkit.webkitFullscreenElement;
+
+    if (activeFsEl) {
+      try {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if (docWithWebkit.webkitExitFullscreen) {
+          await docWithWebkit.webkitExitFullscreen();
+        }
+      } catch {
+        // ignore exit error
+      }
+      setIsFullscreen(false);
+      return;
+    }
+
+    if (isFullscreen) {
+      setIsFullscreen(false);
+      return;
+    }
+
+    try {
+      if (el.requestFullscreen) {
+        await el.requestFullscreen();
+        setIsFullscreen(true);
+      } else if (el.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+        setIsFullscreen(true);
+      } else {
+        setIsFullscreen(true);
+      }
+    } catch {
+      setIsFullscreen(true);
     }
   };
 
@@ -468,11 +550,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => {
-                setActiveGame(null);
-                setActiveChallengeId(null);
-                setSoloStartedAtMs(null);
-              }}
+              onClick={closeActiveGame}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -538,11 +616,11 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
 
             <button
               type="button"
-              onClick={handleFullscreen}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+              onClick={() => void handleFullscreen()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Maximize2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Fullscreen</span>
+              {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
             </button>
           </div>
         </div>
@@ -575,10 +653,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => {
-                setActiveGame(null);
-                setActiveChallengeId(null);
-              }}
+              onClick={closeActiveGame}
               className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
             >
               Return to Arcade
@@ -588,16 +663,34 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
 
         <div
           ref={playerContainerRef}
-          className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 shadow-sm"
+          className={
+            isFullscreen
+              ? 'fixed inset-0 z-50 flex h-dvh w-screen flex-col overflow-hidden bg-white'
+              : 'relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm [&:fullscreen]:flex [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:flex-col [&:fullscreen]:rounded-none [&:fullscreen]:border-0'
+          }
         >
           <iframe
             ref={iframeRef}
             key={`${activeGame.id}-${activeChallengeId || 'solo'}`}
             src={activeGame.entry_url}
             title={activeGame.title}
+            allow="fullscreen"
             sandbox="allow-scripts allow-pointer-lock allow-forms"
-            className="h-[58vh] sm:h-[68vh] lg:h-[74vh] w-full border-0 bg-white"
+            className={`block w-full border-0 bg-white ${
+              isFullscreen ? 'h-full min-h-0 flex-1' : 'h-[58vh] sm:h-[68vh] lg:h-[74vh]'
+            }`}
           />
+          {isFullscreen && (
+            <button
+              type="button"
+              onClick={() => void handleFullscreen()}
+              className="absolute bottom-4 right-5 z-20 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-900/85 px-3 py-1.5 text-xs font-semibold text-white shadow-md backdrop-blur-xs hover:bg-slate-900 cursor-pointer whitespace-nowrap shrink-0"
+              aria-label="Exit Fullscreen"
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+              <span>Exit Fullscreen</span>
+            </button>
+          )}
         </div>
       </div>
     );
