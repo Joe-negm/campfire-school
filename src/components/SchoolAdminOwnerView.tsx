@@ -477,7 +477,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           if (allEmpty) continue;
           continue;
         }
-        const classLabel = pickField(rec, ['class', 'classname', 'classroom', 'section']);
+        const rawClassLabel = pickField(rec, ['class', 'classname', 'classroom', 'section']);
+        const isPlaceholderClass = ['default class', 'unassigned', 'no class', 'none', 'n/a', '-'].includes(
+          rawClassLabel.toLowerCase(),
+        );
+        const classLabel = isPlaceholderClass ? '' : rawClassLabel;
         const matchedClass = classLabel
           ? classes.find((c) => c.name.trim().toLowerCase() === classLabel.toLowerCase())
           : undefined;
@@ -526,14 +530,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           body: JSON.stringify({
             default_class_id: excelDefaultClassId || null,
             default_year_group: excelDefaultYearGroup || null,
-            students: excelRows.map((r) => ({
-              full_name: r.full_name.trim(),
-              class_id: r.class_id || null,
-              class_name: !r.class_id && r.class_name ? r.class_name.trim() : null,
-              year_group: r.year_group.trim() || null,
-              username: r.username.trim() || null,
-              password: r.password || null,
-            })),
+            students: excelRows.map((r) => {
+              const hasFullLogin = Boolean(r.username.trim() && r.password);
+              return {
+                full_name: r.full_name.trim(),
+                class_id: r.class_id || null,
+                class_name:
+                  !r.class_id && !excelDefaultClassId && r.class_name ? r.class_name.trim() : null,
+                year_group: r.year_group.trim() || null,
+                username: hasFullLogin ? r.username.trim() : null,
+                password: hasFullLogin ? r.password : null,
+              };
+            }),
           }),
         },
       );
@@ -5931,7 +5939,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-[11px]"
                         >
                           <option value="">
-                            {row.class_name ? `Unmatched: ${row.class_name}` : 'Use Default / None'}
+                            {excelDefaultClassId
+                              ? `Use Default: ${classes.find((c) => c.id === excelDefaultClassId)?.name || 'Selected'}`
+                              : row.class_name
+                                ? `Unmatched: ${row.class_name}`
+                                : 'No Class (Unassigned)'}
                           </option>
                           {classes.map((c) => (
                             <option key={c.id} value={c.id}>

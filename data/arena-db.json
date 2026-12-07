@@ -65,6 +65,24 @@
       "teacher_id": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
       "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
       "created_at": "2026-12-05T14:04:51.823Z"
+    },
+    {
+      "id": "cls-695a9b91-f0a4-4a48-95b1-fa6336e9b94f",
+      "name": "6A",
+      "stage": "Primary Stage 6",
+      "year_group": "Primary Stage 6",
+      "teacher_id": "usr-0f6903ee-f95e-4dd6-ba8b-c7bca7ea8247",
+      "school_id": "sch-3d6be049-b782-448d-a2bf-c2685e135deb",
+      "created_at": "2026-12-07T18:44:31.281Z"
+    },
+    {
+      "id": "cls-fa6bf4a3-69ef-4886-808f-f28025248531",
+      "name": "6C",
+      "stage": "Primary Stage 6",
+      "year_group": "Primary Stage 6",
+      "teacher_id": "usr-0f6903ee-f95e-4dd6-ba8b-c7bca7ea8247",
+      "school_id": "sch-3d6be049-b782-448d-a2bf-c2685e135deb",
+      "created_at": "2026-12-07T18:44:41.521Z"
     }
   ],
   "departments": [
@@ -76,7 +94,8 @@
       "head_user_id": null,
       "staff_ids": [
         "usr-0f6903ee-f95e-4dd6-ba8b-c7bca7ea8247",
-        "usr-91a95557-3e17-40a2-8ecb-206c973e1df5"
+        "usr-91a95557-3e17-40a2-8ecb-206c973e1df5",
+        "usr-80c2a8ea-126c-43e4-8a59-0091f7990339"
       ],
       "subject_ids": [],
       "created_at": "2026-12-03T04:38:01.661Z"
@@ -96,7 +115,7 @@
       "questions_solved": 0,
       "subscription_waived": true,
       "created_at": "2026-12-03T04:35:44.312Z",
-      "last_seen_at": "2026-12-07T05:28:02.449Z"
+      "last_seen_at": "2026-12-07T18:55:33.321Z"
     },
     {
       "id": "usr-0f6903ee-f95e-4dd6-ba8b-c7bca7ea8247",
@@ -120,7 +139,7 @@
       "trial_ends_at": "2027-01-02T04:38:19.407Z",
       "subscription_waived": true,
       "created_at": "2026-12-03T04:38:19.407Z",
-      "last_seen_at": "2026-12-05T13:52:09.836Z"
+      "last_seen_at": "2026-12-07T19:06:09.841Z"
     },
     {
       "id": "usr-91a95557-3e17-40a2-8ecb-206c973e1df5",
@@ -143,7 +162,8 @@
       "questions_solved": 0,
       "trial_ends_at": "2027-01-02T04:39:28.504Z",
       "subscription_waived": true,
-      "created_at": "2026-12-03T04:39:28.504Z"
+      "created_at": "2026-12-03T04:39:28.504Z",
+      "last_seen_at": "2026-12-07T13:21:33.558Z"
     },
     {
       "id": "usr-9281ec48-c0a9-402f-8751-8323f77affe0",
@@ -163,7 +183,7 @@
       "trial_ends_at": null,
       "subscription_waived": false,
       "created_at": "2026-12-03T05:32:21.182Z",
-      "last_seen_at": "2026-12-07T10:02:15.330Z"
+      "last_seen_at": "2026-12-07T10:04:26.233Z"
     },
     {
       "id": "usr-869c8f4a-71e6-486c-becb-20ba521b1ecf",
@@ -228,7 +248,7 @@
       "subject_ids": [
         "sub-math"
       ],
-      "last_seen_at": "2026-12-07T08:27:13.230Z"
+      "last_seen_at": "2026-12-07T18:30:37.210Z"
     },
     {
       "id": "usr-504a3b87-89c3-445f-b6eb-54e3044cd763",
@@ -278,12 +298,12 @@
       "year_group": "Lower Secondary Stage 8",
       "department_id": null,
       "child_ids": [],
-      "score": 20,
-      "questions_solved": 2,
+      "score": 30,
+      "questions_solved": 3,
       "trial_ends_at": null,
       "subscription_waived": false,
       "created_at": "2026-12-04T11:15:18.992Z",
-      "last_seen_at": "2026-12-07T08:29:09.222Z"
+      "last_seen_at": "2026-12-07T12:49:27.113Z"
     },
     {
       "id": "usr-c4c488d1-849f-48e8-b18c-5bac9ac30f9b",
@@ -366,6 +386,51 @@
       "trial_ends_at": null,
       "subscription_waived": false,
       "created_at": "2026-12-05T14:05:36.538Z"
+    },
+    {
+      "id": "usr-80c2a8ea-126c-43e4-8a59-0091f7990339",
+      "role": "teacher",
+      "full_name": "Youssef",
+      "email": "you@gmail.com",
+      "password_salt": "bc895384358c43001bf7127f6f44349a",
+      "password_hash": "17bd839ba88f26c26eef808a6790ed92e46605b612da750063b20a9fcfd5a6d9b7cd2688e66812fc1b3dd4df070832e60b38d8fb843e9a45f53a6489a0d105b7",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "school_name": "Private",
+      "teacher_id": null,
+      "class_id": null,
+      "year_group": null,
+      "department_id": "dept-2a0a96a2-1b4e-4c7e-b0e1-7f412a0e6910",
+      "staff_title": "Subject Teacher",
+      "subject_ids": [
+        "sub-e9d6382a-aa21-4274-aace-ae9c12b5ddff"
+      ],
+      "child_ids": [],
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": "2027-01-06T12:55:50.193Z",
+      "subscription_waived": false,
+      "created_at": "2026-12-07T12:55:50.193Z",
+      "last_seen_at": "2026-12-07T12:56:02.775Z"
+    },
+    {
+      "id": "usr-06baa8ac-0f94-4122-a998-2be94cf82ac8",
+      "role": "student",
+      "full_name": "Abdallah",
+      "username": "abdallah6c",
+      "password_salt": "a9ca504475c608b27bddde00a23762b1",
+      "password_hash": "822224f324ec032535823171e319e32e22dbbfb4c3f9f8373ecd89ae229d65160363940de831828c3b34cfe803518265f9186b94576835a21eb0ccee44f55147",
+      "school_id": "sch-3d6be049-b782-448d-a2bf-c2685e135deb",
+      "school_name": "Eastlands International School",
+      "teacher_id": "usr-0f6903ee-f95e-4dd6-ba8b-c7bca7ea8247",
+      "class_id": "cls-fa6bf4a3-69ef-4886-808f-f28025248531",
+      "year_group": "Primary Stage 6",
+      "department_id": null,
+      "child_ids": [],
+      "score": 0,
+      "questions_solved": 0,
+      "trial_ends_at": null,
+      "subscription_waived": false,
+      "created_at": "2026-12-07T19:04:23.985Z"
     }
   ],
   "subjects": [
@@ -376,6 +441,14 @@
       "description": "Number, geometry, measurement, algebra, and problem solving.",
       "created_at": "2026-12-02T17:48:07.029Z",
       "head_user_id": "usr-91a95557-3e17-40a2-8ecb-206c973e1df5"
+    },
+    {
+      "id": "sub-e9d6382a-aa21-4274-aace-ae9c12b5ddff",
+      "name": "English",
+      "icon": "📚",
+      "description": "",
+      "head_user_id": null,
+      "created_at": "2026-12-07T12:55:17.738Z"
     }
   ],
   "topics": [
@@ -1725,6 +1798,60 @@
       "is_correct": true,
       "points_awarded": 10,
       "created_at": "2026-12-06T01:45:01.155Z"
+    },
+    {
+      "id": "att-f61e3c8c-e0b3-4214-9bd4-54c532336a3c",
+      "student_id": "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634",
+      "question_id": "q-d224f645-59ca-4c41-9972-d4ba1e52f25f",
+      "answer": "[\"10.1326\",\"10 5/16\"]",
+      "is_correct": false,
+      "points_awarded": 0,
+      "created_at": "2026-12-07T12:39:34.914Z"
+    },
+    {
+      "id": "att-1173ffc7-4f8b-4665-ba20-4abe6295f83c",
+      "student_id": "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634",
+      "question_id": "q-d224f645-59ca-4c41-9972-d4ba1e52f25f",
+      "answer": "[\"10.1326\",\"10 5/16\"]",
+      "is_correct": false,
+      "points_awarded": 0,
+      "created_at": "2026-12-07T12:39:48.546Z"
+    },
+    {
+      "id": "att-af1c67f2-2580-4e95-9a0b-317f70b2d73c",
+      "student_id": "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634",
+      "question_id": "q-d224f645-59ca-4c41-9972-d4ba1e52f25f",
+      "answer": "[\"10.1326\",\"10 5/16\"]",
+      "is_correct": false,
+      "points_awarded": 0,
+      "created_at": "2026-12-07T12:40:05.068Z"
+    },
+    {
+      "id": "att-8aa07ebd-742f-45c9-bd60-ebf2eff991e9",
+      "student_id": "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634",
+      "question_id": "q-d224f645-59ca-4c41-9972-d4ba1e52f25f",
+      "answer": "[\"10.1326\",\"10 5/16\"]",
+      "is_correct": false,
+      "points_awarded": 0,
+      "created_at": "2026-12-07T12:40:18.784Z"
+    },
+    {
+      "id": "att-3b436b38-cdc2-4d5b-861b-31f78b0cb600",
+      "student_id": "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634",
+      "question_id": "q-d224f645-59ca-4c41-9972-d4ba1e52f25f",
+      "answer": "[\"10.1326\",\"10 5/16\"]",
+      "is_correct": false,
+      "points_awarded": 0,
+      "created_at": "2026-12-07T12:40:27.992Z"
+    },
+    {
+      "id": "att-3c8c2fe5-807f-49e1-ad8f-a7aebe49cf3f",
+      "student_id": "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634",
+      "question_id": "q-d224f645-59ca-4c41-9972-d4ba1e52f25f",
+      "answer": "[\"10.1326\",\"10 5/16\"]",
+      "is_correct": true,
+      "points_awarded": 10,
+      "created_at": "2026-12-07T12:40:46.868Z"
     }
   ],
   "attendance": [],
@@ -1774,7 +1901,27 @@
   "messages": [],
   "challenges": [],
   "crossword_challenges": [],
-  "certificates": [],
+  "certificates": [
+    {
+      "id": "cert-4dac5324-f043-4796-98af-e99b634efe57",
+      "certificate_type": "custom",
+      "title": "Certificate of Achievement",
+      "reason": "For outstanding dedication, effort, and academic progress.",
+      "awarded_by": "usr-9e982b24-a489-4fb4-98ae-8e120383023e",
+      "awarded_by_name": "Youssef Ashraf Negm",
+      "week_start": "2026-12-07",
+      "week_end": "2026-12-07",
+      "student_id": "usr-3ed1744d-da81-40f8-bb1c-adb0bccee634",
+      "student_name": "Youssef",
+      "school_id": "sch-5321a988-7aff-40ed-ae82-80e42942a34d",
+      "school_name": "Private",
+      "year_group": "Lower Secondary Stage 8",
+      "rank": 0,
+      "score": 30,
+      "questions_solved": 3,
+      "generated_at": "2026-12-07T13:04:42.602Z"
+    }
+  ],
   "student_notes": [],
   "student_evaluations": [],
   "deployed_games": [
@@ -2041,6 +2188,13 @@
       "name": "Lower Secondary Stage 9",
       "created_by": "system",
       "created_at": "2026-12-04T08:14:22.545Z"
+    },
+    {
+      "id": "yg-17c3e636-6923-4d01-ac5c-8232a3efa542",
+      "school_id": "sch-3d6be049-b782-448d-a2bf-c2685e135deb",
+      "name": "Primary Stage3",
+      "created_by": "usr-0f6903ee-f95e-4dd6-ba8b-c7bca7ea8247",
+      "created_at": "2026-12-07T12:27:49.029Z"
     }
   ],
   "tasks": [],

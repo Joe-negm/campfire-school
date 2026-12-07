@@ -3061,18 +3061,33 @@ async function startServer(): Promise<void> {
         }
       } else if (rowClassName) {
         const lowerName = rowClassName.toLowerCase();
-        assignedCls =
-          db.classes.find(
-            (c) =>
-              c.name.trim().toLowerCase() === lowerName &&
-              (!requestedSchoolId || isSameSchool(c.school_id, requestedSchoolId)) &&
-              (!accessibleClassIds || accessibleClassIds.has(c.id)),
-          ) || null;
-        if (!assignedCls) {
-          res.status(400).json({
-            error: `${rowLabel} (${fullName}): Class "${rowClassName}" was not found. Select a class in the preview or create the class first.`,
-          });
-          return;
+        const isPlaceholderClass =
+          lowerName === 'default class' ||
+          lowerName === 'unassigned' ||
+          lowerName === 'no class' ||
+          lowerName === 'none' ||
+          lowerName === 'n/a' ||
+          lowerName === '-';
+        if (isPlaceholderClass) {
+          assignedCls = defaultClassObj;
+        } else {
+          assignedCls =
+            db.classes.find(
+              (c) =>
+                c.name.trim().toLowerCase() === lowerName &&
+                (!requestedSchoolId || isSameSchool(c.school_id, requestedSchoolId)) &&
+                (!accessibleClassIds || accessibleClassIds.has(c.id)),
+            ) || null;
+          if (!assignedCls) {
+            if (defaultClassObj) {
+              assignedCls = defaultClassObj;
+            } else {
+              res.status(400).json({
+                error: `${rowLabel} (${fullName}): Class "${rowClassName}" was not found. Select a class in the preview or create the class first.`,
+              });
+              return;
+            }
+          }
         }
       } else {
         assignedCls = defaultClassObj;
@@ -9264,7 +9279,10 @@ async function startServer(): Promise<void> {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
