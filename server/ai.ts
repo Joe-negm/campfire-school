@@ -55,20 +55,25 @@ function formatAiError(err: unknown): Error {
   return new Error(extracted);
 }
 
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function generateJsonWithRetry(
   ai: GoogleGenAI,
   contents: string,
   config: Record<string, unknown>,
 ): Promise<string> {
   const attempts: Array<{ model: string; useLowThinking: boolean; timeoutMs: number; delayMs: number }> = [
-    { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 12000, delayMs: 0 },
-    { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 12000, delayMs: 250 },
+    { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 14000, delayMs: 0 },
+    { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 14000, delayMs: 450 },
+    { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 16000, delayMs: 1200 + Math.floor(Math.random() * 400) },
   ];
 
   let lastErr: unknown = null;
   for (const attempt of attempts) {
     if (attempt.delayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
+      await sleepMs(attempt.delayMs);
     }
     try {
       const attemptConfig = attempt.useLowThinking
@@ -386,12 +391,16 @@ export async function checkSemanticAnswerWithAi(req: {
     .filter(Boolean)
     .join('\n\n');
 
-  const attempts: Array<{ model: string; useLowThinking: boolean; timeoutMs: number }> = [
-    { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 10000 },
-    { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 10000 },
+  const attempts: Array<{ model: string; useLowThinking: boolean; timeoutMs: number; delayMs: number }> = [
+    { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 11000, delayMs: 0 },
+    { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 12000, delayMs: 350 },
+    { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 13000, delayMs: 900 },
   ];
 
   for (const attempt of attempts) {
+    if (attempt.delayMs > 0) {
+      await sleepMs(attempt.delayMs);
+    }
     try {
       const config: Record<string, unknown> = {
         responseMimeType: 'application/json',
@@ -418,8 +427,11 @@ export async function checkSemanticAnswerWithAi(req: {
         equivalent: Boolean(parsed.equivalent),
         feedback: String(parsed.feedback || '').trim(),
       };
-    } catch {
-      // Try next fallback model
+    } catch (err) {
+      if (!isTransientHighDemandError(err)) {
+        // Non-transient parsing or validation failure: try fallback once then bail
+        continue;
+      }
     }
   }
 

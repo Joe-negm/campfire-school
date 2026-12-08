@@ -77,7 +77,7 @@ export async function apiRequest<T = any>(
     const isAiPath = path.startsWith('/api/ai/');
     const timeoutId =
       controller && isAiPath
-        ? setTimeout(() => controller.abort(), 28000)
+        ? setTimeout(() => controller.abort(), 35000)
         : null;
 
     let res: Response;
@@ -88,8 +88,13 @@ export async function apiRequest<T = any>(
         signal: fetchOptions.signal ?? controller?.signal,
       });
     } catch (err: any) {
+      if (timeoutId) clearTimeout(timeoutId);
       if (err?.name === 'AbortError') {
         throw new Error('The AI request took too long. Please wait 15 seconds and try again.');
+      }
+      if (!skipRateLimitRetry && attempt < maxAttempts - 1 && !fetchOptions.signal?.aborted) {
+        await sleep(2000 * (attempt + 1));
+        continue;
       }
       throw err;
     } finally {
@@ -106,11 +111,23 @@ export async function apiRequest<T = any>(
     }
 
     const data = await res.json().catch(() => ({}));
+    if (
+      !res.ok &&
+      !data?.error &&
+      (res.status === 502 || res.status === 503 || res.status === 504) &&
+      !skipRateLimitRetry &&
+      attempt < maxAttempts - 1 &&
+      !fetchOptions.signal?.aborted
+    ) {
+      await sleep(2200 * (attempt + 1));
+      continue;
+    }
+
     if (!res.ok) {
       if (!data?.error && res.status === 429) {
         throw new Error('Too many requests right now — please wait a few seconds and try again.');
       }
-      if (!data?.error && res.status === 503) {
+      if (!data?.error && (res.status === 502 || res.status === 503 || res.status === 504)) {
         throw new Error('The server is waking up or temporarily busy. Please wait 15 seconds and try again.');
       }
       throw new Error(data?.error || `Request failed (${res.status})`);

@@ -34,6 +34,12 @@ export interface StoredUser {
   questions_solved: number;
   trial_ends_at?: string | null;
   subscription_waived?: boolean;
+  subscription_status?: 'trial' | 'active' | 'pending_payment' | 'waived' | 'expired';
+  subscription_plan?: 'teacher_annual' | 'parent_annual' | null;
+  subscription_student_limit?: number | null;
+  subscription_expires_at?: string | null;
+  waiver_expires_at?: string | null;
+  redeemed_promo_code?: string | null;
   avatar_url?: string | null;
   last_seen_at?: string | null;
   created_at: string;
@@ -59,9 +65,72 @@ export interface PublicUser {
   questions_solved: number;
   trial_ends_at?: string | null;
   subscription_waived?: boolean;
+  subscription_status?: 'trial' | 'active' | 'pending_payment' | 'waived' | 'expired';
+  subscription_plan?: 'teacher_annual' | 'parent_annual' | null;
+  subscription_student_limit?: number | null;
+  subscription_expires_at?: string | null;
+  waiver_expires_at?: string | null;
+  redeemed_promo_code?: string | null;
   avatar_url?: string | null;
   last_seen_at?: string | null;
   created_at: string;
+}
+
+export type PromoAllowedRole = 'teacher' | 'parent' | 'student';
+
+export interface BillingSettings {
+  instapay_handle: string;
+  instapay_link: string;
+  instapay_account_name: string;
+  teacher_annual_fee_per_student: number;
+  teacher_min_students: number;
+  parent_annual_fee: number;
+  currency: string;
+}
+
+export interface PromoCodeRecord {
+  id: string;
+  code: string;
+  duration_type: 'timed' | 'lifetime';
+  duration_days: number | null;
+  allowed_roles: PromoAllowedRole[];
+  max_uses: number;
+  used_count: number;
+  redeemed_by: Array<{
+    user_id: string;
+    user_name: string;
+    role: UserRole;
+    redeemed_at: string;
+  }>;
+  gift_note?: string;
+  active: boolean;
+  expires_at?: string | null;
+  created_by: string;
+  created_at: string;
+}
+
+export interface SubscriptionOrderRecord {
+  id: string;
+  subscriber_id: string;
+  subscriber_name: string;
+  subscriber_email?: string;
+  subscriber_role: PromoAllowedRole;
+  plan_type: 'teacher_annual' | 'parent_annual';
+  student_count: number;
+  unit_price: number;
+  base_amount: number;
+  total_amount: number;
+  promo_code?: string | null;
+  discount_type: 'none' | 'timed' | 'lifetime' | 'owner_waived';
+  duration_days?: number | null;
+  instapay_sender?: string;
+  instapay_reference?: string;
+  status: 'pending_verification' | 'active' | 'rejected';
+  child_name?: string;
+  child_username?: string;
+  created_at: string;
+  verified_at?: string | null;
+  verified_by?: string | null;
 }
 
 export type DayOfWeek =
@@ -530,6 +599,9 @@ export interface StoredDatabase {
     opponent_score?: number | null;
     created_at: string;
   }>;
+  billing_settings: BillingSettings;
+  promo_codes: PromoCodeRecord[];
+  subscription_orders: SubscriptionOrderRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -602,6 +674,16 @@ export function toPublicUser(user: StoredUser): PublicUser {
       user.role === 'student' ? Boolean(!user.username || !user.password_hash) : false,
   };
 }
+
+export const DEFAULT_BILLING_SETTINGS: BillingSettings = {
+  instapay_handle: '',
+  instapay_link: '',
+  instapay_account_name: 'Campfire Education',
+  teacher_annual_fee_per_student: 500,
+  teacher_min_students: 20,
+  parent_annual_fee: 1000,
+  currency: 'EGP',
+};
 
 function createInitialSeed(): StoredDatabase {
   const now = new Date().toISOString();
@@ -972,6 +1054,9 @@ function createInitialSeed(): StoredDatabase {
     arcade_challenges: [],
     quiz_integrity_logs: [],
     weekly_plans: [],
+    billing_settings: { ...DEFAULT_BILLING_SETTINGS },
+    promo_codes: [],
+    subscription_orders: [],
   };
 }
 
@@ -1147,6 +1232,35 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
     db.weekly_plans = [];
     dirty = true;
   }
+  if (!db.billing_settings || typeof db.billing_settings !== 'object') {
+    db.billing_settings = { ...DEFAULT_BILLING_SETTINGS };
+    dirty = true;
+  } else {
+    if (typeof db.billing_settings.teacher_annual_fee_per_student !== 'number') {
+      db.billing_settings.teacher_annual_fee_per_student = DEFAULT_BILLING_SETTINGS.teacher_annual_fee_per_student;
+      dirty = true;
+    }
+    if (typeof db.billing_settings.teacher_min_students !== 'number') {
+      db.billing_settings.teacher_min_students = DEFAULT_BILLING_SETTINGS.teacher_min_students;
+      dirty = true;
+    }
+    if (typeof db.billing_settings.parent_annual_fee !== 'number') {
+      db.billing_settings.parent_annual_fee = DEFAULT_BILLING_SETTINGS.parent_annual_fee;
+      dirty = true;
+    }
+    if (!db.billing_settings.currency) {
+      db.billing_settings.currency = DEFAULT_BILLING_SETTINGS.currency;
+      dirty = true;
+    }
+  }
+  if (!Array.isArray(db.promo_codes)) {
+    db.promo_codes = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.subscription_orders)) {
+    db.subscription_orders = [];
+    dirty = true;
+  }
   return dirty;
 }
 
@@ -1156,7 +1270,7 @@ function writeLocalDbFile(): void {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(dbCache, null, 2), 'utf8');
+  fs.writeFileSync(tmpFile, JSON.stringify(dbCache), 'utf8');
   fs.renameSync(tmpFile, DB_FILE);
 }
 
@@ -1590,9 +1704,24 @@ export function formatMatchSubmission(
     .join('; ');
 }
 
-export function isTeacherActive(user: StoredUser): boolean {
+export function hasActiveSubscription(user: StoredUser): boolean {
   if (user.role === 'owner' || user.role === 'admin') return true;
-  if (user.subscription_waived) return true;
+  const now = Date.now();
+  if (user.subscription_waived) {
+    if (!user.waiver_expires_at) return true;
+    if (new Date(user.waiver_expires_at).getTime() > now) return true;
+  }
+  if (user.subscription_status === 'active') {
+    if (!user.subscription_expires_at) return true;
+    if (new Date(user.subscription_expires_at).getTime() > now) return true;
+  }
+  if (user.subscription_status === 'pending_payment' || user.subscription_status === 'expired') {
+    return Boolean(user.trial_ends_at && new Date(user.trial_ends_at).getTime() > now);
+  }
   if (!user.trial_ends_at) return true;
-  return new Date(user.trial_ends_at).getTime() > Date.now();
+  return new Date(user.trial_ends_at).getTime() > now;
+}
+
+export function isTeacherActive(user: StoredUser): boolean {
+  return hasActiveSubscription(user);
 }

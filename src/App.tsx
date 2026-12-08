@@ -12,10 +12,12 @@ import {
   CheckSquare,
   ClipboardCheck,
   ClipboardList,
+  CreditCard,
   Eye,
   FileSpreadsheet,
   FolderOpen,
   Gamepad2,
+  Gift,
   GraduationCap,
   Grid3X3,
   Layers,
@@ -33,6 +35,7 @@ import {
 } from 'lucide-react';
 import { AttendanceView } from './components/AttendanceView';
 import { AuthScreen } from './components/AuthScreen';
+import { BillingManagementView } from './components/BillingManagementView';
 import { ChallengesView } from './components/ChallengesView';
 import { CommunityViews } from './components/CommunityViews';
 import { DataAnalysisView } from './components/DataAnalysisView';
@@ -97,7 +100,8 @@ type AppTab =
   | 'feed'
   | 'class-leaderboard'
   | 'certificates'
-  | 'leaderboard';
+  | 'leaderboard'
+  | 'billing';
 
 interface NavItem {
   id: AppTab;
@@ -130,6 +134,7 @@ function getTabsForRole(
     case 'owner':
       return [
         { id: 'schools', label: 'Schools', icon: <Building2 className="h-4 w-4" /> },
+        { id: 'billing', label: 'Subscriptions & Promo', icon: <CreditCard className="h-4 w-4" /> },
         { id: 'questions', label: 'Subjects & Bank', icon: <Layers className="h-4 w-4" /> },
         { id: 'quiz-maker', label: 'Quiz Maker', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'teachers', label: 'Leadership & Staff', icon: <ShieldCheck className="h-4 w-4" /> },
@@ -254,6 +259,14 @@ export default function App() {
 
   const [linkChildUsername, setLinkChildUsername] = useState('');
   const [linkingChild, setLinkingChild] = useState(false);
+  const [showCreateChildForm, setShowCreateChildForm] = useState(false);
+  const [newChildFullName, setNewChildFullName] = useState('');
+  const [newChildUsername, setNewChildUsername] = useState('');
+  const [newChildPassword, setNewChildPassword] = useState('');
+  const [creatingChild, setCreatingChild] = useState(false);
+  const [promoModalOpen, setPromoModalOpen] = useState(false);
+  const [promoCodeInput, setPromoCodeInput] = useState('');
+  const [redeemingPromo, setRedeemingPromo] = useState(false);
 
   const [measureModal, setMeasureModal] = useState<{
     url: string;
@@ -513,9 +526,17 @@ export default function App() {
       } else if (
         ev.type === 'schools:updated' ||
         ev.type === 'year_groups:updated' ||
-        ev.type === 'users:updated'
+        ev.type === 'users:updated' ||
+        ev.type === 'billing:updated'
       ) {
         loadWorkspaceDataRef.current();
+        if (ev.type === 'billing:updated' && getAuthToken()) {
+          void apiRequest<{ user: UserProfile }>('/api/auth/me', { skipRateLimitRetry: true })
+            .then((me) => {
+              if (me?.user) setCurrentUser(me.user);
+            })
+            .catch(() => {});
+        }
       } else if (ev.type === 'group_message:new') {
         if (ev.payload?.message?.sender_id && ev.payload.message.sender_id !== currentUser.id) {
           notify(`New message in private subject group from ${ev.payload.message.sender_name || 'Member'}`, 'info');
@@ -648,6 +669,64 @@ export default function App() {
     }
   };
 
+  const handleCreateChild = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser || !newChildFullName.trim() || !newChildUsername.trim() || newChildPassword.length < 6) {
+      notify('Enter child name, username (3+ chars), and password (6+ chars).', 'error');
+      return;
+    }
+    setCreatingChild(true);
+    try {
+      const res = await apiRequest<{ user: UserProfile; child: UserProfile }>('/api/parent/create-child', {
+        method: 'POST',
+        body: JSON.stringify({
+          full_name: newChildFullName.trim(),
+          username: newChildUsername.trim().toLowerCase(),
+          password: newChildPassword,
+        }),
+      });
+      setCurrentUser(res.user);
+      setNewChildFullName('');
+      setNewChildUsername('');
+      setNewChildPassword('');
+      setShowCreateChildForm(false);
+      await loadWorkspaceData(res.user);
+      notify(`Created child student login (@${res.child.username}) and linked it!`, 'success');
+    } catch (err: any) {
+      notify(err.message || 'Could not create child login.', 'error');
+    } finally {
+      setCreatingChild(false);
+    }
+  };
+
+  const handleRedeemPromo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!promoCodeInput.trim()) return;
+    setRedeemingPromo(true);
+    try {
+      const res = await apiRequest<{
+        user: UserProfile;
+        promo: { code: string; duration_type: 'timed' | 'lifetime'; duration_days: number | null; gift_note?: string };
+      }>('/api/billing/promo/redeem', {
+        method: 'POST',
+        body: JSON.stringify({ code: promoCodeInput.trim() }),
+      });
+      setCurrentUser(res.user);
+      setPromoCodeInput('');
+      setPromoModalOpen(false);
+      await loadWorkspaceData(res.user);
+      const durText =
+        res.promo.duration_type === 'lifetime'
+          ? 'lifetime free access'
+          : `${res.promo.duration_days || 30} days of free access`;
+      notify(`Gift promo ${res.promo.code} activated (${durText})!`, 'success');
+    } catch (err: any) {
+      notify(err.message || 'Could not redeem gift promo code.', 'error');
+    } finally {
+      setRedeemingPromo(false);
+    }
+  };
+
   const handleUpdateMyAvatar = async (file: File | null) => {
     if (!file || !currentUser || isReadOnlyStaffView) return;
     setUploadingAvatar(true);
@@ -777,6 +856,15 @@ export default function App() {
             onNotify={notify}
           />
         );
+      case 'billing':
+        return effectiveUser.role === 'owner' ? (
+          <BillingManagementView
+            users={users}
+            realtimeTick={realtimeTick}
+            onRefresh={() => loadWorkspaceData(effectiveUser)}
+            onNotify={notify}
+          />
+        ) : null;
       case 'games':
         return (
           <GamesGalleryView
@@ -916,38 +1004,100 @@ export default function App() {
         return (
           <div className="space-y-6">
             {effectiveUser.role === 'parent' && !isReadOnlyStaffView && (
-              <form
-                onSubmit={handleLinkChild}
-                className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-end gap-3 justify-between"
-              >
-                <div className="space-y-1">
-                  <p className="text-sm font-bold text-slate-900">
-                    {effectiveUser.child_ids && effectiveUser.child_ids.length > 0
-                      ? `Linked Students (${effectiveUser.child_ids.length})`
-                      : 'Link Your Child’s Student Account'}
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    Enter your child’s student username (try <span className="font-mono font-semibold text-slate-800">maya5</span> or <span className="font-mono font-semibold text-slate-800">liam5</span>) to view progress, attendance, and report cards.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <input
-                    type="text"
-                    value={linkChildUsername}
-                    onChange={(e) => setLinkChildUsername(e.target.value)}
-                    placeholder="Student username"
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={linkingChild || !linkChildUsername.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                  >
-                    <UserPlus className="h-4 w-4" />
-                    Link Student
-                  </button>
-                </div>
-              </form>
+              <div className="space-y-3">
+                <form
+                  onSubmit={handleLinkChild}
+                  className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-end gap-3 justify-between"
+                >
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold text-slate-900">
+                      {effectiveUser.child_ids && effectiveUser.child_ids.length > 0
+                        ? `Linked Students (${effectiveUser.child_ids.length})`
+                        : 'Link Your Child’s Student Account'}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      Enter your child’s existing student username, or create a brand-new student login below if they are not on the system yet.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <input
+                      type="text"
+                      value={linkChildUsername}
+                      onChange={(e) => setLinkChildUsername(e.target.value)}
+                      placeholder="Student username"
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={linkingChild || !linkChildUsername.trim()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                    >
+                      <UserPlus className="h-4 w-4" />
+                      Link Student
+                    </button>
+                    {(effectiveUser.child_ids?.length || 0) < (effectiveUser.subscription_student_limit || 1) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateChildForm((v) => !v)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100 cursor-pointer whitespace-nowrap"
+                      >
+                        {showCreateChildForm ? 'Hide Create Form' : 'Create New Child Login'}
+                      </button>
+                    )}
+                  </div>
+                </form>
+
+                {showCreateChildForm &&
+                  (effectiveUser.child_ids?.length || 0) < (effectiveUser.subscription_student_limit || 1) && (
+                    <form
+                      onSubmit={handleCreateChild}
+                      className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+                    >
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Child Full Name</label>
+                        <input
+                          type="text"
+                          value={newChildFullName}
+                          onChange={(e) => setNewChildFullName(e.target.value)}
+                          placeholder="e.g. Adam Youssef"
+                          required
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">New Student Username</label>
+                        <input
+                          type="text"
+                          value={newChildUsername}
+                          onChange={(e) => setNewChildUsername(e.target.value)}
+                          placeholder="e.g. adam_youssef"
+                          required
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Child Password</label>
+                        <input
+                          type="password"
+                          value={newChildPassword}
+                          onChange={(e) => setNewChildPassword(e.target.value)}
+                          placeholder="Min 6 characters"
+                          minLength={6}
+                          required
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={creatingChild}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        <UserPlus className="h-4 w-4" />
+                        {creatingChild ? 'Creating…' : 'Create & Link Child'}
+                      </button>
+                    </form>
+                  )}
+              </div>
             )}
             <QuizMarksAndReportsView
               mode={resolvedActiveTab}
@@ -1363,6 +1513,21 @@ export default function App() {
               )}
             </button>
 
+            {!isReadOnlyStaffView &&
+              (effectiveUser.role === 'teacher' ||
+                effectiveUser.role === 'parent' ||
+                effectiveUser.role === 'student') && (
+                <button
+                  type="button"
+                  onClick={() => setPromoModalOpen(true)}
+                  className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2 sm:px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
+                  title="Redeem Gift Promo Code"
+                >
+                  <Gift className="h-3.5 w-3.5 text-emerald-700" />
+                  <span className="hidden sm:inline">Redeem Gift</span>
+                </button>
+              )}
+
             {!isReadOnlyStaffView && (
               <button
                 type="button"
@@ -1450,6 +1615,34 @@ export default function App() {
               </div>
             </div>
           )}
+          {!isReadOnlyStaffView &&
+            effectiveUser.subscription_status === 'pending_payment' &&
+            (effectiveUser.role === 'teacher' ||
+              effectiveUser.role === 'parent' ||
+              effectiveUser.role === 'student') && (
+              <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <CreditCard className="h-4 w-4 text-amber-800 mt-0.5 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-bold text-amber-950">
+                      InstaPay Subscription Pending Owner Verification
+                    </p>
+                    <p className="text-xs text-amber-800">
+                      Your account is registered and will unlock full access once the Owner verifies your InstaPay transfer—or redeem a Gift Promo Code right now.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPromoModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer shrink-0"
+                >
+                  <Gift className="h-3.5 w-3.5" />
+                  Redeem Gift Code
+                </button>
+              </div>
+            )}
+
           {renderMainWorkspace()}
         </main>
       </div>
@@ -1589,6 +1782,85 @@ export default function App() {
                 </button>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Gift Promo Code Redemption Modal (Teachers, Parents, Students) */}
+      {promoModalOpen && !isReadOnlyStaffView && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onClick={() => setPromoModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                  <Gift className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Redeem Gift Promo Code</h3>
+                  <p className="text-xs text-slate-500">
+                    Unlock timed or lifetime fee removal as a gift
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPromoModalOpen(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                aria-label="Close gift promo modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {effectiveUser.redeemed_promo_code && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                Current gift code applied: <span className="font-mono font-bold">{effectiveUser.redeemed_promo_code}</span>
+                {effectiveUser.subscription_waived && !effectiveUser.waiver_expires_at
+                  ? ' (Lifetime Fee Waived)'
+                  : effectiveUser.waiver_expires_at
+                    ? ` (Free until ${new Date(effectiveUser.waiver_expires_at).toLocaleDateString()})`
+                    : ''}
+              </div>
+            )}
+
+            <form onSubmit={handleRedeemPromo} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Enter Gift Promo Code
+                </label>
+                <input
+                  type="text"
+                  value={promoCodeInput}
+                  onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
+                  placeholder="e.g. GIFT-MATH-2026"
+                  required
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm uppercase focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPromoModalOpen(false)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={redeemingPromo || !promoCodeInput.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <Gift className="h-3.5 w-3.5" />
+                  {redeemingPromo ? 'Redeeming…' : 'Activate Gift Code'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

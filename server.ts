@@ -15,6 +15,7 @@ import {
   flushCloudSync,
   formatMatchSubmission,
   getDb,
+  hasActiveSubscription,
   hashPassword,
   initStore,
   isTeacherActive,
@@ -28,8 +29,11 @@ import {
   type AttendanceStatus,
   type DayOfWeek,
   type MaterialType,
+  type PromoAllowedRole,
+  type PromoCodeRecord,
   type StoredDatabase,
   type StoredUser,
+  type SubscriptionOrderRecord,
   type UserRole,
   type VirtualPlatform,
 } from './server/store.ts';
@@ -994,6 +998,15 @@ async function startServer(): Promise<void> {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '5mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      ai_configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      uptime_sec: Math.round(process.uptime()),
+      ts: new Date().toISOString(),
+    });
+  });
 
   const server = http.createServer(app);
   let eventSeq = 0;
@@ -2188,6 +2201,673 @@ async function startServer(): Promise<void> {
     });
   });
 
+  // --- SUBSCRIPTIONS, INSTAPAY & GIFT PROMO CODES ---
+  function normalizePromoCodeInput(raw: unknown): string {
+    return String(raw || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '');
+  }
+
+  function validatePromoCodeEligibility(
+    promo: PromoCodeRecord | undefined,
+    role: PromoAllowedRole,
+    userId?: string,
+  ): { ok: true; promo: PromoCodeRecord } | { ok: false; status: number; error: string } {
+    if (!promo) {
+      return { ok: false, status: 404, error: 'Promo code not found. Check the spelling and try again.' };
+    }
+    if (!promo.active) {
+      return { ok: false, status: 400, error: 'This promo code has been deactivated.' };
+    }
+    if (promo.expires_at && Date.parse(promo.expires_at) <= Date.now()) {
+      return { ok: false, status: 400, error: 'This promo code has expired.' };
+    }
+    if (promo.used_count >= promo.max_uses) {
+      return { ok: false, status: 400, error: 'This promo code has already reached its maximum number of gift uses.' };
+    }
+    if (!Array.isArray(promo.allowed_roles) || !promo.allowed_roles.includes(role)) {
+      return {
+        ok: false,
+        status: 403,
+        error: `This gift promo code is reserved for ${promo.allowed_roles.join(' / ')} accounts.`,
+      };
+    }
+    if (userId && promo.redeemed_by.some((r) => r.user_id === userId)) {
+      return { ok: false, status: 409, error: 'You have already redeemed this promo code.' };
+    }
+    return { ok: true, promo };
+  }
+
+  function applyPromoToStoredUser(
+    user: StoredUser,
+    promo: PromoCodeRecord,
+    studentLimitOverride?: number | null,
+  ): void {
+    const nowIso = new Date().toISOString();
+    promo.used_count += 1;
+    promo.redeemed_by.push({
+      user_id: user.id,
+      user_name: user.full_name,
+      role: user.role,
+      redeemed_at: nowIso,
+    });
+
+    if (promo.duration_type === 'lifetime') {
+      user.subscription_waived = true;
+      user.waiver_expires_at = null;
+      user.subscription_status = 'waived';
+      user.subscription_expires_at = null;
+      user.trial_ends_at = null;
+    } else {
+      const days = Math.max(1, Math.min(3650, Math.round(Number(promo.duration_days || 30))));
+      const baseMs = Math.max(
+        Date.now(),
+        user.subscription_expires_at ? Date.parse(user.subscription_expires_at) || 0 : 0,
+        user.trial_ends_at ? Date.parse(user.trial_ends_at) || 0 : 0,
+      );
+      const nextEndIso = new Date(baseMs + days * 86400000).toISOString();
+      user.subscription_waived = true;
+      user.waiver_expires_at = nextEndIso;
+      user.subscription_status = 'waived';
+      user.subscription_expires_at = nextEndIso;
+      user.trial_ends_at = nextEndIso;
+    }
+    user.redeemed_promo_code = promo.code;
+
+    if (user.role === 'teacher') {
+      user.subscription_plan = 'teacher_annual';
+      if (studentLimitOverride && studentLimitOverride > 0) {
+        user.subscription_student_limit = studentLimitOverride;
+      } else if (!user.subscription_student_limit) {
+        user.subscription_student_limit = getDb().billing_settings.teacher_min_students || 20;
+      }
+    } else if (user.role === 'parent') {
+      user.subscription_plan = 'parent_annual';
+      user.subscription_student_limit = 1;
+    }
+  }
+
+  app.get('/api/billing/public-info', (_req, res) => {
+    const db = getDb();
+    const s = db.billing_settings;
+    res.json({
+      instapay_handle: s.instapay_handle || '',
+      instapay_link: s.instapay_link || '',
+      instapay_account_name: s.instapay_account_name || 'Campfire Education',
+      teacher_annual_fee_per_student: s.teacher_annual_fee_per_student,
+      teacher_min_students: s.teacher_min_students,
+      parent_annual_fee: s.parent_annual_fee,
+      currency: s.currency || 'EGP',
+    });
+  });
+
+  app.post('/api/billing/promo/validate', (req, res) => {
+    const db = getDb();
+    const cleanCode = normalizePromoCodeInput(req.body?.code);
+    const rawRole = String(req.body?.role || 'parent').trim().toLowerCase();
+    const role: PromoAllowedRole =
+      rawRole === 'teacher' || rawRole === 'student' ? rawRole : 'parent';
+    if (!cleanCode) {
+      res.status(400).json({ error: 'Enter a promo code to validate.' });
+      return;
+    }
+    const promo = (db.promo_codes || []).find((p) => p.code.toUpperCase() === cleanCode);
+    const check = validatePromoCodeEligibility(promo, role);
+    if (!check.ok) {
+      res.status(check.status).json({ error: check.error });
+      return;
+    }
+    res.json({
+      valid: true,
+      code: check.promo.code,
+      duration_type: check.promo.duration_type,
+      duration_days: check.promo.duration_days,
+      allowed_roles: check.promo.allowed_roles,
+      gift_note: check.promo.gift_note || '',
+      remaining_uses: Math.max(0, check.promo.max_uses - check.promo.used_count),
+    });
+  });
+
+  app.post('/api/billing/subscribe', (req, res) => {
+    const db = getDb();
+    const settings = db.billing_settings;
+    const planType = req.body?.plan_type === 'teacher_annual' ? 'teacher_annual' : 'parent_annual';
+    const subscriberRole: PromoAllowedRole = planType === 'teacher_annual' ? 'teacher' : 'parent';
+
+    const fullName = String(req.body?.full_name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    if (fullName.length < 2 || !email.includes('@') || password.length < 6) {
+      res.status(400).json({ error: 'Enter your full name, a valid email, and a password (min 6 characters).' });
+      return;
+    }
+    if (db.users.some((u) => u.email?.toLowerCase() === email)) {
+      res.status(409).json({
+        error: 'An account with this email already exists. Sign in first, then apply a gift code or manage your subscription.',
+      });
+      return;
+    }
+
+    let studentCount = 1;
+    let unitPrice = settings.parent_annual_fee;
+    let schoolId: string | null = null;
+    let schoolName = '';
+    const childIds: string[] = [];
+    let newChildUser: StoredUser | null = null;
+    let childLabelName = '';
+    let childLabelUsername = '';
+
+    if (planType === 'teacher_annual') {
+      const requestedSchool = String(req.body?.school_name || '').trim();
+      if (requestedSchool.length < 2) {
+        res.status(400).json({ error: 'Enter your school or academy name.' });
+        return;
+      }
+      const rawCount = Math.round(Number(req.body?.student_count || 0));
+      if (!Number.isFinite(rawCount) || rawCount < settings.teacher_min_students) {
+        res.status(400).json({
+          error: `Teacher annual subscriptions require at least ${settings.teacher_min_students} students (${settings.teacher_min_students * settings.teacher_annual_fee_per_student} ${settings.currency}/year minimum).`,
+        });
+        return;
+      }
+      if (rawCount > 5000) {
+        res.status(400).json({ error: 'Maximum 5,000 students per online subscription order.' });
+        return;
+      }
+      studentCount = rawCount;
+      unitPrice = settings.teacher_annual_fee_per_student;
+      let school = db.schools.find((s) => s.name.toLowerCase() === requestedSchool.toLowerCase());
+      if (!school) {
+        school = {
+          id: `sch-${crypto.randomUUID()}`,
+          name: requestedSchool,
+          created_at: new Date().toISOString(),
+        };
+        db.schools.push(school);
+      }
+      schoolId = school.id;
+      schoolName = school.name;
+    } else {
+      studentCount = 1;
+      unitPrice = settings.parent_annual_fee;
+      const childMode = String(req.body?.child_mode || 'later');
+      if (childMode === 'existing') {
+        const existingChildUsername = String(req.body?.student_username || '').trim().toLowerCase();
+        if (!existingChildUsername) {
+          res.status(400).json({ error: 'Enter your child’s existing student username, or switch to creating a new student profile.' });
+          return;
+        }
+        const child = db.users.find(
+          (u) => u.role === 'student' && u.username?.toLowerCase() === existingChildUsername,
+        );
+        if (!child) {
+          res.status(404).json({
+            error: `No student found with username "${existingChildUsername}". If your child does not have an account yet, choose "Child is not on the system yet".`,
+          });
+          return;
+        }
+        childIds.push(child.id);
+        schoolId = child.school_id ?? null;
+        schoolName = child.school_name ?? '';
+        childLabelName = child.full_name;
+        childLabelUsername = child.username || '';
+      } else if (childMode === 'create') {
+        const childFullName = String(req.body?.child_full_name || '').trim();
+        const childUsername = String(req.body?.child_username || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9_.]/g, '');
+        const childPassword = String(req.body?.child_password || '');
+        if (childFullName.length < 2) {
+          res.status(400).json({ error: 'Enter your child’s full name (at least 2 characters).' });
+          return;
+        }
+        if (childUsername.length < 3) {
+          res.status(400).json({ error: 'Choose a student username for your child (at least 3 letters/numbers).' });
+          return;
+        }
+        if (childPassword.length < 6) {
+          res.status(400).json({ error: 'Choose a password for your child (at least 6 characters).' });
+          return;
+        }
+        if (db.users.some((u) => u.username?.toLowerCase() === childUsername)) {
+          res.status(409).json({ error: `Student username "${childUsername}" is already taken.` });
+          return;
+        }
+        const childHashed = hashPassword(childPassword);
+        const childId = `usr-${crypto.randomUUID()}`;
+        newChildUser = {
+          id: childId,
+          role: 'student',
+          full_name: childFullName,
+          username: childUsername,
+          password_salt: childHashed.salt,
+          password_hash: childHashed.hash,
+          school_id: null,
+          school_name: 'Family Subscription',
+          teacher_id: null,
+          class_id: null,
+          year_group: req.body?.child_year_group ? String(req.body.child_year_group).trim() || null : null,
+          child_ids: [],
+          score: 0,
+          questions_solved: 0,
+          trial_ends_at: null,
+          subscription_waived: false,
+          subscription_status: 'pending_payment',
+          subscription_plan: 'parent_annual',
+          created_at: new Date().toISOString(),
+        };
+        childIds.push(childId);
+        schoolName = 'Family Subscription';
+        childLabelName = childFullName;
+        childLabelUsername = childUsername;
+      } else {
+        schoolName = 'Family Subscription';
+      }
+    }
+
+    const baseAmount = studentCount * unitPrice;
+    const rawPromo = normalizePromoCodeInput(req.body?.promo_code);
+    let appliedPromo: PromoCodeRecord | null = null;
+    if (rawPromo) {
+      const foundPromo = (db.promo_codes || []).find((p) => p.code.toUpperCase() === rawPromo);
+      const check = validatePromoCodeEligibility(foundPromo, subscriberRole);
+      if (!check.ok) {
+        res.status(check.status).json({ error: check.error });
+        return;
+      }
+      appliedPromo = check.promo;
+    }
+
+    const instapaySender = String(req.body?.instapay_sender || '').trim().slice(0, 120);
+    const instapayReference = String(req.body?.instapay_reference || '').trim().slice(0, 120);
+
+    if (!appliedPromo) {
+      if (instapayReference.length < 3) {
+        res.status(400).json({
+          error: 'Enter your InstaPay transfer reference number (or apply a valid gift promo code).',
+        });
+        return;
+      }
+    }
+
+    const { salt, hash } = hashPassword(password);
+    const nowIso = new Date().toISOString();
+    const subscriber: StoredUser = {
+      id: `usr-${crypto.randomUUID()}`,
+      role: subscriberRole,
+      full_name: fullName,
+      email,
+      password_salt: salt,
+      password_hash: hash,
+      school_id: schoolId,
+      school_name: schoolName || (subscriberRole === 'parent' ? 'Family Subscription' : 'School'),
+      child_ids: childIds,
+      score: 0,
+      questions_solved: 0,
+      trial_ends_at: null,
+      subscription_waived: false,
+      subscription_status: appliedPromo ? 'active' : 'pending_payment',
+      subscription_plan: planType,
+      subscription_student_limit: studentCount,
+      subscription_expires_at: null,
+      created_at: nowIso,
+    };
+
+    if (appliedPromo) {
+      applyPromoToStoredUser(subscriber, appliedPromo, studentCount);
+      if (newChildUser) {
+        newChildUser.subscription_waived = Boolean(subscriber.subscription_waived);
+        newChildUser.waiver_expires_at = subscriber.waiver_expires_at ?? null;
+        newChildUser.subscription_status = subscriber.subscription_status;
+        newChildUser.subscription_expires_at = subscriber.subscription_expires_at ?? null;
+        newChildUser.trial_ends_at = subscriber.trial_ends_at ?? null;
+        newChildUser.redeemed_promo_code = appliedPromo.code;
+      }
+    }
+
+    if (newChildUser) {
+      db.users.push(newChildUser);
+    }
+    db.users.push(subscriber);
+
+    const order: SubscriptionOrderRecord = {
+      id: `sub-${crypto.randomUUID()}`,
+      subscriber_id: subscriber.id,
+      subscriber_name: subscriber.full_name,
+      subscriber_email: subscriber.email,
+      subscriber_role: subscriberRole,
+      plan_type: planType,
+      student_count: studentCount,
+      unit_price: unitPrice,
+      base_amount: baseAmount,
+      total_amount: appliedPromo ? 0 : baseAmount,
+      promo_code: appliedPromo ? appliedPromo.code : null,
+      discount_type: appliedPromo ? appliedPromo.duration_type : 'none',
+      duration_days: appliedPromo?.duration_days ?? null,
+      instapay_sender: appliedPromo ? undefined : instapaySender || undefined,
+      instapay_reference: appliedPromo ? undefined : instapayReference || undefined,
+      status: appliedPromo ? 'active' : 'pending_verification',
+      child_name: childLabelName || undefined,
+      child_username: childLabelUsername || undefined,
+      created_at: nowIso,
+      verified_at: appliedPromo ? nowIso : null,
+      verified_by: appliedPromo ? 'promo_code' : null,
+    };
+    db.subscription_orders.unshift(order);
+    saveDb();
+    broadcastEvent('billing:updated', { order_id: order.id });
+
+    const token = signSessionToken(subscriber.id, subscriber.role);
+    res.status(201).json({
+      token,
+      user: toEnrichedPublicUser(subscriber),
+      order,
+      child_created: newChildUser ? toEnrichedPublicUser(newChildUser) : null,
+    });
+  });
+
+  app.post('/api/billing/promo/redeem', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.realAuthUser || req.authUser!;
+    if (actor.role !== 'teacher' && actor.role !== 'parent' && actor.role !== 'student') {
+      res.status(403).json({ error: 'Only teacher, parent, and student accounts redeem gift promo codes.' });
+      return;
+    }
+    const cleanCode = normalizePromoCodeInput(req.body?.code);
+    if (!cleanCode) {
+      res.status(400).json({ error: 'Enter a gift promo code.' });
+      return;
+    }
+    const promo = (db.promo_codes || []).find((p) => p.code.toUpperCase() === cleanCode);
+    const check = validatePromoCodeEligibility(promo, actor.role, actor.id);
+    if (!check.ok) {
+      res.status(check.status).json({ error: check.error });
+      return;
+    }
+    applyPromoToStoredUser(actor, check.promo);
+
+    // If a parent redeems a gift code, also activate their linked child account if pending
+    if (actor.role === 'parent' && Array.isArray(actor.child_ids)) {
+      for (const cid of actor.child_ids) {
+        const child = db.users.find((u) => u.id === cid && u.role === 'student');
+        if (child) {
+          child.subscription_waived = Boolean(actor.subscription_waived);
+          child.waiver_expires_at = actor.waiver_expires_at ?? null;
+          child.subscription_status = actor.subscription_status;
+          child.subscription_expires_at = actor.subscription_expires_at ?? null;
+          child.trial_ends_at = actor.trial_ends_at ?? null;
+          child.redeemed_promo_code = check.promo.code;
+        }
+      }
+    }
+
+    // Mark any open pending order for this user as active via gift promo
+    const pendingOrder = (db.subscription_orders || []).find(
+      (o) => o.subscriber_id === actor.id && o.status === 'pending_verification',
+    );
+    if (pendingOrder) {
+      pendingOrder.status = 'active';
+      pendingOrder.promo_code = check.promo.code;
+      pendingOrder.discount_type = check.promo.duration_type;
+      pendingOrder.duration_days = check.promo.duration_days;
+      pendingOrder.total_amount = 0;
+      pendingOrder.verified_at = new Date().toISOString();
+      pendingOrder.verified_by = 'promo_code';
+    }
+
+    saveDb();
+    broadcastEvent('billing:updated', { user_id: actor.id });
+    res.json({
+      user: toEnrichedPublicUser(actor),
+      promo: {
+        code: check.promo.code,
+        duration_type: check.promo.duration_type,
+        duration_days: check.promo.duration_days,
+        gift_note: check.promo.gift_note || '',
+      },
+    });
+  });
+
+  app.post('/api/parent/create-child', requireAuth, requireRole('parent'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const parent = req.authUser!;
+    const maxChildren = Math.max(1, Number(parent.subscription_student_limit || 1));
+    const currentChildren = Array.isArray(parent.child_ids) ? parent.child_ids.length : 0;
+    if (currentChildren >= maxChildren) {
+      res.status(403).json({
+        error: `Your parent plan includes ${maxChildren} student account${maxChildren === 1 ? '' : 's'}.`,
+      });
+      return;
+    }
+
+    const childFullName = String(req.body?.full_name || '').trim();
+    const childUsername = String(req.body?.username || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_.]/g, '');
+    const childPassword = String(req.body?.password || '');
+    if (childFullName.length < 2 || childUsername.length < 3 || childPassword.length < 6) {
+      res.status(400).json({
+        error: 'Enter child name (2+ chars), username (3+ chars), and password (6+ chars).',
+      });
+      return;
+    }
+    if (db.users.some((u) => u.username?.toLowerCase() === childUsername)) {
+      res.status(409).json({ error: `Username "${childUsername}" is already taken.` });
+      return;
+    }
+
+    const { salt, hash } = hashPassword(childPassword);
+    const child: StoredUser = {
+      id: `usr-${crypto.randomUUID()}`,
+      role: 'student',
+      full_name: childFullName,
+      username: childUsername,
+      password_salt: salt,
+      password_hash: hash,
+      school_id: parent.school_id ?? null,
+      school_name: parent.school_name || 'Family Subscription',
+      teacher_id: null,
+      class_id: null,
+      year_group: req.body?.year_group ? String(req.body.year_group).trim() || null : null,
+      child_ids: [],
+      score: 0,
+      questions_solved: 0,
+      trial_ends_at: parent.trial_ends_at ?? null,
+      subscription_waived: Boolean(parent.subscription_waived),
+      waiver_expires_at: parent.waiver_expires_at ?? null,
+      subscription_status: parent.subscription_status || 'active',
+      subscription_expires_at: parent.subscription_expires_at ?? null,
+      subscription_plan: 'parent_annual',
+      created_at: new Date().toISOString(),
+    };
+    db.users.push(child);
+    parent.child_ids = Array.from(new Set([...(parent.child_ids || []), child.id]));
+    saveDb();
+    broadcastEvent('users:updated', { user_id: child.id });
+    res.status(201).json({ user: toEnrichedPublicUser(parent), child: toEnrichedPublicUser(child) });
+  });
+
+  app.get('/api/owner/billing/overview', requireAuth, requireRole('owner'), (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    res.json({
+      settings: db.billing_settings,
+      promo_codes: db.promo_codes || [],
+      orders: db.subscription_orders || [],
+    });
+  });
+
+  app.put('/api/owner/billing/settings', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const handle = String(req.body?.instapay_handle ?? '').trim().slice(0, 120);
+    const accountName = String(req.body?.instapay_account_name ?? '').trim().slice(0, 120) || 'Campfire Education';
+    const rawLink = String(req.body?.instapay_link ?? '').trim();
+    let safeLink = '';
+    if (rawLink) {
+      const sanitized = sanitizeHttpUrl(rawLink);
+      if (!sanitized) {
+        res.status(400).json({ error: 'InstaPay payment link must be a valid https:// or http:// URL.' });
+        return;
+      }
+      safeLink = sanitized;
+    }
+    db.billing_settings.instapay_handle = handle;
+    db.billing_settings.instapay_link = safeLink;
+    db.billing_settings.instapay_account_name = accountName;
+    saveDb();
+    broadcastEvent('billing:updated', { settings_updated: true });
+    res.json({ settings: db.billing_settings });
+  });
+
+  app.post('/api/owner/billing/orders/:id/verify', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const order = (db.subscription_orders || []).find((o) => o.id === req.params.id);
+    if (!order) {
+      res.status(404).json({ error: 'Subscription order not found.' });
+      return;
+    }
+    const decision = req.body?.decision === 'reject' ? 'reject' : 'approve';
+    const nowIso = new Date().toISOString();
+    const subscriber = db.users.find((u) => u.id === order.subscriber_id);
+
+    if (decision === 'approve') {
+      const oneYearIso = new Date(Date.now() + 365 * 86400000).toISOString();
+      order.status = 'active';
+      order.verified_at = nowIso;
+      order.verified_by = actor.id;
+      if (subscriber) {
+        subscriber.subscription_status = 'active';
+        subscriber.subscription_plan = order.plan_type;
+        subscriber.subscription_student_limit = order.student_count;
+        subscriber.subscription_expires_at = oneYearIso;
+        subscriber.trial_ends_at = oneYearIso;
+        if (subscriber.role === 'parent' && Array.isArray(subscriber.child_ids)) {
+          for (const cid of subscriber.child_ids) {
+            const child = db.users.find((u) => u.id === cid && u.role === 'student');
+            if (child && child.subscription_status === 'pending_payment') {
+              child.subscription_status = 'active';
+              child.subscription_expires_at = oneYearIso;
+            }
+          }
+        }
+      }
+    } else {
+      order.status = 'rejected';
+      order.verified_at = nowIso;
+      order.verified_by = actor.id;
+      if (subscriber && subscriber.subscription_status === 'pending_payment') {
+        subscriber.subscription_status = 'expired';
+      }
+    }
+
+    saveDb();
+    broadcastEvent('billing:updated', { order_id: order.id });
+    res.json({ order, subscriber: subscriber ? toEnrichedPublicUser(subscriber) : null });
+  });
+
+  app.post('/api/owner/billing/promo-codes', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    let code = normalizePromoCodeInput(req.body?.code);
+    if (!code) {
+      code = `GIFT-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    }
+    if (code.length < 4 || code.length > 32) {
+      res.status(400).json({ error: 'Promo code must be 4 to 32 letters/numbers.' });
+      return;
+    }
+    if ((db.promo_codes || []).some((p) => p.code.toUpperCase() === code)) {
+      res.status(409).json({ error: `Promo code "${code}" already exists.` });
+      return;
+    }
+
+    const durationType = req.body?.duration_type === 'lifetime' ? 'lifetime' : 'timed';
+    let durationDays: number | null = null;
+    if (durationType === 'timed') {
+      const parsedDays = Math.round(Number(req.body?.duration_days || 0));
+      if (!Number.isFinite(parsedDays) || parsedDays < 1 || parsedDays > 3650) {
+        res.status(400).json({ error: 'Enter a valid free duration between 1 and 3,650 days.' });
+        return;
+      }
+      durationDays = parsedDays;
+    }
+
+    const rawRoles: unknown[] = Array.isArray(req.body?.allowed_roles)
+      ? req.body.allowed_roles
+      : ['teacher', 'parent', 'student'];
+    const allowedRoles: PromoAllowedRole[] = Array.from(
+      new Set<PromoAllowedRole>(
+        rawRoles
+          .map((r: unknown) => String(r).trim().toLowerCase())
+          .filter((r: string): r is PromoAllowedRole => r === 'teacher' || r === 'parent' || r === 'student'),
+      ),
+    );
+    if (allowedRoles.length === 0) {
+      res.status(400).json({ error: 'Select at least one recipient role (Teacher, Parent, or Student).' });
+      return;
+    }
+
+    const maxUses = Math.max(1, Math.min(10000, Math.round(Number(req.body?.max_uses || 1))));
+    const giftNote = String(req.body?.gift_note || '').trim().slice(0, 200);
+    let expiresAt: string | null = null;
+    if (req.body?.expires_at) {
+      const parsedExp = Date.parse(String(req.body.expires_at));
+      if (!Number.isFinite(parsedExp)) {
+        res.status(400).json({ error: 'Invalid code expiration date.' });
+        return;
+      }
+      expiresAt = new Date(parsedExp).toISOString();
+    }
+
+    const promo: PromoCodeRecord = {
+      id: `prm-${crypto.randomUUID()}`,
+      code,
+      duration_type: durationType,
+      duration_days: durationDays,
+      allowed_roles: allowedRoles,
+      max_uses: maxUses,
+      used_count: 0,
+      redeemed_by: [],
+      gift_note: giftNote || undefined,
+      active: true,
+      expires_at: expiresAt,
+      created_by: actor.id,
+      created_at: new Date().toISOString(),
+    };
+    db.promo_codes.unshift(promo);
+    saveDb();
+    res.status(201).json({ promo });
+  });
+
+  app.patch('/api/owner/billing/promo-codes/:id', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const promo = (db.promo_codes || []).find((p) => p.id === req.params.id);
+    if (!promo) {
+      res.status(404).json({ error: 'Promo code not found.' });
+      return;
+    }
+    if (req.body?.active !== undefined) {
+      promo.active = Boolean(req.body.active);
+    }
+    saveDb();
+    res.json({ promo });
+  });
+
+  app.delete('/api/owner/billing/promo-codes/:id', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const before = (db.promo_codes || []).length;
+    db.promo_codes = (db.promo_codes || []).filter((p) => p.id !== req.params.id);
+    if (db.promo_codes.length === before) {
+      res.status(404).json({ error: 'Promo code not found.' });
+      return;
+    }
+    saveDb();
+    res.json({ ok: true });
+  });
+
   // --- AUTH ---
   app.get('/api/auth/status', (_req, res) => {
     const db = getDb();
@@ -2764,10 +3444,27 @@ async function startServer(): Promise<void> {
     const db = getDb();
     const actor = req.authUser!;
     if (actor.role === 'teacher' && !isTeacherActive(actor)) {
-      res.status(403).json({ error: 'Your trial has expired.' });
+      res.status(403).json({ error: 'Your subscription or trial has expired. Redeem a gift code or renew to continue.' });
       return;
     }
     const role = String(req.body?.role || 'student') as UserRole;
+    if (
+      role === 'student' &&
+      actor.role === 'teacher' &&
+      !actor.subscription_waived &&
+      actor.subscription_student_limit &&
+      actor.subscription_student_limit > 0
+    ) {
+      const currentStudentCount = db.users.filter(
+        (u) => u.role === 'student' && u.teacher_id === actor.id,
+      ).length;
+      if (currentStudentCount >= actor.subscription_student_limit) {
+        res.status(403).json({
+          error: `Your teacher plan covers up to ${actor.subscription_student_limit} students. Upgrade or ask the Owner to adjust your allowance.`,
+        });
+        return;
+      }
+    }
     const actorRank = getHierarchyRank(actor);
     const headedDepts = actor.role === 'teacher' ? getHeadedDepartments(actor) : [];
     const headedSubjects = actor.role === 'teacher' ? getHeadedSubjects(actor) : [];
@@ -2979,13 +3676,29 @@ async function startServer(): Promise<void> {
     const db = getDb();
     const actor = req.authUser!;
     if (actor.role === 'teacher' && !isTeacherActive(actor)) {
-      res.status(403).json({ error: 'Your trial has expired.' });
+      res.status(403).json({ error: 'Your subscription or trial has expired.' });
       return;
     }
     const rawStudents = Array.isArray(req.body?.students) ? req.body.students : [];
     if (rawStudents.length === 0) {
       res.status(400).json({ error: 'Upload or provide at least one student row.' });
       return;
+    }
+    if (
+      actor.role === 'teacher' &&
+      !actor.subscription_waived &&
+      actor.subscription_student_limit &&
+      actor.subscription_student_limit > 0
+    ) {
+      const currentStudentCount = db.users.filter(
+        (u) => u.role === 'student' && u.teacher_id === actor.id,
+      ).length;
+      if (currentStudentCount + rawStudents.length > actor.subscription_student_limit) {
+        res.status(403).json({
+          error: `Importing ${rawStudents.length} students exceeds your teacher plan limit of ${actor.subscription_student_limit} students (currently ${currentStudentCount}).`,
+        });
+        return;
+      }
     }
     if (rawStudents.length > 300) {
       res.status(400).json({ error: 'You can import up to 300 students per spreadsheet batch.' });
@@ -3233,14 +3946,59 @@ async function startServer(): Promise<void> {
 
   app.patch('/api/users/:id/waive', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
-    const target = db.users.find((u) => u.id === req.params.id && u.role === 'teacher');
+    const target = db.users.find(
+      (u) =>
+        u.id === req.params.id &&
+        (u.role === 'teacher' || u.role === 'parent' || u.role === 'student'),
+    );
     if (!target) {
-      res.status(404).json({ error: 'Teacher not found.' });
+      res.status(404).json({ error: 'Account not found.' });
       return;
     }
-    target.subscription_waived = Boolean(req.body?.waived);
+    const waived = Boolean(req.body?.waived);
+    if (waived) {
+      const durationDays =
+        req.body?.duration_days !== undefined && req.body?.duration_days !== null && req.body?.duration_days !== ''
+          ? Math.max(1, Math.min(3650, Math.round(Number(req.body.duration_days))))
+          : null;
+      const waiverEnd =
+        durationDays && Number.isFinite(durationDays)
+          ? new Date(Date.now() + durationDays * 86400000).toISOString()
+          : null;
+      target.subscription_waived = true;
+      target.waiver_expires_at = waiverEnd;
+      target.subscription_status = 'waived';
+      if (waiverEnd) {
+        target.subscription_expires_at = waiverEnd;
+        target.trial_ends_at = waiverEnd;
+      } else {
+        target.subscription_expires_at = null;
+      }
+      if (target.role === 'parent' && Array.isArray(target.child_ids)) {
+        for (const cid of target.child_ids) {
+          const child = db.users.find((u) => u.id === cid && u.role === 'student');
+          if (child) {
+            child.subscription_waived = true;
+            child.waiver_expires_at = waiverEnd;
+            child.subscription_status = 'waived';
+            if (waiverEnd) child.subscription_expires_at = waiverEnd;
+          }
+        }
+      }
+    } else {
+      target.subscription_waived = false;
+      target.waiver_expires_at = null;
+      if (target.subscription_status === 'waived') {
+        target.subscription_status = target.subscription_expires_at && Date.parse(target.subscription_expires_at) > Date.now()
+          ? 'active'
+          : target.trial_ends_at && Date.parse(target.trial_ends_at) > Date.now()
+            ? 'trial'
+            : 'expired';
+      }
+    }
     saveDb();
-    res.json({ user: toPublicUser(target) });
+    broadcastEvent('billing:updated', { user_id: target.id });
+    res.json({ user: toEnrichedPublicUser(target) });
   });
 
   app.patch('/api/users/:id/class', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {

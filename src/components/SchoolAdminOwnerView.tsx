@@ -1964,10 +1964,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <p className="text-xs text-slate-500">
-              {isOwner ? 'Fee-Waived' : 'Managed Subjects'}
+              {isOwner ? 'Fee-Waived Accounts' : 'Managed Subjects'}
             </p>
             <p className="mt-1 font-mono-num text-2xl font-bold text-emerald-600">
-              {isOwner ? teachers.filter((t) => t.subscription_waived).length : visibleSubjectCards.length}
+              {isOwner
+                ? users.filter(
+                    (u) =>
+                      u.subscription_waived &&
+                      (u.role === 'teacher' || u.role === 'parent' || u.role === 'student'),
+                  ).length
+                : visibleSubjectCards.length}
             </p>
           </div>
         </div>
@@ -2686,12 +2692,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         )}
                       </td>
                       <td className="px-3 py-3 text-xs">
-                        {u.role === 'teacher'
+                        {u.role === 'teacher' || u.role === 'parent'
                           ? u.subscription_waived
-                            ? 'Fee Waived'
-                            : u.trial_ends_at
-                              ? `Trial ends ${new Date(u.trial_ends_at).toLocaleDateString()}`
-                              : 'Active'
+                            ? u.waiver_expires_at
+                              ? `Waived until ${new Date(u.waiver_expires_at).toLocaleDateString()}`
+                              : 'Fee Waived (Lifetime)'
+                            : u.subscription_status === 'pending_payment'
+                              ? 'Pending InstaPay'
+                              : u.subscription_status === 'active' && u.subscription_expires_at
+                                ? `Active until ${new Date(u.subscription_expires_at).toLocaleDateString()}`
+                                : u.trial_ends_at
+                                  ? `Trial ends ${new Date(u.trial_ends_at).toLocaleDateString()}`
+                                  : 'Active'
                           : 'Active'}
                       </td>
                       <td className="px-3 py-3 text-right">
@@ -2715,7 +2727,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               Message
                             </button>
                           )}
-                          {!readOnly && isOwner && u.role === 'teacher' && (
+                          {!readOnly && isOwner && (u.role === 'teacher' || u.role === 'parent') && (
                             <button
                               type="button"
                               onClick={async () => {
@@ -2723,7 +2735,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                   method: 'PATCH',
                                   body: JSON.stringify({ waived: !u.subscription_waived }),
                                 });
-                                onNotify('Updated teacher subscription status.', 'success');
+                                onNotify(
+                                  u.subscription_waived ? 'Fee waiver revoked.' : 'Fee waived for this account.',
+                                  'success',
+                                );
                                 await onRefresh();
                               }}
                               className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 cursor-pointer"
@@ -6309,7 +6324,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 Username &amp; password pending
                               </span>
                             ) : (
-                              <span className="block text-xs text-slate-400">{s.username}</span>
+                              <span className="block text-xs text-slate-400">
+                                {s.username}
+                                {s.subscription_waived ? (
+                                  <span className="ml-1.5 text-[10px] font-semibold text-emerald-700">
+                                    · {s.waiver_expires_at ? `Waived to ${new Date(s.waiver_expires_at).toLocaleDateString()}` : 'Fee Waived'}
+                                  </span>
+                                ) : s.redeemed_promo_code ? (
+                                  <span className="ml-1.5 text-[10px] font-semibold text-teal-700">
+                                    · Gift: {s.redeemed_promo_code}
+                                  </span>
+                                ) : null}
+                              </span>
                             )}
                           </div>
                         </div>
@@ -6424,6 +6450,27 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           >
                             {readOnly ? 'View Messages' : 'Message'}
                           </button>
+                          {isOwner && !readOnly && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await apiRequest(`/api/users/${s.id}/waive`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({ waived: !s.subscription_waived }),
+                                });
+                                onNotify(
+                                  s.subscription_waived
+                                    ? 'Student fee waiver revoked.'
+                                    : 'Fee waived for this student.',
+                                  'success',
+                                );
+                                await onRefresh();
+                              }}
+                              className="rounded border border-amber-200 px-2 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 cursor-pointer whitespace-nowrap"
+                            >
+                              {s.subscription_waived ? 'Revoke Waiver' : 'Waive Fee'}
+                            </button>
+                          )}
                           {!readOnly && (
                             <button
                               type="button"

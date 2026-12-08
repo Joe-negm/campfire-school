@@ -1,7 +1,19 @@
-import React, { useState } from 'react';
-import { BookOpen, CheckCircle2, GraduationCap, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  BookOpen,
+  CheckCircle2,
+  Copy,
+  CreditCard,
+  ExternalLink,
+  Gift,
+  GraduationCap,
+  ShieldCheck,
+  Sparkles,
+  Tag,
+  Users,
+} from 'lucide-react';
 import { apiRequest, setAuthToken } from '../lib/api';
-import type { UserProfile } from '../types';
+import type { BillingSettings, PromoAllowedRole, UserProfile } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthScreenProps {
@@ -10,7 +22,16 @@ interface AuthScreenProps {
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
-type AuthTab = 'student' | 'staff' | 'teacher-signup' | 'parent-signup';
+type AuthTab = 'student' | 'staff' | 'subscribe' | 'teacher-signup' | 'parent-signup';
+type ParentChildMode = 'create' | 'later' | 'existing';
+
+interface ValidatedPromoInfo {
+  code: string;
+  duration_type: 'timed' | 'lifetime';
+  duration_days: number | null;
+  allowed_roles: PromoAllowedRole[];
+  gift_note: string;
+}
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   needsOwnerSetup,
@@ -38,17 +59,119 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [staffEmail, setStaffEmail] = useState('');
   const [staffPassword, setStaffPassword] = useState('');
 
-  // Teacher signup
+  // Teacher free-trial signup
   const [teacherName, setTeacherName] = useState('');
   const [teacherSchool, setTeacherSchool] = useState('');
   const [teacherEmail, setTeacherEmail] = useState('');
   const [teacherPassword, setTeacherPassword] = useState('');
 
-  // Parent signup
+  // Parent signup (quick)
   const [parentName, setParentName] = useState('');
   const [parentEmail, setParentEmail] = useState('');
   const [parentPassword, setParentPassword] = useState('');
   const [parentChildUsername, setParentChildUsername] = useState('');
+
+  // Public billing & InstaPay info
+  const [billingInfo, setBillingInfo] = useState<BillingSettings>({
+    instapay_handle: '',
+    instapay_link: '',
+    instapay_account_name: 'Campfire Education',
+    teacher_annual_fee_per_student: 500,
+    teacher_min_students: 20,
+    parent_annual_fee: 1000,
+    currency: 'EGP',
+  });
+
+  // Subscription checkout state
+  const [subPlanType, setSubPlanType] = useState<'parent_annual' | 'teacher_annual'>('parent_annual');
+  const [subFullName, setSubFullName] = useState('');
+  const [subEmail, setSubEmail] = useState('');
+  const [subPassword, setSubPassword] = useState('');
+  const [subSchoolName, setSubSchoolName] = useState('');
+  const [subStudentCount, setSubStudentCount] = useState<number>(20);
+  const [subChildMode, setSubChildMode] = useState<ParentChildMode>('create');
+  const [subChildFullName, setSubChildFullName] = useState('');
+  const [subChildUsername, setSubChildUsername] = useState('');
+  const [subChildPassword, setSubChildPassword] = useState('');
+  const [subExistingChildUsername, setSubExistingChildUsername] = useState('');
+  const [subPromoInput, setSubPromoInput] = useState('');
+  const [validatingPromo, setValidatingPromo] = useState(false);
+  const [appliedPromo, setAppliedPromo] = useState<ValidatedPromoInfo | null>(null);
+  const [instapaySender, setInstapaySender] = useState('');
+  const [instapayReference, setInstapayReference] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<BillingSettings>('/api/billing/public-info', { skipRateLimitRetry: true })
+      .then((info) => {
+        if (active && info) {
+          setBillingInfo(info);
+          setSubStudentCount((prev) =>
+            prev < (info.teacher_min_students || 20) ? info.teacher_min_students || 20 : prev,
+          );
+        }
+      })
+      .catch(() => {
+        // Use defaults if server is still warming up
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const minTeacherStudents = billingInfo.teacher_min_students || 20;
+  const teacherUnitFee = billingInfo.teacher_annual_fee_per_student || 500;
+  const parentAnnualFee = billingInfo.parent_annual_fee || 1000;
+  const currency = billingInfo.currency || 'EGP';
+  const effectiveStudentCount = Math.max(minTeacherStudents, Number(subStudentCount) || minTeacherStudents);
+  const baseTotal =
+    subPlanType === 'teacher_annual'
+      ? effectiveStudentCount * teacherUnitFee
+      : parentAnnualFee;
+  const finalTotal = appliedPromo ? 0 : baseTotal;
+
+  const copyText = async (val: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      onNotify(`${label} copied!`, 'success');
+    } catch {
+      onNotify(`Could not copy ${label.toLowerCase()}.`, 'error');
+    }
+  };
+
+  const handleValidatePromo = async () => {
+    const code = subPromoInput.trim();
+    if (!code) {
+      onNotify('Enter a gift promo code first.', 'error');
+      return;
+    }
+    setValidatingPromo(true);
+    try {
+      const targetRole: PromoAllowedRole = subPlanType === 'teacher_annual' ? 'teacher' : 'parent';
+      const res = await apiRequest<ValidatedPromoInfo & { valid: boolean }>('/api/billing/promo/validate', {
+        method: 'POST',
+        body: JSON.stringify({ code, role: targetRole }),
+      });
+      setAppliedPromo({
+        code: res.code,
+        duration_type: res.duration_type,
+        duration_days: res.duration_days,
+        allowed_roles: res.allowed_roles,
+        gift_note: res.gift_note,
+      });
+      onNotify(
+        res.duration_type === 'lifetime'
+          ? `Gift code ${res.code} applied — Fee waived for lifetime!`
+          : `Gift code ${res.code} applied — Fee waived for ${res.duration_days} days!`,
+        'success',
+      );
+    } catch (err: any) {
+      setAppliedPromo(null);
+      onNotify(err.message || 'Invalid promo code.', 'error');
+    } finally {
+      setValidatingPromo(false);
+    }
+  };
 
   const handleClaimOwner = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,11 +285,72 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
+  const handleSubscribeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (subPlanType === 'teacher_annual' && effectiveStudentCount < minTeacherStudents) {
+      onNotify(`Teachers must subscribe for at least ${minTeacherStudents} students.`, 'error');
+      return;
+    }
+    if (!appliedPromo && instapayReference.trim().length < 3) {
+      onNotify('Enter your InstaPay transfer reference number (or apply a valid gift promo code).', 'error');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await apiRequest<{
+        token: string;
+        user: UserProfile;
+        order: { status: string };
+        child_created?: UserProfile | null;
+      }>('/api/billing/subscribe', {
+        method: 'POST',
+        body: JSON.stringify({
+          plan_type: subPlanType,
+          full_name: subFullName,
+          email: subEmail,
+          password: subPassword,
+          ...(subPlanType === 'teacher_annual'
+            ? {
+                school_name: subSchoolName,
+                student_count: effectiveStudentCount,
+              }
+            : {
+                child_mode: subChildMode,
+                ...(subChildMode === 'existing' ? { student_username: subExistingChildUsername } : {}),
+                ...(subChildMode === 'create'
+                  ? {
+                      child_full_name: subChildFullName,
+                      child_username: subChildUsername,
+                      child_password: subChildPassword,
+                    }
+                  : {}),
+              }),
+          promo_code: appliedPromo?.code || '',
+          instapay_sender: instapaySender,
+          instapay_reference: instapayReference,
+        }),
+      });
+      setAuthToken(res.token);
+      onNotify(
+        appliedPromo
+          ? `Subscription activated with gift code ${appliedPromo.code}!${res.child_created ? ` Child login "${res.child_created.username}" created.` : ''}`
+          : 'Subscription submitted! Your InstaPay transfer is awaiting Owner confirmation.',
+        'success',
+      );
+      onAuthenticated(res.user);
+    } catch (err: any) {
+      onNotify(err.message || 'Could not complete subscription.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="math-grid-bg min-h-screen px-4 py-8 lg:px-10 lg:py-12">
       <div className="mx-auto grid grid-cols-1 max-w-6xl items-stretch gap-8 lg:grid-cols-12">
         {/* Left Welcoming Hero */}
-        <section className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm min-w-0 lg:col-span-7">
+        <section className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm min-w-0 lg:col-span-6">
           <div className="relative h-56 w-full overflow-hidden bg-slate-900 sm:h-64">
             <img
               src="/src/assets/images/hero_math_classroom_1796152402694.jpg"
@@ -241,6 +425,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </p>
                 </div>
               </div>
+
+              {/* Annual Plans & InstaPay Highlight */}
+              <div className="mt-6 rounded-xl border border-teal-200 bg-teal-50/70 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-sm font-bold text-teal-950">
+                      <CreditCard className="h-4 w-4 text-teal-700" />
+                      Annual Subscriptions · InstaPay &amp; Gift Codes
+                    </p>
+                    <p className="mt-0.5 text-xs text-teal-800">
+                      Parent Plan: <span className="font-bold">{parentAnnualFee.toLocaleString()} {currency}/year</span> (1 student, even if child is not on the system yet) · Teacher Plan: <span className="font-bold">{teacherUnitFee.toLocaleString()} {currency}/student/year</span> (min {minTeacherStudents} students).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('subscribe')}
+                    className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer whitespace-nowrap"
+                  >
+                    Subscribe Now
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 text-xs text-slate-500">
@@ -250,8 +456,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
         </section>
 
-        {/* Right Auth Card */}
-        <section className="flex flex-col justify-center rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 lg:col-span-5">
+        {/* Right Auth & Subscription Card */}
+        <section className="flex flex-col justify-center rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 lg:col-span-6">
           {showOwnerSetup && (
             <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-4">
               <div className="flex items-center gap-2 text-sm font-bold text-amber-900">
@@ -259,7 +465,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 First-Run Setup: Claim Platform Owner
               </div>
               <p className="mt-1 text-xs text-amber-800">
-                Create the initial Platform Owner account to manage schools, admins, teachers, and subjects.
+                Create the initial Platform Owner account to manage schools, admins, teachers, subscriptions, and promo codes.
               </p>
               <form onSubmit={handleClaimOwner} className="mt-3 space-y-2.5">
                 <input
@@ -298,12 +504,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
           )}
 
-          {/* Segmented Role Tabs */}
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1 sm:grid-cols-4">
+          {/* Segmented Role & Subscription Tabs */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1 sm:grid-cols-5">
             <button
               type="button"
               onClick={() => setTab('student')}
-              className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                 tab === 'student' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -312,7 +518,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <button
               type="button"
               onClick={() => setTab('staff')}
-              className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                 tab === 'staff' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -320,19 +526,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setTab('subscribe')}
+              className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                tab === 'subscribe' ? 'bg-teal-700 text-white shadow-sm' : 'text-teal-800 hover:bg-teal-50'
+              }`}
+            >
+              Subscribe
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('teacher-signup')}
-              className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                 tab === 'teacher-signup'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Teacher Join
+              Teacher Trial
             </button>
             <button
               type="button"
               onClick={() => setTab('parent-signup')}
-              className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                 tab === 'parent-signup'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -347,7 +562,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <div>
                 <h2 className="text-xl font-bold text-slate-900">Student Sign In</h2>
                 <p className="mt-0.5 text-sm text-slate-500">
-                  Use the username and password provided by your teacher.
+                  Use the username and password provided by your teacher or parent.
                 </p>
               </div>
               <div>
@@ -376,7 +591,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
               >
                 <GraduationCap className="h-4 w-4" />
                 {busy ? 'Signing in…' : 'Start Learning'}
@@ -418,9 +633,375 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-50"
+                className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
               >
                 {busy ? 'Signing in…' : 'Sign In'}
+              </button>
+            </form>
+          )}
+
+          {tab === 'subscribe' && (
+            <form onSubmit={handleSubscribeSubmit} className="mt-5 space-y-4">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900">Annual Subscription &amp; Gift Access</h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Subscribe via InstaPay or apply a gift promo code. Parents can subscribe even if their child does not have an account on the system yet.
+                </p>
+              </div>
+
+              {/* Plan Picker */}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubPlanType('parent_annual');
+                    setAppliedPromo(null);
+                  }}
+                  className={`rounded-xl border p-3 text-left transition cursor-pointer ${
+                    subPlanType === 'parent_annual'
+                      ? 'border-teal-600 bg-teal-50/70 ring-1 ring-teal-600'
+                      : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
+                  }`}
+                >
+                  <p className="text-xs font-bold text-slate-900">Parent Annual Plan</p>
+                  <p className="mt-0.5 text-sm font-extrabold text-teal-700 tabular-nums">
+                    {parentAnnualFee.toLocaleString()} {currency} / year
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    1 student · works even if child is not registered yet
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubPlanType('teacher_annual');
+                    setAppliedPromo(null);
+                  }}
+                  className={`rounded-xl border p-3 text-left transition cursor-pointer ${
+                    subPlanType === 'teacher_annual'
+                      ? 'border-teal-600 bg-teal-50/70 ring-1 ring-teal-600'
+                      : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
+                  }`}
+                >
+                  <p className="text-xs font-bold text-slate-900">Teacher Annual Plan</p>
+                  <p className="mt-0.5 text-sm font-extrabold text-teal-700 tabular-nums">
+                    {teacherUnitFee.toLocaleString()} {currency} / student / yr
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    Minimum {minTeacherStudents} students ({(minTeacherStudents * teacherUnitFee).toLocaleString()} {currency}/yr)
+                  </p>
+                </button>
+              </div>
+
+              {/* Subscriber Account Info */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <input
+                  type="text"
+                  required
+                  placeholder={subPlanType === 'teacher_annual' ? 'Teacher Full Name' : 'Parent Full Name'}
+                  value={subFullName}
+                  onChange={(e) => setSubFullName(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                />
+                <input
+                  type="email"
+                  required
+                  placeholder="Email Address"
+                  value={subEmail}
+                  onChange={(e) => setSubEmail(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="Create Password (min 6)"
+                  value={subPassword}
+                  onChange={(e) => setSubPassword(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                />
+                {subPlanType === 'teacher_annual' ? (
+                  <input
+                    type="text"
+                    required
+                    placeholder="School / Academy Name"
+                    value={subSchoolName}
+                    onChange={(e) => setSubSchoolName(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  />
+                ) : (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 flex items-center justify-between">
+                    <span>Student seats</span>
+                    <span className="font-bold text-slate-900">1 Student</span>
+                  </div>
+                )}
+              </div>
+
+              {subPlanType === 'teacher_annual' && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Number of Students (minimum {minTeacherStudents})
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      {[20, 30, 50, 100].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setSubStudentCount(preset)}
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                            effectiveStudentCount === preset
+                              ? 'border-teal-600 bg-teal-600 text-white'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="number"
+                      min={minTeacherStudents}
+                      max={5000}
+                      required
+                      value={subStudentCount}
+                      onChange={(e) => setSubStudentCount(Math.max(minTeacherStudents, Number(e.target.value) || minTeacherStudents))}
+                      className="w-28 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold tabular-nums"
+                    />
+                    <p className="text-xs text-slate-600">
+                      {effectiveStudentCount} students × {teacherUnitFee} {currency} ={' '}
+                      <span className="font-bold text-slate-900 tabular-nums">
+                        {baseTotal.toLocaleString()} {currency}/year
+                      </span>
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {subPlanType === 'parent_annual' && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                  <p className="text-xs font-bold text-slate-800">Child Account Setup (1 Student Included)</p>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                    <button
+                      type="button"
+                      onClick={() => setSubChildMode('create')}
+                      className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold text-left cursor-pointer ${
+                        subChildMode === 'create'
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Not on system yet (Create now)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubChildMode('later')}
+                      className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold text-left cursor-pointer ${
+                        subChildMode === 'later'
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Subscribe now, add child later
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubChildMode('existing')}
+                      className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold text-left cursor-pointer ${
+                        subChildMode === 'existing'
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Link existing username
+                    </button>
+                  </div>
+
+                  {subChildMode === 'create' && (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <input
+                        type="text"
+                        required
+                        placeholder="Child Full Name"
+                        value={subChildFullName}
+                        onChange={(e) => setSubChildFullName(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        required
+                        placeholder="New Student Username"
+                        value={subChildUsername}
+                        onChange={(e) => setSubChildUsername(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                      />
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        placeholder="Child Password (6+)"
+                        value={subChildPassword}
+                        onChange={(e) => setSubChildPassword(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  {subChildMode === 'later' && (
+                    <p className="text-[11px] text-slate-600">
+                      No problem if your child is not on the system yet — you can create or link their student username inside your Parent Portal right after subscribing.
+                    </p>
+                  )}
+
+                  {subChildMode === 'existing' && (
+                    <input
+                      type="text"
+                      required
+                      placeholder="Existing Child Student Username (e.g. ahmad.s5)"
+                      value={subExistingChildUsername}
+                      onChange={(e) => setSubExistingChildUsername(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* Gift Promo Code */}
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
+                  <Gift className="h-3.5 w-3.5 text-amber-700" />
+                  Have a Gift / Promo Code? (Optional)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Enter gift promo code (e.g. GIFT-2026)"
+                    value={subPromoInput}
+                    onChange={(e) => {
+                      setSubPromoInput(e.target.value.toUpperCase());
+                      if (appliedPromo) setAppliedPromo(null);
+                    }}
+                    className="flex-1 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-mono uppercase focus:border-teal-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={validatingPromo || !subPromoInput.trim()}
+                    onClick={handleValidatePromo}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    <Tag className="h-3.5 w-3.5" />
+                    {validatingPromo ? 'Checking…' : 'Apply Code'}
+                  </button>
+                </div>
+                {appliedPromo && (
+                  <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                    <p className="font-bold">
+                      Gift code {appliedPromo.code} applied!{' '}
+                      {appliedPromo.duration_type === 'lifetime'
+                        ? 'Subscription fee removed for lifetime.'
+                        : `Subscription fee removed for ${appliedPromo.duration_days} days.`}
+                    </p>
+                    {appliedPromo.gift_note && (
+                      <p className="mt-0.5 text-[11px] text-emerald-800">{appliedPromo.gift_note}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* InstaPay Payment Box */}
+              {!appliedPromo && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-blue-950">Pay via InstaPay</p>
+                      <p className="text-[11px] text-blue-800">
+                        Account: <span className="font-semibold">{billingInfo.instapay_account_name || 'Campfire Education'}</span>
+                      </p>
+                    </div>
+                    <p className="text-sm font-extrabold text-blue-950 tabular-nums">
+                      Total: {finalTotal.toLocaleString()} {currency} / year
+                    </p>
+                  </div>
+
+                  {billingInfo.instapay_handle || billingInfo.instapay_link ? (
+                    <div className="space-y-2 rounded-lg border border-blue-200 bg-white p-2.5 text-xs">
+                      {billingInfo.instapay_handle && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-600">
+                            InstaPay Address:{' '}
+                            <span className="font-mono font-bold text-slate-900">
+                              {billingInfo.instapay_handle}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void copyText(billingInfo.instapay_handle, 'InstaPay address')}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <Copy className="h-3 w-3" /> Copy
+                          </button>
+                        </div>
+                      )}
+                      {billingInfo.instapay_link && (
+                        <div className="flex items-center justify-between gap-2">
+                          <a
+                            href={billingInfo.instapay_link}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline truncate"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                            Open InstaPay Payment Link
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void copyText(billingInfo.instapay_link, 'InstaPay link')}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <Copy className="h-3 w-3" /> Copy
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
+                      Owner has not linked an InstaPay handle yet. Enter your reference after arranging payment with the Owner, or apply a Gift Promo Code above.
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      placeholder="Your InstaPay Handle / Sender Name"
+                      value={instapaySender}
+                      onChange={(e) => setInstapaySender(e.target.value)}
+                      className="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      required={!appliedPromo}
+                      placeholder="InstaPay Reference Number *"
+                      value={instapayReference}
+                      onChange={(e) => setInstapayReference(e.target.value)}
+                      className="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+              >
+                {busy
+                  ? 'Submitting…'
+                  : appliedPromo
+                    ? 'Activate Free Subscription with Gift Code'
+                    : `Submit InstaPay Subscription (${finalTotal.toLocaleString()} ${currency})`}
               </button>
             </form>
           )}
@@ -430,7 +1011,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <div>
                 <h2 className="text-xl font-bold text-slate-900">Teacher Registration</h2>
                 <p className="mt-0.5 text-sm text-amber-700">
-                  Includes a 30-day free trial for your classrooms.
+                  Includes a 30-day free trial, or{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubPlanType('teacher_annual');
+                      setTab('subscribe');
+                    }}
+                    className="font-bold underline cursor-pointer"
+                  >
+                    subscribe annually ({teacherUnitFee} {currency}/student, min {minTeacherStudents})
+                  </button>
+                  .
                 </p>
               </div>
               <div>
@@ -478,7 +1070,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50"
+                className="w-full rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
               >
                 {busy ? 'Creating Workspace…' : 'Start 30-Day Free Trial'}
               </button>
@@ -490,7 +1082,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <div>
                 <h2 className="text-xl font-bold text-slate-900">Parent Portal Sign Up</h2>
                 <p className="mt-0.5 text-sm text-slate-500">
-                  Track your child&apos;s live attendance, grades, and message teachers directly.
+                  Link an existing student username, or{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubPlanType('parent_annual');
+                      setTab('subscribe');
+                    }}
+                    className="font-semibold text-teal-700 underline cursor-pointer"
+                  >
+                    subscribe here if your child is not on the system yet ({parentAnnualFee.toLocaleString()} {currency}/yr)
+                  </button>
+                  .
                 </p>
               </div>
               <div>
@@ -539,7 +1142,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
+                className="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
               >
                 {busy ? 'Creating Parent Account…' : 'Create Parent Account'}
               </button>

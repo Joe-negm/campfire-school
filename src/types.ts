@@ -20,6 +20,12 @@ export interface UserProfile {
   questions_solved: number;
   trial_ends_at?: string | null;
   subscription_waived?: boolean;
+  subscription_status?: 'trial' | 'active' | 'pending_payment' | 'waived' | 'expired';
+  subscription_plan?: 'teacher_annual' | 'parent_annual' | null;
+  subscription_student_limit?: number | null;
+  subscription_expires_at?: string | null;
+  waiver_expires_at?: string | null;
+  redeemed_promo_code?: string | null;
   avatar_url?: string | null;
   last_seen_at?: string | null;
   created_at: string;
@@ -773,4 +779,64 @@ export interface WeeklyPlan {
   created_at: string;
   updated_at: string;
 }
+
+export type PromoAllowedRole = 'teacher' | 'parent' | 'student';
+
+export interface BillingSettings {
+  instapay_handle: string;
+  instapay_link: string;
+  instapay_account_name: string;
+  teacher_annual_fee_per_student: number;
+  teacher_min_students: number;
+  parent_annual_fee: number;
+  currency: string;
+}
+
+export interface PromoRedemptionEntry {
+  user_id: string;
+  user_name: string;
+  role: UserRole;
+  redeemed_at: string;
+}
+
+export interface PromoCode {
+  id: string;
+  code: string;
+  duration_type: 'timed' | 'lifetime';
+  duration_days: number | null;
+  allowed_roles: PromoAllowedRole[];
+  max_uses: number;
+  used_count: number;
+  redeemed_by: PromoRedemptionEntry[];
+  gift_note?: string;
+  active: boolean;
+  expires_at?: string | null;
+  created_by: string;
+  created_at: string;
+}
+
+export interface SubscriptionOrder {
+  id: string;
+  subscriber_id: string;
+  subscriber_name: string;
+  subscriber_email?: string;
+  subscriber_role: PromoAllowedRole;
+  plan_type: 'teacher_annual' | 'parent_annual';
+  student_count: number;
+  unit_price: number;
+  base_amount: number;
+  total_amount: number;
+  promo_code?: string | null;
+  discount_type: 'none' | 'timed' | 'lifetime' | 'owner_waived';
+  duration_days?: number | null;
+  instapay_sender?: string;
+  instapay_reference?: string;
+  status: 'pending_verification' | 'active' | 'rejected';
+  child_name?: string;
+  child_username?: string;
+  created_at: string;
+  verified_at?: string | null;
+  verified_by?: string | null;
+}
+
 
