@@ -6,6 +6,7 @@ import {
   BookOpenCheck,
   CheckCircle2,
   Clock,
+  Eye,
   Headphones,
   Image as ImageIcon,
   Layers,
@@ -18,7 +19,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { apiRequest, uploadFile } from '../lib/api';
+import { apiRequest, trackContentView, uploadFile } from '../lib/api';
 import { getAccessibleSubjectIds } from '../lib/hierarchy';
 import {
   AntiCheatShield,
@@ -367,7 +368,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   }, [classes, schoolStudents, yearGroups]);
 
   const [selectedQuizId, setSelectedQuizId] = useState<string | null>(null);
-  const [teacherSubTab, setTeacherSubTab] = useState<'builder' | 'submissions'>('builder');
+  const [teacherSubTab, setTeacherSubTab] = useState<'builder' | 'submissions' | 'views'>('builder');
   const [qTitle, setQTitle] = useState('');
   const [qDesc, setQDesc] = useState('');
   const [qDate, setQDate] = useState(new Date().toISOString().slice(0, 10));
@@ -937,7 +938,10 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     {sub ? (
                       <button
                         type="button"
-                        onClick={() => setActiveReviewQuizId(qz.id)}
+                        onClick={() => {
+                          trackContentView('quiz', qz.id);
+                          setActiveReviewQuizId(qz.id);
+                        }}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
                       >
                         <BookOpenCheck className="h-4 w-4 text-emerald-600" />
@@ -947,6 +951,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          trackContentView('quiz', qz.id);
                           const fresh: Record<string, string> = {};
                           studentAnswersRef.current = fresh;
                           setStudentAnswers(fresh);
@@ -1390,6 +1395,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         {qz.max_mark} pts · {qz.quiz_date}
                         {qCount > 0 ? (qz.time_limit_min ? ` · ⏱ ${qz.time_limit_min}m` : ' · Untimed') : ''}
                         {subCount > 0 ? ` · ${subCount} submitted` : ''}
+                        {` · ${qz.seen_by?.length || 0} seen`}
                       </p>
                       {qz.target_label && (
                         <p className="mt-1 text-[11px] font-semibold text-teal-800">
@@ -1430,6 +1436,18 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   }`}
                 >
                   Student Submissions ({selectedQuizSubmissions.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTeacherSubTab('views')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                    teacherSubTab === 'views'
+                      ? 'bg-teal-600 text-white'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  Seen By ({selectedQuiz.seen_by?.length || 0})
                 </button>
               </div>
               {!readOnly && canEditQuiz && (
@@ -1619,6 +1637,62 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     </div>
                   );
                 })
+              )}
+            </div>
+          ) : selectedQuiz && teacherSubTab === 'views' ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Students &amp; Parents Who Viewed This Quiz
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    Recorded automatically when a student opens, reviews, or submits this quiz, or when a parent views it in Child Progress.
+                  </p>
+                </div>
+                <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 tabular-nums">
+                  {selectedQuiz.seen_by?.length || 0} total
+                </span>
+              </div>
+              {!selectedQuiz.seen_by || selectedQuiz.seen_by.length === 0 ? (
+                <p className="py-10 text-center text-sm text-slate-500">
+                  No student or parent views recorded for this quiz yet.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {selectedQuiz.seen_by.map((v) => (
+                    <div
+                      key={v.viewer_id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-bold text-slate-900 truncate">{v.viewer_name}</span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                            v.viewer_role === 'parent'
+                              ? 'bg-indigo-100 text-indigo-800'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {v.viewer_role}
+                        </span>
+                        {v.view_count > 1 && (
+                          <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 tabular-nums">
+                            {v.view_count}× opened
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 text-[11px] text-slate-500 tabular-nums">
+                        <span>
+                          First: {new Date(v.first_seen_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                        <span>
+                          Last: {new Date(v.last_seen_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           ) : (

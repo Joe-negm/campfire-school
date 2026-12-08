@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   Headphones,
   Layers,
@@ -14,7 +15,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { apiRequest, uploadFile } from '../lib/api';
+import { apiRequest, trackContentView, uploadFile } from '../lib/api';
 import type {
   CourseMaterial,
   Department,
@@ -124,6 +125,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   const [slideCheckStatus, setSlideCheckStatus] = useState<'idle' | 'ok' | 'bad'>('idle');
   const [showSlideHint, setShowSlideHint] = useState(false);
   const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
+  const [expandedSeenId, setExpandedSeenId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -334,6 +336,9 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   });
 
   const openInteractive = (m: CourseMaterial) => {
+    if (currentUser.role === 'student' || currentUser.role === 'parent') {
+      trackContentView('material', m.id);
+    }
     setActiveInteractive(m);
     setSlideIdx(0);
     setSlideCheckInput('');
@@ -862,7 +867,17 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                           <Headphones className="h-3.5 w-3.5 text-teal-700" />
                           <span>{m.audio_name || 'Listening Audio Track'}</span>
                         </div>
-                        <audio controls preload="metadata" src={attachedAudio} className="h-9 w-full" />
+                        <audio
+                          controls
+                          preload="metadata"
+                          src={attachedAudio}
+                          onPlay={() => {
+                            if (currentUser.role === 'student' || currentUser.role === 'parent') {
+                              trackContentView('material', m.id);
+                            }
+                          }}
+                          className="h-9 w-full"
+                        />
                       </div>
                     )}
                   </div>
@@ -882,7 +897,12 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                         {m.type === 'pdf' && m.file_url && (
                           <button
                             type="button"
-                            onClick={() => setPreviewPdfUrl(m.file_url!)}
+                            onClick={() => {
+                              if (currentUser.role === 'student' || currentUser.role === 'parent') {
+                                trackContentView('material', m.id);
+                              }
+                              setPreviewPdfUrl(m.file_url!);
+                            }}
                             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
                           >
                             <FileText className="h-3.5 w-3.5" />
@@ -893,6 +913,11 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                           <a
                             href={m.file_url}
                             download={m.file_name || true}
+                            onClick={() => {
+                              if (currentUser.role === 'student' || currentUser.role === 'parent') {
+                                trackContentView('material', m.id);
+                              }
+                            }}
                             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                           >
                             <Download className="h-3.5 w-3.5" />
@@ -902,6 +927,57 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                       </>
                     )}
                   </div>
+
+                  {isStaff && (
+                    <div className="mt-3 border-t border-slate-100 pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedSeenId(expandedSeenId === m.id ? null : m.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <Eye className="h-3.5 w-3.5 text-teal-600" />
+                        Seen by {m.seen_by?.length || 0}
+                      </button>
+                      {expandedSeenId === m.id && (
+                        <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/70 p-2 space-y-1.5">
+                          {!m.seen_by || m.seen_by.length === 0 ? (
+                            <p className="text-[11px] text-slate-500 px-1">
+                              No students or parents have opened this material yet.
+                            </p>
+                          ) : (
+                            m.seen_by.map((v) => (
+                              <div
+                                key={v.viewer_id}
+                                className="flex items-center justify-between gap-2 rounded-md bg-white px-2 py-1 text-[11px] border border-slate-100"
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="truncate font-semibold text-slate-800">{v.viewer_name}</span>
+                                  <span
+                                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                      v.viewer_role === 'parent'
+                                        ? 'bg-indigo-100 text-indigo-800'
+                                        : 'bg-emerald-100 text-emerald-800'
+                                    }`}
+                                  >
+                                    {v.viewer_role}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 text-[10px] text-slate-500 tabular-nums">
+                                  {new Date(v.last_seen_at).toLocaleString([], {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                  {v.view_count > 1 ? ` (${v.view_count}×)` : ''}
+                                </span>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}

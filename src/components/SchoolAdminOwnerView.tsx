@@ -247,6 +247,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [savingStd, setSavingStd] = useState(false);
 
   // Question assignment state (All, Class, Year Group, Selected Students) + Bulk Selection
+  const [expandedSeenQId, setExpandedSeenQId] = useState<string | null>(null);
   const [expandedAssignQId, setExpandedAssignQId] = useState<string | null>(null);
   const [draftAssignScope, setDraftAssignScope] = useState<'none' | 'all' | 'class' | 'year_group' | 'selected'>('none');
   const [draftAssignClassId, setDraftAssignClassId] = useState<string>('');
@@ -4778,6 +4779,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               Standards
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => setExpandedSeenQId(expandedSeenQId === q.id ? null : q.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          >
+                            <Eye className="h-3 w-3 text-teal-600" />
+                            Seen ({q.seen_by?.length || 0})
+                          </button>
                         </div>
                         {canDeleteQuestion && (
                           <button
@@ -4798,6 +4807,47 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           </button>
                         )}
                       </div>
+
+                      {expandedSeenQId === q.id && (
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-slate-800">
+                              Students &amp; Parents Who Viewed Question ({q.seen_by?.length || 0})
+                            </span>
+                          </div>
+                          {!q.seen_by || q.seen_by.length === 0 ? (
+                            <p className="text-[11px] text-slate-500">
+                              No students or parents have viewed this question yet.
+                            </p>
+                          ) : (
+                            <div className="max-h-40 overflow-y-auto space-y-1">
+                              {q.seen_by.map((v) => (
+                                <div
+                                  key={v.viewer_id}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white border border-slate-100 px-2.5 py-1.5 text-[11px]"
+                                >
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="font-semibold text-slate-800 truncate">{v.viewer_name}</span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                        v.viewer_role === 'parent'
+                                          ? 'bg-indigo-100 text-indigo-800'
+                                          : 'bg-emerald-100 text-emerald-800'
+                                      }`}
+                                    >
+                                      {v.viewer_role}
+                                    </span>
+                                  </div>
+                                  <span className="text-[10px] text-slate-500 tabular-nums">
+                                    Last seen {new Date(v.last_seen_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                    {v.view_count > 1 ? ` · ${v.view_count}×` : ''}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {editingStdQId === q.id && !readOnly && (
                         <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3 space-y-2 text-xs">

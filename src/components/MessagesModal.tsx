@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  CheckCheck,
   ExternalLink,
   FileText,
   Image as ImageIcon,
@@ -771,12 +773,27 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                           )}
                           {m.body && <p className="whitespace-pre-wrap">{m.body}</p>}
                           {renderAttachments(atts, isMe)}
-                          <p className={`text-[10px] ${isMe ? 'text-teal-100' : 'text-slate-400'}`}>
-                            {new Date(m.created_at).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </p>
+                          <div className={`flex items-center justify-between gap-2 text-[10px] ${isMe ? 'text-teal-100' : 'text-slate-400'}`}>
+                            <span>
+                              {new Date(m.created_at).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                            {isMe && (
+                              m.read ? (
+                                <span className="inline-flex items-center gap-0.5 font-semibold text-white">
+                                  <CheckCheck className="h-3 w-3" />
+                                  Seen{m.read_at ? ` · ${new Date(m.read_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-0.5 opacity-80">
+                                  <Check className="h-3 w-3" />
+                                  Sent
+                                </span>
+                              )
+                            )}
+                          </div>
                         </div>
                       </div>
                     );

@@ -49,6 +49,7 @@ import { QuizMakerView } from './components/QuizMakerView';
 import { QuizMarksAndReportsView } from './components/QuizMarksAndReportsView';
 import { ScheduleView } from './components/ScheduleView';
 import { SchoolAdminOwnerView } from './components/SchoolAdminOwnerView';
+import { SeenActivityModal } from './components/SeenActivityModal';
 import { StudentPracticeView } from './components/StudentPracticeView';
 import { TasksView } from './components/TasksView';
 import { UserAvatar } from './components/UserAvatar';
@@ -276,6 +277,7 @@ export default function App() {
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const [messagesOpen, setMessagesOpen] = useState(false);
   const [messagesContactId, setMessagesContactId] = useState<string | null>(null);
+  const [seenActivityOpen, setSeenActivityOpen] = useState(false);
   const [presenceOpen, setPresenceOpen] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -550,6 +552,12 @@ export default function App() {
               : `New message from ${ev.payload.sender_name || 'school contact'}`,
             'info',
           );
+        }
+      } else if (ev.type === 'message:read') {
+        refreshUnread();
+      } else if (ev.type === 'content:seen') {
+        if (currentUser.role === 'owner' || currentUser.role === 'admin' || currentUser.role === 'teacher') {
+          loadWorkspaceDataRef.current();
         }
       } else if (ev.type === 'attendance:updated') {
         if (currentUser.role === 'parent' || currentUser.role === 'student') {
@@ -1494,6 +1502,20 @@ export default function App() {
               </div>
             )}
 
+            {(effectiveUser.role === 'owner' ||
+              effectiveUser.role === 'admin' ||
+              effectiveUser.role === 'teacher') && (
+              <button
+                type="button"
+                onClick={() => setSeenActivityOpen(true)}
+                className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                title="See when students or parents viewed messages, materials, questions, or quizzes"
+              >
+                <Eye className="h-3.5 w-3.5 text-teal-600" />
+                <span className="hidden sm:inline">Seen</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -1720,6 +1742,19 @@ export default function App() {
           onNotify={notify}
         />
       )}
+
+      {/* Live Student & Parent Seen Activity Monitor (Owner, Admin, Teacher) */}
+      {seenActivityOpen &&
+        (effectiveUser.role === 'owner' ||
+          effectiveUser.role === 'admin' ||
+          effectiveUser.role === 'teacher') && (
+          <SeenActivityModal
+            currentUser={effectiveUser}
+            realtimeTick={realtimeTick}
+            onClose={() => setSeenActivityOpen(false)}
+            onNotify={notify}
+          />
+        )}
 
       {/* Profile Picture Personalisation Modal (All Roles) */}
       {avatarModalOpen && !isReadOnlyStaffView && (

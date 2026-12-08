@@ -133,6 +133,20 @@ export interface SubscriptionOrderRecord {
   verified_by?: string | null;
 }
 
+export type TrackedContentType = 'material' | 'question' | 'quiz';
+
+export interface ContentViewRecord {
+  id: string;
+  content_type: TrackedContentType;
+  content_id: string;
+  viewer_id: string;
+  viewer_role: 'student' | 'parent';
+  school_id?: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  view_count: number;
+}
+
 export type DayOfWeek =
   | 'Monday'
   | 'Tuesday'
@@ -377,6 +391,7 @@ export interface StoredDatabase {
       name?: string;
     }>;
     read: boolean;
+    read_at?: string | null;
     created_at: string;
   }>;
   challenges: Array<{
@@ -602,6 +617,7 @@ export interface StoredDatabase {
   billing_settings: BillingSettings;
   promo_codes: PromoCodeRecord[];
   subscription_orders: SubscriptionOrderRecord[];
+  content_views: ContentViewRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -1057,6 +1073,7 @@ function createInitialSeed(): StoredDatabase {
     billing_settings: { ...DEFAULT_BILLING_SETTINGS },
     promo_codes: [],
     subscription_orders: [],
+    content_views: [],
   };
 }
 
@@ -1259,6 +1276,10 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.subscription_orders)) {
     db.subscription_orders = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.content_views)) {
+    db.content_views = [];
     dirty = true;
   }
   return dirty;

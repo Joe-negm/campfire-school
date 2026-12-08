@@ -34,6 +34,7 @@ import {
   type StoredDatabase,
   type StoredUser,
   type SubscriptionOrderRecord,
+  type TrackedContentType,
   type UserRole,
   type VirtualPlatform,
 } from './server/store.ts';
@@ -1458,6 +1459,7 @@ async function startServer(): Promise<void> {
         ...(sharedToTeachers && sharedToTeachers.length > 0
           ? { shared_to_teachers: sharedToTeachers }
           : {}),
+        ...(canSeeAnswers ? { seen_by: getScopedContentViewers(actor, 'question', q.id) } : {}),
         created_at: q.created_at,
         ...(canSeeAnswers
           ? {
@@ -1467,6 +1469,123 @@ async function startServer(): Promise<void> {
           : {}),
       };
     });
+  }
+
+  function canStaffSeeViewer(actor: StoredUser, viewer: StoredUser): boolean {
+    if (viewer.role !== 'student' && viewer.role !== 'parent') return false;
+    if (actor.role === 'owner') return true;
+    const db = getDb();
+    if (actor.role === 'admin') {
+      return isSameSchool(actor.school_id, viewer.school_id);
+    }
+    if (actor.role === 'teacher') {
+      if (viewer.role === 'student') {
+        return canAccessStudent(actor, viewer);
+      }
+      const childIds = Array.isArray(viewer.child_ids) ? viewer.child_ids : [];
+      if (childIds.length > 0) {
+        return childIds.some((cid) => {
+          const child = db.users.find((u) => u.id === cid && u.role === 'student');
+          return Boolean(child && canAccessStudent(actor, child));
+        });
+      }
+      return isSameSchool(actor.school_id, viewer.school_id);
+    }
+    return false;
+  }
+
+  function getScopedContentViewers(
+    actor: StoredUser,
+    contentType: TrackedContentType,
+    contentId: string,
+  ) {
+    if (actor.role !== 'owner' && actor.role !== 'admin' && actor.role !== 'teacher') {
+      return [];
+    }
+    const db = getDb();
+    const list: Array<{
+      viewer_id: string;
+      viewer_name: string;
+      viewer_role: 'student' | 'parent';
+      first_seen_at: string;
+      last_seen_at: string;
+      view_count: number;
+    }> = [];
+    for (const v of db.content_views || []) {
+      if (v.content_type !== contentType || v.content_id !== contentId) continue;
+      const viewer = db.users.find((u) => u.id === v.viewer_id);
+      if (!viewer || (viewer.role !== 'student' && viewer.role !== 'parent')) continue;
+      if (!canStaffSeeViewer(actor, viewer)) continue;
+      list.push({
+        viewer_id: viewer.id,
+        viewer_name: viewer.full_name,
+        viewer_role: viewer.role,
+        first_seen_at: v.first_seen_at,
+        last_seen_at: v.last_seen_at,
+        view_count: v.view_count || 1,
+      });
+    }
+    return list.sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at));
+  }
+
+  function canViewerAccessMaterial(actor: StoredUser, m: StoredDatabase['materials'][number]): boolean {
+    const db = getDb();
+    const author = m.teacher_id !== 'system' ? db.users.find((u) => u.id === m.teacher_id) : null;
+    const matSchoolId = m.school_id ?? author?.school_id ?? null;
+    if (actor.role === 'student') {
+      const studentTeacherIds = getStudentTeacherIds(actor);
+      if (m.teacher_id !== 'system' && !isSameSchool(actor.school_id, matSchoolId)) return false;
+      if (!m.teacher_id || !studentTeacherIds.has(m.teacher_id)) return false;
+      if (!matchesStudentYearGroup(actor, m.target_year_group)) return false;
+      if (m.class_id && actor.class_id && m.class_id !== actor.class_id) return false;
+      if (m.class_id && !actor.class_id) return false;
+      return true;
+    }
+    if (actor.role === 'parent') {
+      if (m.teacher_id === 'system') return true;
+      if (isSameSchool(actor.school_id, matSchoolId)) return true;
+      const childIds = Array.isArray(actor.child_ids) ? actor.child_ids : [];
+      return childIds.some((cid) => {
+        const child = db.users.find((u) => u.id === cid && u.role === 'student');
+        return Boolean(child && canViewerAccessMaterial(child, m));
+      });
+    }
+    return true;
+  }
+
+  function upsertContentView(
+    actor: StoredUser,
+    contentType: TrackedContentType,
+    contentId: string,
+  ): boolean {
+    if (actor.role !== 'student' && actor.role !== 'parent') return false;
+    const db = getDb();
+    if (!Array.isArray(db.content_views)) db.content_views = [];
+    const nowIso = new Date().toISOString();
+    const existing = db.content_views.find(
+      (v) =>
+        v.content_type === contentType &&
+        v.content_id === contentId &&
+        v.viewer_id === actor.id,
+    );
+    if (existing) {
+      existing.last_seen_at = nowIso;
+      existing.view_count = (existing.view_count || 1) + 1;
+      existing.viewer_role = actor.role;
+      return true;
+    }
+    db.content_views.push({
+      id: `cv-${crypto.randomUUID()}`,
+      content_type: contentType,
+      content_id: contentId,
+      viewer_id: actor.id,
+      viewer_role: actor.role,
+      school_id: actor.school_id ?? null,
+      first_seen_at: nowIso,
+      last_seen_at: nowIso,
+      view_count: 1,
+    });
+    return true;
   }
 
   function getScopedQuestionAssignments(actor: StoredUser) {
@@ -6065,7 +6184,17 @@ async function startServer(): Promise<void> {
       actor.score = (actor.score || 0) + pointsAwarded;
       actor.questions_solved = (actor.questions_solved || 0) + 1;
     }
+    if (actor.role === 'student' && !req.isReadOnlyView) {
+      upsertContentView(actor, 'question', question.id);
+    }
     saveDb();
+    if (actor.role === 'student' && !req.isReadOnlyView) {
+      broadcastEvent(
+        'content:seen',
+        { content_type: 'question', content_id: question.id, viewer_id: actor.id },
+        (u) => u.role === 'owner' || u.role === 'admin' || (u.role === 'teacher' && isSameSchool(u.school_id, actor.school_id)),
+      );
+    }
     res.json({
       is_correct: isCorrect,
       points_awarded: pointsAwarded,
@@ -6198,19 +6327,15 @@ async function startServer(): Promise<void> {
     const studentTeacherIds = actor.role === 'student' ? getStudentTeacherIds(actor) : null;
     const teacherClassIds = actor.role === 'teacher' ? getTeacherClassIds(actor) : null;
     const accessibleTeachers = actor.role === 'teacher' ? getAccessibleTeacherIds(actor) : null;
+    const isStaff = actor.role === 'owner' || actor.role === 'admin' || actor.role === 'teacher';
     const list = db.materials
       .filter((m) => {
         if (actor.role === 'owner') return true;
         const author = m.teacher_id !== 'system' ? db.users.find((u) => u.id === m.teacher_id) : null;
         const matSchoolId = m.school_id ?? author?.school_id ?? null;
 
-        if (actor.role === 'student' && studentTeacherIds) {
-          if (m.teacher_id !== 'system' && !isSameSchool(actor.school_id, matSchoolId)) return false;
-          if (!m.teacher_id || !studentTeacherIds.has(m.teacher_id)) return false;
-          if (!matchesStudentYearGroup(actor, m.target_year_group)) return false;
-          if (m.class_id && actor.class_id && m.class_id !== actor.class_id) return false;
-          if (m.class_id && !actor.class_id) return false;
-          return true;
+        if (actor.role === 'student' || actor.role === 'parent') {
+          return canViewerAccessMaterial(actor, m);
         }
         if (actor.role === 'teacher' && teacherClassIds && accessibleTeachers) {
           if (m.teacher_id === 'system') return true;
@@ -6228,6 +6353,7 @@ async function startServer(): Promise<void> {
           m.teacher_id === 'system'
             ? 'Curriculum Team'
             : db.users.find((u) => u.id === m.teacher_id)?.full_name || 'Teacher',
+        ...(isStaff ? { seen_by: getScopedContentViewers(actor, 'material', m.id) } : {}),
       }))
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
     res.json({ materials: list });
@@ -6845,6 +6971,7 @@ async function startServer(): Promise<void> {
         teacher_name: teacherName,
         class_name: className,
         topic_name: topicName,
+        ...(isStaff ? { seen_by: getScopedContentViewers(actor, 'quiz', q.id) } : {}),
         ...(safeQuestions ? { questions: safeQuestions } : {}),
       };
     });
@@ -7296,8 +7423,18 @@ async function startServer(): Promise<void> {
       });
     }
 
+    if (actor.role === 'student' && !req.isReadOnlyView) {
+      upsertContentView(actor, 'quiz', quiz.id);
+    }
     saveDb();
     broadcastEvent('quizzes:updated', { quiz_id: quiz.id, student_id: actor.id });
+    if (actor.role === 'student' && !req.isReadOnlyView) {
+      broadcastEvent(
+        'content:seen',
+        { content_type: 'quiz', content_id: quiz.id, viewer_id: actor.id },
+        (u) => u.role === 'owner' || u.role === 'admin' || (u.role === 'teacher' && isSameSchool(u.school_id, actor.school_id)),
+      );
+    }
     res.json({
       submission: {
         ...submissionRecord,
@@ -8103,6 +8240,8 @@ async function startServer(): Promise<void> {
       return;
     }
     let changed = false;
+    const newlyReadIds: string[] = [];
+    const readNowIso = new Date().toISOString();
     const thread = db.messages
       .filter(
         (m) =>
@@ -8113,6 +8252,8 @@ async function startServer(): Promise<void> {
       .map((m) => {
         if (!req.isReadOnlyView && m.recipient_id === myId && !m.read) {
           m.read = true;
+          m.read_at = readNowIso;
+          newlyReadIds.push(m.id);
           changed = true;
         }
         const sender = db.users.find((u) => u.id === m.sender_id);
@@ -8123,8 +8264,299 @@ async function startServer(): Promise<void> {
           sender_avatar_url: sender?.avatar_url ?? null,
         };
       });
-    if (changed) saveDb();
+    if (changed) {
+      saveDb();
+      broadcastEvent(
+        'message:read',
+        {
+          reader_id: myId,
+          reader_name: actor.full_name,
+          reader_role: actor.role,
+          other_id: otherId,
+          message_ids: newlyReadIds,
+          read_at: readNowIso,
+        },
+        (u) => u.id === otherId || u.id === myId || u.role === 'owner',
+      );
+    }
     res.json({ messages: thread });
+  });
+
+  // --- STUDENT & PARENT VIEW TRACKING (MESSAGES, MATERIALS, QUESTIONS, QUIZZES) ---
+  function canViewerTrackItem(
+    actor: StoredUser,
+    contentType: TrackedContentType,
+    contentId: string,
+  ): boolean {
+    const db = getDb();
+    if (contentType === 'material') {
+      const m = db.materials.find((x) => x.id === contentId);
+      return Boolean(m && canViewerAccessMaterial(actor, m));
+    }
+    if (contentType === 'question') {
+      const q = db.questions.find((x) => x.id === contentId);
+      if (!q) return false;
+      if (actor.role === 'student') return canStudentAccessQuestion(actor, q);
+      if (actor.role === 'parent') {
+        const childIds = Array.isArray(actor.child_ids) ? actor.child_ids : [];
+        if (childIds.some((cid) => {
+          const child = db.users.find((u) => u.id === cid && u.role === 'student');
+          return Boolean(child && canStudentAccessQuestion(child, q));
+        })) {
+          return true;
+        }
+        const creator = q.created_by ? db.users.find((u) => u.id === q.created_by) : null;
+        return !creator || creator.role === 'owner' || isSameSchool(actor.school_id, creator.school_id);
+      }
+      return false;
+    }
+    if (contentType === 'quiz') {
+      const qz = db.quizzes.find((x) => x.id === contentId);
+      if (!qz) return false;
+      if (actor.role === 'student') return canStudentAccessQuiz(actor, qz);
+      if (actor.role === 'parent') {
+        const childIds = Array.isArray(actor.child_ids) ? actor.child_ids : [];
+        if (
+          childIds.some(
+            (cid) =>
+              db.quiz_marks.some((m) => m.quiz_id === qz.id && m.student_id === cid) ||
+              db.quiz_submissions.some((s) => s.quiz_id === qz.id && s.student_id === cid),
+          )
+        ) {
+          return true;
+        }
+        return childIds.some((cid) => {
+          const child = db.users.find((u) => u.id === cid && u.role === 'student');
+          return Boolean(child && canStudentAccessQuiz(child, qz));
+        });
+      }
+      return false;
+    }
+    return false;
+  }
+
+  app.post('/api/views/track', requireAuth, (req: AuthedRequest, res: Response) => {
+    const actor = req.authUser!;
+    if (req.isReadOnlyView || (actor.role !== 'student' && actor.role !== 'parent')) {
+      res.json({ ok: true, tracked: false });
+      return;
+    }
+    const contentType = String(req.body?.content_type || '') as TrackedContentType;
+    const contentId = String(req.body?.content_id || '').trim();
+    if (!['material', 'question', 'quiz'].includes(contentType) || !contentId) {
+      res.status(400).json({ error: 'Valid content_type and content_id are required.' });
+      return;
+    }
+    if (!canViewerTrackItem(actor, contentType, contentId)) {
+      res.status(403).json({ error: 'You do not have access to view this item.' });
+      return;
+    }
+    const recorded = upsertContentView(actor, contentType, contentId);
+    if (recorded) {
+      saveDb();
+      broadcastEvent(
+        'content:seen',
+        { content_type: contentType, content_id: contentId, viewer_id: actor.id },
+        (u) => u.role === 'owner' || u.role === 'admin' || (u.role === 'teacher' && isSameSchool(u.school_id, actor.school_id)),
+      );
+    }
+    res.json({ ok: true, tracked: recorded });
+  });
+
+  app.post('/api/views/track-batch', requireAuth, (req: AuthedRequest, res: Response) => {
+    const actor = req.authUser!;
+    if (req.isReadOnlyView || (actor.role !== 'student' && actor.role !== 'parent')) {
+      res.json({ ok: true, tracked_count: 0 });
+      return;
+    }
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items.slice(0, 100) : [];
+    let trackedCount = 0;
+    const seenKeys = new Set<string>();
+    const trackedList: Array<{ content_type: TrackedContentType; content_id: string }> = [];
+    for (const entry of rawItems) {
+      if (!entry || typeof entry !== 'object') continue;
+      const contentType = String((entry as Record<string, unknown>).content_type || '') as TrackedContentType;
+      const contentId = String((entry as Record<string, unknown>).content_id || '').trim();
+      if (!['material', 'question', 'quiz'].includes(contentType) || !contentId) continue;
+      const key = `${contentType}:${contentId}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      if (!canViewerTrackItem(actor, contentType, contentId)) continue;
+      if (upsertContentView(actor, contentType, contentId)) {
+        trackedCount++;
+        trackedList.push({ content_type: contentType, content_id: contentId });
+      }
+    }
+    if (trackedCount > 0) {
+      saveDb();
+      broadcastEvent(
+        'content:seen',
+        { items: trackedList, viewer_id: actor.id },
+        (u) => u.role === 'owner' || u.role === 'admin' || (u.role === 'teacher' && isSameSchool(u.school_id, actor.school_id)),
+      );
+    }
+    res.json({ ok: true, tracked_count: trackedCount });
+  });
+
+  app.get('/api/seen-activity', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const accessibleTeachers = actor.role === 'teacher' ? getAccessibleTeacherIds(actor) : null;
+    const teacherClassIds = actor.role === 'teacher' ? getTeacherClassIds(actor) : null;
+
+    const activities: Array<{
+      id: string;
+      kind: 'message' | 'material' | 'question' | 'quiz';
+      item_id: string;
+      item_title: string;
+      viewer_id: string;
+      viewer_name: string;
+      viewer_role: 'student' | 'parent';
+      seen_at: string;
+      first_seen_at?: string;
+      view_count?: number;
+      detail?: string;
+    }> = [];
+
+    const messageReceipts: Array<{
+      id: string;
+      sender_id: string;
+      sender_name: string;
+      recipient_id: string;
+      recipient_name: string;
+      recipient_role: 'student' | 'parent';
+      broadcast_label?: string | null;
+      body_preview: string;
+      read: boolean;
+      read_at?: string | null;
+      created_at: string;
+    }> = [];
+
+    for (const m of db.messages) {
+      const recipient = db.users.find((u) => u.id === m.recipient_id);
+      if (!recipient || (recipient.role !== 'student' && recipient.role !== 'parent')) continue;
+      if (!canStaffSeeViewer(actor, recipient)) continue;
+      const sender = db.users.find((u) => u.id === m.sender_id);
+      if (actor.role === 'teacher' && accessibleTeachers && !accessibleTeachers.has(m.sender_id)) continue;
+      if (actor.role === 'admin' && !isSameSchool(actor.school_id, sender?.school_id ?? recipient.school_id)) continue;
+
+      const preview = (m.body || '').trim().slice(0, 90) || (m.attachments?.length ? '[Attachment]' : '[Message]');
+      messageReceipts.push({
+        id: m.id,
+        sender_id: m.sender_id,
+        sender_name: sender?.full_name || 'Staff',
+        recipient_id: recipient.id,
+        recipient_name: recipient.full_name,
+        recipient_role: recipient.role,
+        broadcast_label: m.broadcast_label ?? null,
+        body_preview: preview,
+        read: Boolean(m.read),
+        read_at: m.read_at ?? null,
+        created_at: m.created_at,
+      });
+
+      if (m.read) {
+        activities.push({
+          id: `act-msg-${m.id}`,
+          kind: 'message',
+          item_id: m.id,
+          item_title: m.broadcast_label ? `${m.broadcast_label}: ${preview}` : preview,
+          viewer_id: recipient.id,
+          viewer_name: recipient.full_name,
+          viewer_role: recipient.role,
+          seen_at: m.read_at || m.created_at,
+          detail: `From ${sender?.full_name || 'Staff'}`,
+        });
+      }
+    }
+
+    for (const cv of db.content_views || []) {
+      const viewer = db.users.find((u) => u.id === cv.viewer_id);
+      if (!viewer || (viewer.role !== 'student' && viewer.role !== 'parent')) continue;
+      if (!canStaffSeeViewer(actor, viewer)) continue;
+
+      if (cv.content_type === 'material') {
+        const mat = db.materials.find((x) => x.id === cv.content_id);
+        if (!mat) continue;
+        if (actor.role === 'teacher' && teacherClassIds && accessibleTeachers) {
+          if (mat.class_id && !teacherClassIds.has(mat.class_id)) continue;
+          if (
+            mat.teacher_id !== 'system' &&
+            !accessibleTeachers.has(mat.teacher_id) &&
+            !(mat.topic_id && canTeacherAccessTopic(actor, mat.topic_id) && !mat.class_id)
+          ) {
+            continue;
+          }
+        }
+        activities.push({
+          id: `act-${cv.id}`,
+          kind: 'material',
+          item_id: mat.id,
+          item_title: mat.title,
+          viewer_id: viewer.id,
+          viewer_name: viewer.full_name,
+          viewer_role: viewer.role,
+          seen_at: cv.last_seen_at,
+          first_seen_at: cv.first_seen_at,
+          view_count: cv.view_count,
+          detail: mat.type.toUpperCase(),
+        });
+      } else if (cv.content_type === 'question') {
+        const q = db.questions.find((x) => x.id === cv.content_id);
+        if (!q) continue;
+        if (actor.role === 'teacher') {
+          const allowedTopics = new Set(
+            db.topics.filter((t) => getTeacherSubjectIds(actor).has(t.subject_id)).map((t) => t.id),
+          );
+          if (!allowedTopics.has(q.topic_id) && !hasTeacherQuestionShare(actor.id, q.id)) continue;
+        }
+        const topic = db.topics.find((t) => t.id === q.topic_id);
+        activities.push({
+          id: `act-${cv.id}`,
+          kind: 'question',
+          item_id: q.id,
+          item_title: q.title,
+          viewer_id: viewer.id,
+          viewer_name: viewer.full_name,
+          viewer_role: viewer.role,
+          seen_at: cv.last_seen_at,
+          first_seen_at: cv.first_seen_at,
+          view_count: cv.view_count,
+          detail: topic ? topic.name : q.stage,
+        });
+      } else if (cv.content_type === 'quiz') {
+        const qz = db.quizzes.find((x) => x.id === cv.content_id);
+        if (!qz) continue;
+        if (actor.role === 'teacher' && accessibleTeachers && teacherClassIds) {
+          if (qz.class_id && !teacherClassIds.has(qz.class_id)) continue;
+          if (qz.topic_id && !canTeacherAccessTopic(actor, qz.topic_id)) continue;
+          if (!accessibleTeachers.has(qz.teacher_id) && !(getHierarchyRank(actor) >= 1 && qz.topic_id && !qz.class_id)) {
+            continue;
+          }
+        }
+        activities.push({
+          id: `act-${cv.id}`,
+          kind: 'quiz',
+          item_id: qz.id,
+          item_title: qz.title,
+          viewer_id: viewer.id,
+          viewer_name: viewer.full_name,
+          viewer_role: viewer.role,
+          seen_at: cv.last_seen_at,
+          first_seen_at: cv.first_seen_at,
+          view_count: cv.view_count,
+          detail: `${qz.max_mark} pts`,
+        });
+      }
+    }
+
+    activities.sort((a, b) => b.seen_at.localeCompare(a.seen_at));
+    messageReceipts.sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+    res.json({
+      activities: activities.slice(0, 250),
+      message_receipts: messageReceipts.slice(0, 250),
+    });
   });
 
   function sanitizeMessageAttachments(rawAttachments: unknown):

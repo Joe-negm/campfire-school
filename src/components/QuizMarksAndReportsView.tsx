@@ -10,7 +10,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { apiRequest } from '../lib/api';
+import { apiRequest, trackContentViewsBatch } from '../lib/api';
 import { exportJsonToExcel } from '../lib/ranking';
 import type {
   AssignmentScope,
@@ -319,11 +319,16 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
         setAiComment(null);
         const res = await apiRequest<{ report: StudentFullReport }>(`/api/reports/student/${studentId}`);
         setActiveReport(res.report);
+        if (currentUser.role === 'parent' && res.report?.quizzes?.length) {
+          trackContentViewsBatch(
+            res.report.quizzes.map((q) => ({ content_type: 'quiz' as const, content_id: q.id })),
+          );
+        }
       } catch (err: any) {
         onNotify(err.message, 'error');
       }
     },
-    [onNotify],
+    [currentUser.role, onNotify],
   );
 
   useEffect(() => {

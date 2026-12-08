@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Headphones, HelpCircle, Ruler, Sparkles, TriangleRight } from 'lucide-react';
-import { apiRequest } from '../lib/api';
+import { apiRequest, trackContentView, trackContentViewsBatch } from '../lib/api';
 import { AntiCheatShield, ProtectedWatermarkOverlay } from './AntiCheatShield';
 import { isMatchAnswerComplete, MatchQuestionPlayer } from './MatchQuestionPlayer';
 import type { AttemptResult, MathQuestion, Subject, Topic, UserProfile } from '../types';
@@ -211,6 +211,26 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
     return true;
   });
 
+  const trackedTopicBatchRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (
+      (currentUser.role !== 'student' && currentUser.role !== 'parent') ||
+      !activeTopicId ||
+      filteredQuestions.length === 0
+    ) {
+      return;
+    }
+    const batchToTrack = filteredQuestions
+      .filter((q) => !trackedTopicBatchRef.current.has(`${activeTopicId}:${q.id}`))
+      .map((q) => {
+        trackedTopicBatchRef.current.add(`${activeTopicId}:${q.id}`);
+        return { content_type: 'question' as const, content_id: q.id };
+      });
+    if (batchToTrack.length > 0) {
+      trackContentViewsBatch(batchToTrack);
+    }
+  }, [activeTopicId, currentUser.role, filteredQuestions]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -381,7 +401,10 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                       {q.image_url && (
                         <button
                           type="button"
-                          onClick={() => onOpenZoom(q.image_url)}
+                          onClick={() => {
+                            trackContentView('question', q.id);
+                            onOpenZoom(q.image_url);
+                          }}
                           className="relative flex h-56 w-full items-center justify-center border-b border-slate-200 bg-slate-50 p-3 hover:bg-slate-100 overflow-hidden"
                         >
                           <img

@@ -241,3 +241,27 @@ export function connectRealtimeSocket(
     }
   };
 }
+
+export function trackContentView(
+  contentType: 'material' | 'question' | 'quiz',
+  contentId: string,
+): void {
+  if (!authToken || !contentId) return;
+  void apiRequest('/api/views/track', {
+    method: 'POST',
+    body: JSON.stringify({ content_type: contentType, content_id: contentId }),
+    skipRateLimitRetry: true,
+  }).catch(() => {});
+}
+
+export function trackContentViewsBatch(
+  items: Array<{ content_type: 'material' | 'question' | 'quiz'; content_id: string }>,
+): void {
+  if (!authToken || !items || items.length === 0) return;
+  void apiRequest('/api/views/track-batch', {
+    method: 'POST',
+    body: JSON.stringify({ items }),
+    skipRateLimitRetry: true,
+  }).catch(() => {});
+}
+

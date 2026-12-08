@@ -157,6 +157,7 @@ export interface MathQuestion {
   shared_by_owner?: boolean;
   shared_at?: string | null;
   shared_to_teachers?: QuestionShareRecipient[];
+  seen_by?: ContentViewerInfo[];
   created_at: string;
 }
 
@@ -258,6 +259,7 @@ export interface CourseMaterial {
   audio_url?: string;
   audio_name?: string;
   slides?: InteractiveSlide[];
+  seen_by?: ContentViewerInfo[];
   created_at: string;
 }
 
@@ -319,6 +321,7 @@ export interface Quiz {
   anti_cheat_enabled?: boolean;
   max_tab_switches?: number | null;
   questions?: QuizQuestion[];
+  seen_by?: ContentViewerInfo[];
   created_at: string;
 }
 
@@ -418,6 +421,7 @@ export interface DirectMessage {
   body: string;
   attachments?: MessageAttachment[];
   read: boolean;
+  read_at?: string | null;
   created_at: string;
 }
 
@@ -839,4 +843,41 @@ export interface SubscriptionOrder {
   verified_by?: string | null;
 }
 
+export type TrackedContentType = 'material' | 'question' | 'quiz';
 
+export interface ContentViewerInfo {
+  viewer_id: string;
+  viewer_name: string;
+  viewer_role: 'student' | 'parent';
+  first_seen_at: string;
+  last_seen_at: string;
+  view_count: number;
+}
+
+export interface SeenActivityItem {
+  id: string;
+  kind: 'message' | 'material' | 'question' | 'quiz';
+  item_id: string;
+  item_title: string;
+  viewer_id: string;
+  viewer_name: string;
+  viewer_role: 'student' | 'parent';
+  seen_at: string;
+  first_seen_at?: string;
+  view_count?: number;
+  detail?: string;
+}
+
+export interface MessageReceiptItem {
+  id: string;
+  sender_id: string;
+  sender_name: string;
+  recipient_id: string;
+  recipient_name: string;
+  recipient_role: 'student' | 'parent';
+  broadcast_label?: string | null;
+  body_preview: string;
+  read: boolean;
+  read_at?: string | null;
+  created_at: string;
+}
