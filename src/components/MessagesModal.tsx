@@ -36,6 +36,9 @@ import type {
 
 interface ContactItem extends UserProfile {
   unread_count?: number;
+  last_message_at?: string | null;
+  last_message_preview?: string | null;
+  last_message_sender_id?: string | null;
 }
 
 interface MessagesModalProps {
@@ -162,9 +165,17 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
   const loadContacts = useCallback(async () => {
     try {
       const res = await apiRequest<{ contacts: ContactItem[] }>('/api/messages/contacts');
-      setContacts(res.contacts || []);
-      if (!selectedId && res.contacts?.length) {
-        setSelectedId(initialContactId || res.contacts[0].id);
+      const sorted = [...(res.contacts || [])].sort((a, b) => {
+        const aMs = a.last_message_at ? Date.parse(a.last_message_at) || 0 : 0;
+        const bMs = b.last_message_at ? Date.parse(b.last_message_at) || 0 : 0;
+        if (bMs !== aMs) return bMs - aMs;
+        if (a.role === 'owner' && b.role !== 'owner') return -1;
+        if (b.role === 'owner' && a.role !== 'owner') return 1;
+        return a.full_name.localeCompare(b.full_name);
+      });
+      setContacts(sorted);
+      if (!selectedId && sorted.length) {
+        setSelectedId(initialContactId || sorted[0].id);
       }
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -175,7 +186,10 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
     async (otherId: string) => {
       try {
         const res = await apiRequest<{ messages: DirectMessage[] }>(`/api/messages/thread/${otherId}`);
-        setMessages(res.messages || []);
+        const sorted = [...(res.messages || [])].sort(
+          (a, b) => (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0),
+        );
+        setMessages(sorted);
         onUnreadRefresh();
       } catch (err: any) {
         onNotify(err.message, 'error');
@@ -187,7 +201,9 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
   const loadGroups = useCallback(async () => {
     try {
       const res = await apiRequest<{ groups: ChatGroup[] }>('/api/chat-groups');
-      const list = res.groups || [];
+      const list = [...(res.groups || [])].sort(
+        (a, b) => (Date.parse(b.last_message_at || '') || 0) - (Date.parse(a.last_message_at || '') || 0),
+      );
       setGroups(list);
       if (!selectedGroupId && list.length > 0) {
         setSelectedGroupId(list[0].id);
@@ -203,7 +219,10 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
     async (groupId: string) => {
       try {
         const res = await apiRequest<{ messages: GroupMessage[] }>(`/api/chat-groups/${groupId}/messages`);
-        setGroupMessages(res.messages || []);
+        const sorted = [...(res.messages || [])].sort(
+          (a, b) => (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0),
+        );
+        setGroupMessages(sorted);
       } catch (err: any) {
         onNotify(err.message || 'Could not load group chat.', 'error');
       }
@@ -293,7 +312,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
       setBody('');
       setAttachments([]);
       setShowLinkBox(false);
-      await loadThread(selectedId);
+      await Promise.all([loadThread(selectedId), loadContacts()]);
     } catch (err: any) {
       onNotify(err.message, 'error');
     } finally {
@@ -666,35 +685,64 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                           active ? 'bg-teal-600 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'
                         }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex flex-1 items-center gap-2.5 min-w-0">
                           <UserAvatar
                             name={c.full_name}
                             avatarUrl={c.avatar_url}
                             size="sm"
                             online={isOnline}
                           />
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-bold">{c.full_name}</p>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <p className="truncate text-xs font-bold">{c.full_name}</p>
+                              {c.last_message_at && (
+                                <span
+                                  className={`shrink-0 text-[10px] tabular-nums ${
+                                    active ? 'text-teal-100' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {new Date(c.last_message_at).toLocaleTimeString([], {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </span>
+                              )}
+                            </div>
                             <p
                               className={`truncate text-[11px] capitalize ${
                                 active ? 'text-teal-100' : 'text-slate-500'
                               }`}
                             >
-                              {c.role}
-                              {c.year_group ? ` · ${c.year_group}` : c.school_name ? ` · ${c.school_name}` : ''}
+                              {c.role === 'owner' ? 'Platform Owner' : c.role}
+                              {c.year_group
+                                ? ` · ${c.year_group}`
+                                : c.role !== 'owner' && c.school_name
+                                  ? ` · ${c.school_name}`
+                                  : ''}
                             </p>
-                            {statusLabel && (
+                            {c.last_message_preview ? (
                               <p
-                                className={`truncate text-[10px] font-semibold ${
-                                  active
-                                    ? 'text-teal-50'
-                                    : isOnline
-                                      ? 'text-emerald-700'
-                                      : 'text-slate-400'
+                                className={`truncate text-[10px] ${
+                                  active ? 'text-teal-50' : 'text-slate-500'
                                 }`}
                               >
-                                {statusLabel}
+                                {c.last_message_sender_id === currentUser.id ? 'You: ' : ''}
+                                {c.last_message_preview}
                               </p>
+                            ) : (
+                              statusLabel && (
+                                <p
+                                  className={`truncate text-[10px] font-semibold ${
+                                    active
+                                      ? 'text-teal-50'
+                                      : isOnline
+                                        ? 'text-emerald-700'
+                                        : 'text-slate-400'
+                                  }`}
+                                >
+                                  {statusLabel}
+                                </p>
+                              )
                             )}
                           </div>
                         </div>

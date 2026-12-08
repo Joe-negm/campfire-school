@@ -8162,12 +8162,12 @@ async function startServer(): Promise<void> {
   // --- MESSAGES (REAL-TIME) ---
   function canContactUser(actor: StoredUser, target: StoredUser): boolean {
     if (target.id === actor.id) return false;
-    if (actor.role === 'owner') return true;
+    if (actor.role === 'owner' || target.role === 'owner') return true;
     const db = getDb();
     if (!isSameSchool(actor.school_id, target.school_id)) return false;
 
     if (actor.role === 'admin') {
-      return target.role !== 'owner';
+      return true;
     }
     if (actor.role === 'teacher') {
       const accessibleTeachers = getAccessibleTeacherIds(actor);
@@ -8206,12 +8206,52 @@ async function startServer(): Promise<void> {
     const db = getDb();
     const actor = req.authUser!;
     const contacts = db.users
-      .filter((u) => canContactUser(actor, u))
+      .filter((u) => {
+        if (u.id === actor.id) return false;
+        if (canContactUser(actor, u)) return true;
+        return db.messages.some(
+          (m) =>
+            (m.sender_id === actor.id && m.recipient_id === u.id) ||
+            (m.sender_id === u.id && m.recipient_id === actor.id),
+        );
+      })
       .map((u) => {
-        const unreadCount = db.messages.filter(
-          (m) => m.sender_id === u.id && m.recipient_id === actor.id && !m.read,
-        ).length;
-        return { ...toPublicUser(u), unread_count: unreadCount };
+        let unreadCount = 0;
+        let lastMsg: (typeof db.messages)[number] | null = null;
+        let lastMsgMs = -1;
+        for (const m of db.messages) {
+          const isPair =
+            (m.sender_id === actor.id && m.recipient_id === u.id) ||
+            (m.sender_id === u.id && m.recipient_id === actor.id);
+          if (!isPair) continue;
+          if (m.sender_id === u.id && m.recipient_id === actor.id && !m.read) {
+            unreadCount += 1;
+          }
+          const tMs = Date.parse(m.created_at) || 0;
+          if (tMs >= lastMsgMs) {
+            lastMsgMs = tMs;
+            lastMsg = m;
+          }
+        }
+        const preview = lastMsg
+          ? (lastMsg.body || '').trim().slice(0, 70) ||
+            (lastMsg.attachments?.length ? '[Attachment]' : '[Message]')
+          : null;
+        return {
+          ...toPublicUser(u),
+          unread_count: unreadCount,
+          last_message_at: lastMsg?.created_at ?? null,
+          last_message_preview: preview,
+          last_message_sender_id: lastMsg?.sender_id ?? null,
+        };
+      })
+      .sort((a, b) => {
+        const aMs = a.last_message_at ? Date.parse(a.last_message_at) || 0 : 0;
+        const bMs = b.last_message_at ? Date.parse(b.last_message_at) || 0 : 0;
+        if (bMs !== aMs) return bMs - aMs;
+        if (a.role === 'owner' && b.role !== 'owner') return -1;
+        if (b.role === 'owner' && a.role !== 'owner') return 1;
+        return a.full_name.localeCompare(b.full_name);
       });
     res.json({ contacts });
   });
@@ -8248,7 +8288,7 @@ async function startServer(): Promise<void> {
           (m.sender_id === myId && m.recipient_id === otherId) ||
           (m.sender_id === otherId && m.recipient_id === myId),
       )
-      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .sort((a, b) => (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0))
       .map((m) => {
         if (!req.isReadOnlyView && m.recipient_id === myId && !m.read) {
           m.read = true;
@@ -8783,7 +8823,9 @@ async function startServer(): Promise<void> {
     const groups = db.chat_groups
       .filter((g) => canAccessChatGroup(actor, g))
       .map((g) => {
-        const msgs = db.group_messages.filter((m) => m.group_id === g.id);
+        const msgs = db.group_messages
+          .filter((m) => m.group_id === g.id)
+          .sort((a, b) => (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0));
         const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
         return {
           ...g,
@@ -8796,7 +8838,7 @@ async function startServer(): Promise<void> {
           last_message_at: lastMsg?.created_at || g.created_at,
         };
       })
-      .sort((a, b) => (b.last_message_at || '').localeCompare(a.last_message_at || ''));
+      .sort((a, b) => (Date.parse(b.last_message_at || '') || 0) - (Date.parse(a.last_message_at || '') || 0));
     res.json({ groups });
   });
 
@@ -8912,7 +8954,7 @@ async function startServer(): Promise<void> {
     }
     const messages = db.group_messages
       .filter((m) => m.group_id === group.id)
-      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .sort((a, b) => (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0))
       .map((m) => {
         const sender = db.users.find((u) => u.id === m.sender_id);
         return {
