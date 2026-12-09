@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Grid3X3, Headphones, Ruler, Search, Swords, TriangleRight, Trophy, X } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { AntiCheatShield, ProtectedWatermarkOverlay } from './AntiCheatShield';
 import {
   isMatchAnswerComplete,
@@ -32,6 +33,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
   onNotify,
   soloTrigger = 0,
 }) => {
+  const { lang } = useI18n();
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [crosswords, setCrosswords] = useState<CrosswordChallenge[]>([]);
   const [search, setSearch] = useState('');
@@ -257,7 +259,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
         new_score: number;
       }>(`/api/challenges/${activeChallenge.id}/answer`, {
         method: 'POST',
-        body: JSON.stringify({ steal, answer: payloadAnswer }),
+        body: JSON.stringify({ steal, answer: payloadAnswer, language: lang }),
       });
       if (res.is_correct) {
         onNotify(

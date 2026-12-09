@@ -8,6 +8,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import multer from 'multer';
 import {
   checkSemanticAnswerWithAi,
+  containsArabicText,
   generateReportComment,
   generateStudentHint,
   gradeStudentWork,
@@ -4018,7 +4019,10 @@ async function startServer(): Promise<void> {
           lowerName === 'no class' ||
           lowerName === 'none' ||
           lowerName === 'n/a' ||
-          lowerName === '-';
+          lowerName === '-' ||
+          lowerName === 'فصل افتراضي' ||
+          lowerName === 'بدون فصل' ||
+          lowerName === 'غير محدد';
         if (isPlaceholderClass) {
           assignedCls = defaultClassObj;
         } else {
@@ -4048,10 +4052,20 @@ async function startServer(): Promise<void> {
       const resolvedYg = explicitYg || defaultYearGroup || assignedCls?.year_group || assignedCls?.stage || null;
 
       const rawUsername = row.username !== undefined && row.username !== null ? String(row.username).trim() : '';
-      const cleanUsername = rawUsername ? rawUsername.toLowerCase().replace(/[^a-z0-9_.]/g, '') : '';
+      let cleanUsername = rawUsername ? rawUsername.toLowerCase().replace(/[^a-z0-9_.]/g, '') : '';
       const rawPassword = row.password !== undefined && row.password !== null ? String(row.password) : '';
 
-      if ((rawUsername && !rawPassword) || (!rawUsername && rawPassword)) {
+      if (rawPassword && (!rawUsername || (containsArabicText(rawUsername) && cleanUsername.length < 3))) {
+        let candidateIdx = idx + 1;
+        let candidate = `student.${candidateIdx}`;
+        while (seenUsernames.has(candidate)) {
+          candidateIdx += 1;
+          candidate = `student.${candidateIdx}.${Math.floor(100 + Math.random() * 900)}`;
+        }
+        cleanUsername = candidate;
+      }
+
+      if ((rawUsername && !rawPassword)) {
         res.status(400).json({
           error: `${rowLabel} (${fullName}): Provide both username and password, or leave both blank to add them afterwards.`,
         });
@@ -4061,7 +4075,7 @@ async function startServer(): Promise<void> {
       let finalUsername: string | undefined;
       let salt = '';
       let hash = '';
-      if (rawUsername && rawPassword) {
+      if (cleanUsername && rawPassword) {
         if (cleanUsername.length < 3) {
           res.status(400).json({
             error: `${rowLabel} (${fullName}): Username must be at least 3 letters/numbers.`,
@@ -6259,6 +6273,13 @@ async function startServer(): Promise<void> {
 
       const shouldRunAiCheck = answerMode === 'explanation' || !(subNum !== null && allExpectedNumeric);
       if (shouldRunAiCheck) {
+        const reqLang: 'ar' | 'en' | undefined =
+          req.body?.language === 'ar' ||
+          String(req.headers['accept-language'] || '').toLowerCase().startsWith('ar')
+            ? 'ar'
+            : req.body?.language === 'en'
+              ? 'en'
+              : undefined;
         const aiResult = await checkSemanticAnswerWithAi({
           questionTitle: question.title,
           subjectName: subject?.name,
@@ -6266,6 +6287,7 @@ async function startServer(): Promise<void> {
           answerMode,
           answerGroups: question.answer_groups,
           submittedRaw: answer,
+          language: reqLang,
         });
         isCorrect = aiResult.equivalent;
         aiFeedback = aiResult.feedback;
@@ -6274,13 +6296,20 @@ async function startServer(): Promise<void> {
     }
 
     if (answerMode === 'explanation' && aiUnavailable && !isCorrect) {
+      const isArabicErr =
+        req.body?.language === 'ar' ||
+        containsArabicText(question.title) ||
+        containsArabicText(answer) ||
+        containsArabicText(subject?.name);
       res.json({
         is_correct: false,
         points_awarded: 0,
         new_score: actor.score,
         questions_solved: actor.questions_solved,
         ai_unavailable: true,
-        ai_feedback: 'AI meaning check could not connect right now — please wait 15 seconds and try again.',
+        ai_feedback: isArabicErr
+          ? 'تعذر الاتصال بخدمة التحقق بالذكاء الاصطناعي الآن — يرجى الانتظار ١٥ ثانية والمحاولة مرة أخرى.'
+          : 'AI meaning check could not connect right now — please wait 15 seconds and try again.',
       });
       return;
     }
@@ -7479,12 +7508,20 @@ async function startServer(): Promise<void> {
             const subNum = parseNumericOrWordValue(submitted);
             const allExpectedNum = groups[0].values.every((v) => parseNumericOrWordValue(v) !== null);
             if (!(subNum !== null && allExpectedNum)) {
+              const reqLang: 'ar' | 'en' | undefined =
+                req.body?.language === 'ar' ||
+                String(req.headers['accept-language'] || '').toLowerCase().startsWith('ar')
+                  ? 'ar'
+                  : req.body?.language === 'en'
+                    ? 'en'
+                    : undefined;
               const aiRes = await checkSemanticAnswerWithAi({
                 questionTitle: qq.prompt,
                 subjectName: quizSubject?.name,
                 answerMode: 'short',
                 answerGroups: groups,
                 submittedRaw: submitted,
+                language: reqLang,
               });
               isCorrect = aiRes.equivalent;
               aiFeedback = aiRes.feedback;
@@ -7492,16 +7529,31 @@ async function startServer(): Promise<void> {
           }
           pointsAwarded = isCorrect ? qq.points : 0;
         } else {
+          const reqLang: 'ar' | 'en' | undefined =
+            req.body?.language === 'ar' ||
+            String(req.headers['accept-language'] || '').toLowerCase().startsWith('ar')
+              ? 'ar'
+              : req.body?.language === 'en'
+                ? 'en'
+                : undefined;
           const aiRes = await checkSemanticAnswerWithAi({
             questionTitle: qq.prompt,
             subjectName: quizSubject?.name,
             answerMode: 'explanation',
             answerGroups: [{ values: [qq.correct_answer] }],
             submittedRaw: submitted,
+            language: reqLang,
           });
           isCorrect = aiRes.equivalent;
+          const isArExplanation =
+            reqLang === 'ar' ||
+            containsArabicText(qq.prompt) ||
+            containsArabicText(submitted) ||
+            containsArabicText(quizSubject?.name);
           aiFeedback = aiRes.unavailable
-            ? 'AI meaning check was busy — your teacher can review this explanation.'
+            ? isArExplanation
+              ? 'خدمة التحقق بالذكاء الاصطناعي مشغولة الآن — يمكن لمعلمك مراجعة الإجابة.'
+              : 'AI meaning check was busy — your teacher can review this explanation.'
             : aiRes.feedback;
           pointsAwarded = isCorrect ? qq.points : 0;
         }
@@ -8007,6 +8059,13 @@ async function startServer(): Promise<void> {
       }
       const topic = db.topics.find((t) => t.id === q.topic_id);
       const subject = db.subjects.find((s) => s.id === topic?.subject_id);
+      const reqLang: 'ar' | 'en' | undefined =
+        req.body?.language === 'ar' ||
+        String(req.headers['accept-language'] || '').toLowerCase().startsWith('ar')
+          ? 'ar'
+          : req.body?.language === 'en'
+            ? 'en'
+            : undefined;
       const result = await generateStudentHint({
         questionTitle: q.title,
         stage: q.stage,
@@ -8015,6 +8074,7 @@ async function startServer(): Promise<void> {
         slotPrompts: extractSlotPrompts(q.answer_groups),
         studentAttempt: req.body?.student_attempt ? String(req.body.student_attempt) : undefined,
         hintLevel: Math.max(1, Math.min(3, Number(req.body?.hint_level) || 1)),
+        language: reqLang,
       });
       res.json(result);
     } catch (err: any) {
@@ -8049,6 +8109,13 @@ async function startServer(): Promise<void> {
           ? q.match_pairs.map((p) => `${p.left} -> ${p.right}`)
           : q.answer_groups.map((g) => g.values[0]).filter(Boolean)
         : undefined;
+      const reqLang: 'ar' | 'en' | undefined =
+        req.body?.language === 'ar' ||
+        String(req.headers['accept-language'] || '').toLowerCase().startsWith('ar')
+          ? 'ar'
+          : req.body?.language === 'en'
+            ? 'en'
+            : undefined;
       const result = await gradeStudentWork({
         questionTitle: String(req.body?.title || q?.title || 'Subject Assessment'),
         stage: String(req.body?.stage || q?.stage || 'Primary & Lower Secondary'),
@@ -8057,6 +8124,7 @@ async function startServer(): Promise<void> {
         studentWork,
         maxScore: Math.max(1, Math.min(100, Number(req.body?.max_score) || q?.points || 10)),
         rubric: req.body?.rubric ? String(req.body.rubric) : undefined,
+        language: reqLang,
       });
       res.json(result);
     } catch (err: any) {
@@ -8090,6 +8158,13 @@ async function startServer(): Promise<void> {
         .filter((t) => t.attempts >= 2 && t.correct / t.attempts < 0.6)
         .map((t) => t.name);
 
+      const reqLang: 'ar' | 'en' | undefined =
+        req.body?.language === 'ar' ||
+        String(req.headers['accept-language'] || '').toLowerCase().startsWith('ar')
+          ? 'ar'
+          : req.body?.language === 'en'
+            ? 'en'
+            : undefined;
       const comment = await generateReportComment({
         studentName: student.full_name,
         schoolName: student.school_name,
@@ -8109,6 +8184,7 @@ async function startServer(): Promise<void> {
           category: n.category,
           note: n.note,
         })),
+        language: reqLang,
       });
       res.json(comment);
     } catch (err: any) {
@@ -9293,6 +9369,13 @@ async function startServer(): Promise<void> {
       if (q.answer_mode === 'explanation' || !(subNum !== null && allExpectedNumeric)) {
         const topic = db.topics.find((t) => t.id === q.topic_id);
         const subject = topic ? db.subjects.find((s) => s.id === topic.subject_id) : null;
+        const reqLang: 'ar' | 'en' | undefined =
+          req.body?.language === 'ar' ||
+          String(req.headers['accept-language'] || '').toLowerCase().startsWith('ar')
+            ? 'ar'
+            : req.body?.language === 'en'
+              ? 'en'
+              : undefined;
         const aiResult = await checkSemanticAnswerWithAi({
           questionTitle: q.title,
           subjectName: subject?.name,
@@ -9300,6 +9383,7 @@ async function startServer(): Promise<void> {
           answerMode: q.answer_mode || 'short',
           answerGroups: q.answer_groups,
           submittedRaw: answer,
+          language: reqLang,
         });
         ok = aiResult.equivalent;
       }
@@ -10978,11 +11062,21 @@ async function startServer(): Promise<void> {
           skippedNoParent.push({ student_id: student.id, student_name: student.full_name });
         } else if (record.last_notified_signature !== signature || Boolean(rawEntry?.force_notify)) {
           const subjectPart = subjectName ? ` (${subjectName})` : '';
-          const notePart = nextNote ? ` Note: ${nextNote}` : '';
-          const msgBody =
-            status === 'missing_pages'
-              ? `Homework Notice for ${student.full_name}: For "${hw.title}"${subjectPart} (Due ${hw.due_date}), your child did not solve page(s): ${effectiveMissingPages}.${notePart}`
-              : `Homework Notice for ${student.full_name}: Your child did not complete "${hw.title}"${subjectPart} (Due ${hw.due_date}). Unsolved page(s): ${effectiveMissingPages}.${notePart}`;
+          const notePartEn = nextNote ? ` Note: ${nextNote}` : '';
+          const notePartAr = nextNote ? ` ملاحظة: ${nextNote}` : '';
+          const isArNotice =
+            req.body?.language === 'ar' ||
+            containsArabicText(hw.title) ||
+            containsArabicText(student.full_name) ||
+            containsArabicText(subjectName) ||
+            containsArabicText(effectiveMissingPages);
+          const msgBody = isArNotice
+            ? status === 'missing_pages'
+              ? `إشعار واجب منزلي للطالب/ة ${student.full_name}: في واجب "${hw.title}"${subjectPart} (موعد التسليم ${hw.due_date})، لم يحل الطالب الصفحات التالية: ${effectiveMissingPages}.${notePartAr}`
+              : `إشعار واجب منزلي للطالب/ة ${student.full_name}: لم يقم الطالب بحل واجب "${hw.title}"${subjectPart} (موعد التسليم ${hw.due_date}). الصفحات غير المحلولة: ${effectiveMissingPages}.${notePartAr}`
+            : status === 'missing_pages'
+              ? `Homework Notice for ${student.full_name}: For "${hw.title}"${subjectPart} (Due ${hw.due_date}), your child did not solve page(s): ${effectiveMissingPages}.${notePartEn}`
+              : `Homework Notice for ${student.full_name}: Your child did not complete "${hw.title}"${subjectPart} (Due ${hw.due_date}). Unsolved page(s): ${effectiveMissingPages}.${notePartEn}`;
 
           const notifiedIds: string[] = [];
           for (const parent of linkedParents) {
@@ -10990,7 +11084,7 @@ async function startServer(): Promise<void> {
               id: `msg-${crypto.randomUUID()}`,
               sender_id: actor.id,
               recipient_id: parent.id,
-              broadcast_label: 'Homework Alert',
+              broadcast_label: isArNotice ? 'تنبيه الواجب' : 'Homework Alert',
               body: msgBody,
               read: false,
               read_at: null,

@@ -20,6 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { apiRequest, trackContentView, uploadFile } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { getAccessibleSubjectIds } from '../lib/hierarchy';
 import {
   AntiCheatShield,
@@ -182,6 +183,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   onOpenZoom,
   onNotify,
 }) => {
+  const { lang, t } = useI18n();
   const canAddQuiz = !readOnly || addOnly;
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [submissions, setSubmissions] = useState<QuizSubmission[]>([]);
@@ -238,6 +240,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
           method: 'POST',
           body: JSON.stringify({
             answers: studentAnswersRef.current,
+            language: lang,
             ...(autoLockReason ? { auto_locked: true, auto_lock_reason: autoLockReason } : {}),
           }),
         });
@@ -334,7 +337,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
     return subjects.some(
       (s) =>
         accessibleIds.has(s.id) &&
-        (s.id === 'sub-english' || /\b(?:english|esl|ela|literacy|listening|phonics)\b/i.test(s.name)),
+        (s.id === 'sub-english' ||
+          s.id === 'sub-arabic' ||
+          /\b(?:english|esl|ela|literacy|listening|phonics|arabic)\b|عرب/i.test(s.name)),
     );
   }, [currentUser, departments, isLeader, subjects, users]);
 
@@ -510,15 +515,17 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                Exit
+                {t('exit', 'Exit')}
               </button>
               <div className="min-w-0">
-                <h2 className="truncate text-base font-bold text-slate-900">{activeTakeQuiz.title}</h2>
+                <h2 dir="auto" className="truncate text-base font-bold text-slate-900">{activeTakeQuiz.title}</h2>
                 <p className="text-xs text-slate-500 tabular-nums">
-                  {answeredCount} of {qList.length} answered · Total {activeTakeQuiz.max_mark} pts
+                  {lang === 'ar'
+                    ? `تمت الإجابة على ${answeredCount} من ${qList.length} · الإجمالي ${activeTakeQuiz.max_mark} ${t('pts', 'pts')}`
+                    : `${answeredCount} of ${qList.length} answered · Total ${activeTakeQuiz.max_mark} pts`}
                   {isProtected && focusMonitor.counts.totalFlags > 0 && (
-                    <span className="ml-2 font-bold text-rose-600">
-                      · {focusMonitor.counts.totalFlags} integrity flag{focusMonitor.counts.totalFlags === 1 ? '' : 's'}
+                    <span className="ms-2 font-bold text-rose-600">
+                      · {focusMonitor.counts.totalFlags} {lang === 'ar' ? 'تنبيه نزاهة' : `integrity flag${focusMonitor.counts.totalFlags === 1 ? '' : 's'}`}
                     </span>
                   )}
                 </p>
@@ -544,13 +551,17 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
             studentWatermark={watermarkLabel}
             badgeLabel={
               activeTakeQuiz.max_tab_switches
-                ? `Exam Lock Active — Copy/paste disabled · Auto-submits after ${activeTakeQuiz.max_tab_switches} tab switches`
-                : 'Exam Lock Active — Copy, right-click, print, tab-switch & external paste monitored'
+                ? lang === 'ar'
+                  ? `قفل الاختبار مفعل — النسخ واللصق معطل · يتم التسليم تلقائياً بعد ${activeTakeQuiz.max_tab_switches} تبديلات`
+                  : `Exam Lock Active — Copy/paste disabled · Auto-submits after ${activeTakeQuiz.max_tab_switches} tab switches`
+                : lang === 'ar'
+                  ? 'قفل الاختبار مفعل — النسخ واللصق وتبديل النوافذ مراقب'
+                  : 'Exam Lock Active — Copy, right-click, print, tab-switch & external paste monitored'
             }
             onViolation={focusMonitor.recordViolation}
           >
           {activeTakeQuiz.description && (
-            <div className="rounded-xl border border-teal-200 bg-teal-50/50 px-4 py-3 text-sm text-teal-950">
+            <div dir="auto" className="rounded-xl border border-teal-200 bg-teal-50/50 px-4 py-3 text-sm text-teal-950">
               {activeTakeQuiz.description}
             </div>
           )}
@@ -562,21 +573,21 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                 <div key={qq.id} className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                     <span className="font-bold text-slate-700">
-                      Question {idx + 1} of {qList.length}
+                      {lang === 'ar' ? `السؤال ${idx + 1} من ${qList.length}` : `Question ${idx + 1} of ${qList.length}`}
                     </span>
                     <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
                       {qq.answer_mode === 'match'
-                        ? 'Match Pairs'
+                        ? lang === 'ar' ? 'توصيل أزواج' : 'Match Pairs'
                         : qq.answer_mode === 'mcq'
-                          ? 'Multiple Choice'
+                          ? lang === 'ar' ? 'اختيار من متعدد' : 'Multiple Choice'
                           : qq.answer_mode === 'explanation'
-                            ? 'Explanation (AI Meaning Check)'
-                            : 'Short Answer'}{' '}
-                      · {qq.points} pts
+                            ? lang === 'ar' ? 'إجابة مقالية (تقييم المعنى بالذكاء الاصطناعي)' : 'Explanation (AI Meaning Check)'
+                            : lang === 'ar' ? 'إجابة قصيرة' : 'Short Answer'}{' '}
+                      · {qq.points} {t('pts', 'pts')}
                     </span>
                   </div>
 
-                  <p className="whitespace-pre-line text-base font-bold text-slate-900">
+                  <p dir="auto" className="whitespace-pre-line text-base font-bold text-slate-900">
                     <MathFormattedText text={qq.prompt} />
                   </p>
 
@@ -633,7 +644,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                             onClick={() =>
                               setStudentAnswers((prev) => ({ ...prev, [qq.id]: opt }))
                             }
-                            className={`w-full flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left text-sm transition cursor-pointer ${
+                            className={`w-full flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-start text-sm transition cursor-pointer ${
                               selected
                                 ? 'border-blue-600 bg-blue-50 font-semibold text-blue-950'
                                 : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
@@ -648,7 +659,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                             >
                               {String.fromCharCode(65 + oIdx)}
                             </span>
-                            <span>
+                            <span dir="auto">
                               <MathFormattedText text={opt} />
                             </span>
                           </button>
@@ -658,16 +669,19 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   ) : qq.answer_mode === 'explanation' ? (
                     <div className="space-y-1 pt-1">
                       <p className="text-xs font-medium text-teal-800">
-                        Write in your own words — AI checks that your meaning matches.
+                        {lang === 'ar'
+                          ? 'اكتب بأسلوبك — يتحقق الذكاء الاصطناعي من صحة المعنى.'
+                          : 'Write in your own words — AI checks that your meaning matches.'}
                       </p>
                       <textarea
                         rows={3}
+                        dir="auto"
                         disabled={submittingQuiz}
                         value={currentAns}
                         onChange={(e) =>
                           setStudentAnswers((prev) => ({ ...prev, [qq.id]: e.target.value }))
                         }
-                        placeholder="Type your explanation…"
+                        placeholder={lang === 'ar' ? 'اكتب إجابتك أو شرحك هنا…' : 'Type your explanation…'}
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                       />
                     </div>
@@ -675,12 +689,13 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     <div>
                       <input
                         type="text"
+                        dir="auto"
                         disabled={submittingQuiz}
                         value={currentAns}
                         onChange={(e) =>
                           setStudentAnswers((prev) => ({ ...prev, [qq.id]: e.target.value }))
                         }
-                        placeholder="Type your answer…"
+                        placeholder={t('type_answer_placeholder', 'Type your answer…')}
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                       />
                       {(isMathQuiz ||
@@ -706,20 +721,24 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
             <p className="text-xs text-slate-600">
               {answeredCount < qList.length
-                ? `${qList.length - answeredCount} question(s) still unanswered.`
-                : 'All questions answered — ready to submit!'}
+                ? lang === 'ar'
+                  ? `متبقٍ ${qList.length - answeredCount} سؤال لم تتم الإجابة عنه.`
+                  : `${qList.length - answeredCount} question(s) still unanswered.`
+                : lang === 'ar'
+                  ? 'تمت الإجابة عن جميع الأسئلة — جاهز للتسليم!'
+                  : 'All questions answered — ready to submit!'}
             </p>
             {confirmBlankSubmit ? (
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-amber-800">
-                  Submit with unanswered questions?
+                  {lang === 'ar' ? 'هل تريد التسليم مع وجود أسئلة فارغة؟' : 'Submit with unanswered questions?'}
                 </span>
                 <button
                   type="button"
                   onClick={() => setConfirmBlankSubmit(false)}
                   className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
                 >
-                  Keep Checking
+                  {lang === 'ar' ? 'متابعة المراجعة' : 'Keep Checking'}
                 </button>
                 <button
                   type="button"
@@ -727,7 +746,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   onClick={() => submitStudentQuiz(activeTakeQuiz)}
                   className="rounded-lg bg-blue-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
                 >
-                  {submittingQuiz ? 'Grading…' : 'Submit Anyway'}
+                  {submittingQuiz ? t('ai_grading', 'Grading…') : lang === 'ar' ? 'تسليم على كل حال' : 'Submit Anyway'}
                 </button>
               </div>
             ) : (
@@ -744,7 +763,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
               >
                 <Send className="h-4 w-4" />
-                {submittingQuiz ? 'Grading Quiz…' : 'Submit Quiz'}
+                {submittingQuiz
+                  ? t('ai_grading', 'Grading Quiz…')
+                  : lang === 'ar' ? 'تسليم الاختبار' : 'Submit Quiz'}
               </button>
             )}
           </div>

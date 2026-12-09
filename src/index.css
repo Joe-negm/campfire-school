@@ -2,8 +2,8 @@
 
 @layer base {
   :root {
-    --font-display: 'Outfit', system-ui, sans-serif;
-    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-display: 'Outfit', 'Cairo', 'Noto Sans Arabic', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', 'Cairo', 'Noto Sans Arabic', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   }
 
@@ -18,6 +18,14 @@
     overflow-x: clip;
   }
 
+  [dir="rtl"] h1,
+  [dir="rtl"] h2,
+  [dir="rtl"] h3,
+  [dir="rtl"] h4,
+  [dir="rtl"] .font-display {
+    letter-spacing: 0;
+  }
+
   .grid > * {
     min-width: 0;
   }
@@ -29,6 +37,11 @@
   .font-mono-num {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+  }
+
+  .math-ltr {
+    direction: ltr;
+    unicode-bidi: isolate;
   }
 }
 

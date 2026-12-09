@@ -50,13 +50,29 @@ function getNvidiaKeys(): string[] {
   );
 }
 
-function getNvidiaModels(): string[] {
+function getNvidiaModels(preferArabic = false): string[] {
   const custom = [process.env.NVIDIA_MODEL || '', process.env.NVIDIA_FALLBACK_MODELS || '']
     .join(',')
     .split(/[\n,;]+/)
     .map((m) => m.trim())
     .filter(Boolean);
-  return Array.from(new Set([...custom, ...DEFAULT_NVIDIA_MODELS]));
+  const defaults = preferArabic
+    ? ['qwen/qwen2.5-72b-instruct', 'meta/llama-3.3-70b-instruct', 'meta/llama-3.1-8b-instruct']
+    : DEFAULT_NVIDIA_MODELS;
+  return Array.from(new Set([...custom, ...defaults]));
+}
+
+export function containsArabicText(text?: string | null): boolean {
+  return Boolean(text && /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text));
+}
+
+export function resolveAiLanguage(
+  preferredLanguage?: string,
+  ...samples: Array<string | undefined | null>
+): 'ar' | 'en' {
+  if (preferredLanguage === 'ar') return 'ar';
+  if (samples.some((s) => containsArabicText(s))) return 'ar';
+  return 'en';
 }
 
 export function hasAnyAiProviderConfigured(): boolean {
@@ -113,8 +129,12 @@ function isTransientHighDemandError(err: unknown): boolean {
   );
 }
 
-function formatAiError(err: unknown): Error {
-  const raw = String((err as any)?.message || err || 'AI service temporarily unavailable.');
+function formatAiError(err: unknown, lang: 'ar' | 'en' = 'en'): Error {
+  const raw = String(
+    (err as any)?.message ||
+      err ||
+      (lang === 'ar' ? 'خدمة الذكاء الاصطناعي غير متاحة مؤقتاً.' : 'AI service temporarily unavailable.'),
+  );
   let extracted = raw;
   try {
     const parsed = JSON.parse(raw);
@@ -134,7 +154,11 @@ function formatAiError(err: unknown): Error {
     lower.includes('overloaded') ||
     lower.includes('timed out')
   ) {
-    return new Error('AI services are temporarily busy right now. Please wait 15 seconds and click again.');
+    return new Error(
+      lang === 'ar'
+        ? 'خدمات الذكاء الاصطناعي مشغولة مؤقتاً الآن. يرجى الانتظار ١٥ ثانية والمحاولة مرة أخرى.'
+        : 'AI services are temporarily busy right now. Please wait 15 seconds and click again.',
+    );
   }
   return new Error(extracted);
 }
@@ -166,12 +190,13 @@ async function generateJsonWithNvidia(
   prompt: string,
   systemInstruction: string,
   jsonSchemaInstruction: string,
+  lang: 'ar' | 'en' = 'en',
 ): Promise<string> {
   const nvidiaKeys = getNvidiaKeys();
   if (nvidiaKeys.length === 0) {
     throw new Error('NVIDIA AI key not configured');
   }
-  const models = getNvidiaModels();
+  const models = getNvidiaModels(lang === 'ar');
   let lastErr: unknown = null;
 
   for (let keyIdx = 0; keyIdx < nvidiaKeys.length; keyIdx++) {
@@ -253,7 +278,9 @@ async function generateJsonMultiProvider(opts: {
   geminiConfig: Record<string, unknown>;
   nvidiaSchemaDescription: string;
   preferFastFlashFirst?: boolean;
+  language?: 'ar' | 'en';
 }): Promise<string> {
+  const lang = opts.language || 'en';
   const geminiKeys = getGeminiKeys();
   const nvidiaKeys = getNvidiaKeys();
 
@@ -319,13 +346,21 @@ async function generateJsonMultiProvider(opts: {
   // 2. Backup tier: NVIDIA NIM Free API Tier
   if (nvidiaKeys.length > 0) {
     try {
-      return await generateJsonWithNvidia(opts.prompt, opts.systemInstruction, opts.nvidiaSchemaDescription);
+      return await generateJsonWithNvidia(
+        opts.prompt,
+        opts.systemInstruction,
+        opts.nvidiaSchemaDescription,
+        lang,
+      );
     } catch (nvidiaErr) {
       lastErr = nvidiaErr;
     }
   }
 
-  throw formatAiError(lastErr || new Error('AI service is temporarily unavailable.'));
+  throw formatAiError(
+    lastErr || new Error(lang === 'ar' ? 'خدمة الذكاء الاصطناعي غير متاحة مؤقتاً.' : 'AI service is temporarily unavailable.'),
+    lang,
+  );
 }
 
 export interface HintRequest {
@@ -336,11 +371,24 @@ export interface HintRequest {
   slotPrompts?: string[];
   studentAttempt?: string;
   hintLevel: number;
+  language?: 'ar' | 'en';
 }
 
 export async function generateStudentHint(req: HintRequest): Promise<{ hint: string; encouragement: string }> {
+  const lang = resolveAiLanguage(
+    req.language,
+    req.questionTitle,
+    req.subjectName,
+    req.topicName,
+    req.studentAttempt,
+    ...(req.slotPrompts || []),
+  );
   if (!hasAnyAiProviderConfigured()) {
-    throw new Error('Gemini or NVIDIA AI API key is not configured in Settings > Secrets.');
+    throw new Error(
+      lang === 'ar'
+        ? 'مفتاح Gemini أو NVIDIA AI غير مضبوط في الإعدادات (Settings > Secrets).'
+        : 'Gemini or NVIDIA AI API key is not configured in Settings > Secrets.',
+    );
   }
 
   const levelGuidance =
@@ -355,6 +403,11 @@ export async function generateStudentHint(req: HintRequest): Promise<{ hint: str
       ? `Sub-questions / Slots:\n${req.slotPrompts.map((p, idx) => `Slot ${idx + 1}: ${p || '(no specific sub-question)'}`).join('\n')}`
       : null;
 
+  const langGuidance =
+    lang === 'ar'
+      ? 'Response Language: Write BOTH "hint" and "encouragement" strictly in clear, warm, age-appropriate Modern Standard Arabic (العربية الفصحى المبسطة). Keep JSON keys in English.'
+      : 'Response Language: English.';
+
   const prompt = [
     `Subject: ${req.subjectName || 'School Subject'}`,
     `Topic: ${req.topicName}`,
@@ -364,16 +417,20 @@ export async function generateStudentHint(req: HintRequest): Promise<{ hint: str
     req.studentAttempt ? `Student's recent attempt: ${req.studentAttempt}` : 'Student has not submitted an attempt yet.',
     `Hint Level: ${req.hintLevel} of 3`,
     levelGuidance,
+    langGuidance,
   ]
     .filter(Boolean)
     .join('\n');
 
   const systemInstruction =
-    'You are a warm, cheerful, encouraging tutor for Primary and Lower Secondary students (ages 6-14) across Mathematics, Science, English, Computing, and other school subjects. Keep explanations concise (2-3 sentences), crystal clear, and positive. Never reveal the final answer directly.';
+    lang === 'ar'
+      ? 'أنت معلّم ودود ومشجّع لطلاب المراحل الابتدائية والإعدادية (من 6 إلى 14 سنة) في اللغة العربية والرياضيات والعلوم واللغات والحاسب. قدّم تلميحاً موجزاً وواضحاً (جملتين إلى 3 جمل) بالعربية الفصحى المبسطة دون كشف الإجابة النهائية مباشرة. التزم بمفاتيح JSON الإنجليزية فقط بينما تكون النصوص كلها بالعربية.'
+      : 'You are a warm, cheerful, encouraging tutor for Primary and Lower Secondary students (ages 6-14) across Mathematics, Science, English, Arabic, Computing, and other school subjects. Keep explanations concise (2-3 sentences), crystal clear, and positive. Never reveal the final answer directly.';
 
   const rawText = await generateJsonMultiProvider({
     prompt,
     systemInstruction,
+    language: lang,
     geminiConfig: {
       systemInstruction,
       responseMimeType: 'application/json',
@@ -382,11 +439,17 @@ export async function generateStudentHint(req: HintRequest): Promise<{ hint: str
         properties: {
           hint: {
             type: Type.STRING,
-            description: 'The clear, encouraging subject hint tailored to the student stage.',
+            description:
+              lang === 'ar'
+                ? 'تلميح واضح ومشجع باللغة العربية المبسطة يناسب المرحلة الدراسية.'
+                : 'The clear, encouraging subject hint tailored to the student stage.',
           },
           encouragement: {
             type: Type.STRING,
-            description: 'A short cheerful motivational phrase (under 10 words).',
+            description:
+              lang === 'ar'
+                ? 'عبارة تشجيعية قصيرة ومبهجة بالعربية (أقل من 10 كلمات).'
+                : 'A short cheerful motivational phrase (under 10 words).',
           },
         },
         required: ['hint', 'encouragement'],
@@ -397,8 +460,16 @@ export async function generateStudentHint(req: HintRequest): Promise<{ hint: str
 
   const parsed = safeParseAiJson<{ hint?: string; encouragement?: string }>(rawText);
   return {
-    hint: String(parsed.hint || 'Try breaking the problem down step by step and double-check your units.'),
-    encouragement: String(parsed.encouragement || 'You are doing great, keep thinking it through!'),
+    hint: String(
+      parsed.hint ||
+        (lang === 'ar'
+          ? 'حاول تقسيم المسألة إلى خطوات بسيطة وتأكد من الوحدات والأرقام المستخدمة.'
+          : 'Try breaking the problem down step by step and double-check your units.'),
+    ),
+    encouragement: String(
+      parsed.encouragement ||
+        (lang === 'ar' ? 'أحسنت المحاولة! استمر في التفكير!' : 'You are doing great, keep thinking it through!'),
+    ),
   };
 }
 
@@ -410,6 +481,7 @@ export interface GradeWorkRequest {
   studentWork: string;
   maxScore: number;
   rubric?: string;
+  language?: 'ar' | 'en';
 }
 
 export interface GradeWorkResult {
@@ -422,8 +494,20 @@ export interface GradeWorkResult {
 }
 
 export async function gradeStudentWork(req: GradeWorkRequest): Promise<GradeWorkResult> {
+  const lang = resolveAiLanguage(
+    req.language,
+    req.questionTitle,
+    req.subjectName,
+    req.studentWork,
+    req.rubric,
+    ...(req.expectedAnswers || []),
+  );
   if (!hasAnyAiProviderConfigured()) {
-    throw new Error('Gemini or NVIDIA AI API key is not configured in Settings > Secrets.');
+    throw new Error(
+      lang === 'ar'
+        ? 'مفتاح Gemini أو NVIDIA AI غير مضبوط في الإعدادات (Settings > Secrets).'
+        : 'Gemini or NVIDIA AI API key is not configured in Settings > Secrets.',
+    );
   }
 
   const prompt = [
@@ -433,16 +517,22 @@ export async function gradeStudentWork(req: GradeWorkRequest): Promise<GradeWork
     req.rubric ? `Teacher Rubric: ${req.rubric}` : '',
     `Maximum Score: ${req.maxScore}`,
     `Student Response / Workings:\n${req.studentWork}`,
+    lang === 'ar'
+      ? 'Response Language: Write feedback, strengths, and nextStep strictly in clear Modern Standard Arabic (العربية الفصحى المبسطة). Keep JSON keys in English.'
+      : 'Response Language: English.',
   ]
     .filter(Boolean)
     .join('\n\n');
 
   const systemInstruction =
-    'You are a supportive, fair school teacher grading student workings, reasoning, and written explanations across subjects. Award fair partial credit when the reasoning or method is sound even if a small slip occurred. Keep feedback warm, constructive, and easy for students and parents to understand.';
+    lang === 'ar'
+      ? 'أنت معلم مدرسة متعاون وعادل تقيّم خطوات الحل والإجابات الكتابية باللغة العربية أو غيرها من المواد. امنح درجات جزئية عادلة إذا كانت طريقة الحل صحيحة حتى مع خطأ بسيط. اكتب جميع حقول التقييم (feedback, strengths, nextStep) بلغة عربية واضحة ومشجعة للطلاب وأولياء الأمور، مع الإبقاء على أسماء مفاتيح JSON بالإنجليزية.'
+      : 'You are a supportive, fair school teacher grading student workings, reasoning, and written explanations across subjects. Award fair partial credit when the reasoning or method is sound even if a small slip occurred. Keep feedback warm, constructive, and easy for students and parents to understand.';
 
   const rawText = await generateJsonMultiProvider({
     prompt,
     systemInstruction,
+    language: lang,
     geminiConfig: {
       systemInstruction,
       responseMimeType: 'application/json',
@@ -452,9 +542,22 @@ export async function gradeStudentWork(req: GradeWorkRequest): Promise<GradeWork
           score: { type: Type.NUMBER, description: 'Numeric score awarded between 0 and maxScore.' },
           maxScore: { type: Type.NUMBER, description: 'Maximum possible score.' },
           isCorrect: { type: Type.BOOLEAN, description: 'True if the student achieved full or passing mastery.' },
-          feedback: { type: Type.STRING, description: 'Warm 2-3 sentence overall feedback on the workings.' },
-          strengths: { type: Type.STRING, description: 'What the student did well.' },
-          nextStep: { type: Type.STRING, description: 'One concrete next step to improve or consolidate.' },
+          feedback: {
+            type: Type.STRING,
+            description:
+              lang === 'ar'
+                ? 'تقييم إجمالي دافئ من جملتين إلى 3 جمل بالعربية.'
+                : 'Warm 2-3 sentence overall feedback on the workings.',
+          },
+          strengths: {
+            type: Type.STRING,
+            description: lang === 'ar' ? 'ما أحسن الطالب فعله بالعربية.' : 'What the student did well.',
+          },
+          nextStep: {
+            type: Type.STRING,
+            description:
+              lang === 'ar' ? 'خطوة عملية واحدة للتحسن بالعربية.' : 'One concrete next step to improve or consolidate.',
+          },
         },
         required: ['score', 'maxScore', 'isCorrect', 'feedback', 'strengths', 'nextStep'],
       },
@@ -477,9 +580,18 @@ export async function gradeStudentWork(req: GradeWorkRequest): Promise<GradeWork
     score: clampedScore,
     maxScore: req.maxScore,
     isCorrect: Boolean(parsed.isCorrect),
-    feedback: String(parsed.feedback || 'Nice effort showing your reasoning.'),
-    strengths: String(parsed.strengths || 'Clear attempt at explaining your steps.'),
-    nextStep: String(parsed.nextStep || 'Check every arithmetic step carefully.'),
+    feedback: String(
+      parsed.feedback ||
+        (lang === 'ar' ? 'مجهود جميل في عرض خطوات الحل.' : 'Nice effort showing your reasoning.'),
+    ),
+    strengths: String(
+      parsed.strengths ||
+        (lang === 'ar' ? 'محاولة واضحة ومرتبة لشرح طريقة التفكير.' : 'Clear attempt at explaining your steps.'),
+    ),
+    nextStep: String(
+      parsed.nextStep ||
+        (lang === 'ar' ? 'راجع كل خطوة بعناية للتأكد من الدقة.' : 'Check every arithmetic step carefully.'),
+    ),
   };
 }
 
@@ -495,11 +607,25 @@ export interface ReportCommentRequest {
   evaluationAvgPct?: number | null;
   evaluationBreakdown?: Array<{ criterion: string; avgPct: number }>;
   recentNotes?: Array<{ date: string; category: string; note: string }>;
+  language?: 'ar' | 'en';
 }
 
 export async function generateReportComment(req: ReportCommentRequest): Promise<{ summary: string; parentTip: string }> {
+  const noteJoined = (req.recentNotes || []).map((n) => `${n.category} ${n.note}`).join(' ');
+  const lang = resolveAiLanguage(
+    req.language,
+    req.studentName,
+    req.schoolName,
+    ...req.strongTopics,
+    ...req.focusTopics,
+    noteJoined,
+  );
   if (!hasAnyAiProviderConfigured()) {
-    throw new Error('Gemini or NVIDIA AI API key is not configured in Settings > Secrets.');
+    throw new Error(
+      lang === 'ar'
+        ? 'مفتاح Gemini أو NVIDIA AI غير مضبوط في الإعدادات (Settings > Secrets).'
+        : 'Gemini or NVIDIA AI API key is not configured in Settings > Secrets.',
+    );
   }
 
   const criteriaText =
@@ -530,24 +656,42 @@ export async function generateReportComment(req: ReportCommentRequest): Promise<
     `Dated Teacher Notes: ${notesText}`,
     `Strong Topics: ${req.strongTopics.length ? req.strongTopics.join(', ') : 'Developing across topics'}`,
     `Areas for Growth: ${req.focusTopics.length ? req.focusTopics.join(', ') : 'None flagged yet'}`,
+    lang === 'ar'
+      ? 'Response Language: Write BOTH "summary" and "parentTip" strictly in warm, encouraging Modern Standard Arabic (العربية الفصحى). Keep JSON keys in English.'
+      : 'Response Language: English.',
   ]
     .filter(Boolean)
     .join('\n');
 
   const systemInstruction =
-    'You write cheerful, insightful, constructive school report card comments for parents and students. Consider academic metrics, attendance, behavior/participation/custom teacher criteria marks, and dated teacher notes. Keep the summary to 3-4 sentences and include a brief home-support tip.';
+    lang === 'ar'
+      ? 'أنت تكتب تعليق تقرير مدرسي مشجع وبنّاء باللغة العربية الفصحى لأولياء الأمور والطلاب بناءً على الدرجات والحضور والسلوك وملاحظات المعلمين. اكتب الملخص في 3 إلى 4 جمل مع نصيحة عملية لولي الأمر في المنزل، مع الإبقاء على مفاتيح JSON بالإنجليزية.'
+      : 'You write cheerful, insightful, constructive school report card comments for parents and students. Consider academic metrics, attendance, behavior/participation/custom teacher criteria marks, and dated teacher notes. Keep the summary to 3-4 sentences and include a brief home-support tip.';
 
   const rawText = await generateJsonMultiProvider({
     prompt,
     systemInstruction,
+    language: lang,
     geminiConfig: {
       systemInstruction,
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
         properties: {
-          summary: { type: Type.STRING, description: '3-4 sentence personalized report card narrative.' },
-          parentTip: { type: Type.STRING, description: '1-2 sentence practical tip for parents at home.' },
+          summary: {
+            type: Type.STRING,
+            description:
+              lang === 'ar'
+                ? 'ملخص مخصص لتقرير الطالب باللغة العربية (3-4 جمل).'
+                : '3-4 sentence personalized report card narrative.',
+          },
+          parentTip: {
+            type: Type.STRING,
+            description:
+              lang === 'ar'
+                ? 'نصيحة عملية قصيرة لولي الأمر في المنزل باللغة العربية (1-2 جملة).'
+                : '1-2 sentence practical tip for parents at home.',
+          },
         },
         required: ['summary', 'parentTip'],
       },
@@ -557,8 +701,18 @@ export async function generateReportComment(req: ReportCommentRequest): Promise<
 
   const parsed = safeParseAiJson<{ summary?: string; parentTip?: string }>(rawText);
   return {
-    summary: String(parsed.summary || `${req.studentName} is making steady progress across classwork and activities.`),
-    parentTip: String(parsed.parentTip || 'Encourage 10 minutes of focused review and reading three times a week.'),
+    summary: String(
+      parsed.summary ||
+        (lang === 'ar'
+          ? `يحقق الطالب/الطالبة ${req.studentName} تقدماً ثابتاً في الواجبات والأنشطة الصفية.`
+          : `${req.studentName} is making steady progress across classwork and activities.`),
+    ),
+    parentTip: String(
+      parsed.parentTip ||
+        (lang === 'ar'
+          ? 'شجّع طفلك على المراجعة الهادئة لمدة ١٠ دقائق ثلاث مرات أسبوعياً.'
+          : 'Encourage 10 minutes of focused review and reading three times a week.'),
+    ),
   };
 }
 
@@ -569,7 +723,17 @@ export async function checkSemanticAnswerWithAi(req: {
   answerMode?: 'short' | 'explanation';
   answerGroups: Array<{ values: string[]; prompt?: string }>;
   submittedRaw: string;
+  language?: 'ar' | 'en';
 }): Promise<{ equivalent: boolean; feedback: string; unavailable?: boolean }> {
+  const expectedTextSample = req.answerGroups.flatMap((g) => [g.prompt || '', ...(g.values || [])]).join(' ');
+  const lang = resolveAiLanguage(
+    req.language,
+    req.questionTitle,
+    req.subjectName,
+    expectedTextSample,
+    req.submittedRaw,
+  );
+
   if (!hasAnyAiProviderConfigured()) {
     return { equivalent: false, feedback: '', unavailable: true };
   }
@@ -603,17 +767,28 @@ export async function checkSemanticAnswerWithAi(req: {
     .join('\n');
 
   const isExplanation = req.answerMode === 'explanation';
+  const arabicComparisonRules =
+    'For Arabic answers: ignore differences in diacritics (تشكيل), Hamza forms (أ / إ / آ / ا), Taa Marbuta vs Haa (ة / ه), Alef Maksura vs Yaa (ى / ي), and Eastern Arabic vs Western digits (٠-٩ vs 0-9). Accept valid Arabic synonyms and equivalent paraphrasing.';
+  const feedbackLangRule =
+    lang === 'ar'
+      ? 'Write the "feedback" string strictly in clear, warm Arabic (العربية الفصحى المبسطة).'
+      : 'Write the "feedback" string in English.';
+
   const taskGuidance = isExplanation
     ? [
         'This is an EXPLANATION / WRITTEN-MEANING question for Primary/Lower Secondary students (ages 6-14).',
         'Judge by MEANING, not exact wording: accept the student answer (equivalent: true) if it clearly expresses the same core idea, cause/effect, or explanation as the reference answer, even using different words, simpler phrasing, synonyms, or minor spelling mistakes.',
+        arabicComparisonRules,
         'Reject (equivalent: false) only if a key required idea is missing, contradicted, or factually wrong.',
         'Write a short, warm 1-sentence feedback message explaining why it is correct OR gently hinting what key idea is missing (do NOT copy the full reference answer verbatim).',
+        feedbackLangRule,
       ].join(' ')
     : [
-        'Determine if every student answer slot means the same final value, concept, or explanation as the accepted reference answer(s) for that slot (for example, number words like "Nine" for "9", equivalent fractions/powers, equivalent wording/paraphrasing, spelling variants, or equivalent units).',
+        'Determine if every student answer slot means the same final value, concept, or explanation as the accepted reference answer(s) for that slot (for example, number words like "Nine" or "تسعة" for "9", equivalent fractions/powers, equivalent wording/paraphrasing, spelling variants, or equivalent units).',
+        arabicComparisonRules,
         'Be strict about wrong numbers or wrong concepts.',
         'If equivalent is true or close, write 1 short encouraging feedback sentence; otherwise keep feedback brief and helpful without revealing the exact answer.',
+        feedbackLangRule,
       ].join(' ');
 
   const contents = [
@@ -628,13 +803,16 @@ export async function checkSemanticAnswerWithAi(req: {
     .join('\n\n');
 
   const systemInstruction =
-    'You are an accurate, fair school subject answer evaluator for students aged 6-14. Compare meaning, mathematical equivalence, and scientific accuracy cleanly.';
+    lang === 'ar'
+      ? 'أنت مقيّم دقيق وعادل لإجابات الطلاب (من 6 إلى 14 سنة) في اللغة العربية والمواد المدرسية. قارن المعنى والتكافؤ الرياضي والعلمي والإملائي بدقة مع قبول التشكيل والهمزات والتاء المربوطة والمرادفات العربية الصحيحة، واكتب التغذية الراجعة بالعربية.'
+      : 'You are an accurate, fair school subject answer evaluator for students aged 6-14. Compare meaning, mathematical equivalence, Arabic/English linguistic equivalence, and scientific accuracy cleanly.';
 
   try {
     const rawText = await generateJsonMultiProvider({
       prompt: contents,
       systemInstruction,
       preferFastFlashFirst: true,
+      language: lang,
       geminiConfig: {
         systemInstruction,
         responseMimeType: 'application/json',

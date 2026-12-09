@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Headphones, HelpCircle, Ruler, Sparkles, TriangleRight } from 'lucide-react';
 import { apiRequest, trackContentView, trackContentViewsBatch } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { AntiCheatShield, ProtectedWatermarkOverlay } from './AntiCheatShield';
 import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';
 import { isMatchAnswerComplete, MatchQuestionPlayer } from './MatchQuestionPlayer';
@@ -31,6 +32,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
   onStartSoloCrossword,
   onNotify,
 }) => {
+  const { lang, t } = useI18n();
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('all');
   const [activeTopicId, setActiveTopicId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'unsolved' | 'solved'>('all');
@@ -94,6 +96,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
         body: JSON.stringify({
           question_id: q.id,
           answer: payloadAnswer,
+          language: lang,
         }),
       });
       if (result.ai_unavailable) {
@@ -104,14 +107,20 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
             tone: 'warn',
             text:
               result.ai_feedback ||
-              'AI meaning check is temporarily busy. Please wait 15 seconds and click Check Answer again.',
+              (lang === 'ar'
+                ? 'خدمة التحقق بالذكاء الاصطناعي مشغولة مؤقتاً. يرجى الانتظار 15 ثانية والمحاولة مرة أخرى.'
+                : 'AI meaning check is temporarily busy. Please wait 15 seconds and click Check Answer again.'),
           },
         }));
       } else if (result.is_correct) {
         const baseText =
           result.points_awarded > 0
-            ? `Correct! +${result.points_awarded} points earned.`
-            : 'Correct! Already solved.';
+            ? lang === 'ar'
+              ? `إجابة صحيحة! +${result.points_awarded} نقطة.`
+              : `Correct! +${result.points_awarded} points earned.`
+            : lang === 'ar'
+              ? 'إجابة صحيحة! تم حل هذا السؤال مسبقاً.'
+              : 'Correct! Already solved.';
         setFeedbackMap((prev) => ({
           ...prev,
           [q.id]: {
@@ -121,7 +130,10 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
           },
         }));
         if (result.points_awarded > 0) {
-          onNotify(`+${result.points_awarded} points!`, 'success');
+          onNotify(
+            lang === 'ar' ? `+${result.points_awarded} نقطة!` : `+${result.points_awarded} points!`,
+            'success',
+          );
         }
         onAttemptSuccess(q.id, result);
       } else {
@@ -132,7 +144,9 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
             tone: 'error',
             text:
               result.ai_feedback ||
-              'Not quite right yet — try another check or ask for an AI Hint.',
+              (lang === 'ar'
+                ? 'الإجابة ليست دقيقة بعد — حاول مرة أخرى أو اطلب تلميحاً ذكياً.'
+                : 'Not quite right yet — try another check or ask for an AI Hint.'),
           },
         }));
       }
@@ -154,6 +168,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
           question_id: q.id,
           student_attempt: attemptStr || undefined,
           hint_level: nextLevel,
+          language: lang,
         }),
       });
       setHintLevelMap((prev) => ({ ...prev, [q.id]: nextLevel }));
@@ -169,7 +184,10 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
     e.preventDefault();
     const text = (workingsText[q.id] || '').trim();
     if (!text) {
-      onNotify('Write out your steps or explanation first.', 'error');
+      onNotify(
+        lang === 'ar' ? 'اكتب خطوات الحل أو الشرح أولاً.' : 'Write out your steps or explanation first.',
+        'error',
+      );
       return;
     }
     setGradingId(q.id);
@@ -192,11 +210,16 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
           question_id: q.id,
           student_work: text,
           max_score: q.points,
+          language: lang,
         }),
       });
       setGradeResultMap((prev) => ({ ...prev, [q.id]: res }));
     } catch (err: any) {
-      const msg = err?.message || 'AI grading is temporarily unavailable. Please try again.';
+      const msg =
+        err?.message ||
+        (lang === 'ar'
+          ? 'خدمة التصحيح بالذكاء الاصطناعي مشغولة مؤقتاً. يرجى المحاولة مرة أخرى.'
+          : 'AI grading is temporarily unavailable. Please try again.');
       setGradeErrorMap((prev) => ({ ...prev, [q.id]: msg }));
       onNotify(msg, 'error');
     } finally {
@@ -236,19 +259,23 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900">Subject Practice &amp; AI Tutor</h2>
+          <h2 className="text-2xl font-bold text-slate-900">
+            {lang === 'ar' ? 'التدريب التفاعلي والمعلّم الذكي' : 'Subject Practice & AI Tutor'}
+          </h2>
           <p className="mt-0.5 text-sm text-slate-600">
-            Choose a subject and topic, inspect diagrams with the Protractor &amp; Ruler, and use AI Hints whenever you need a nudge.
+            {lang === 'ar'
+              ? 'اختر المادة والدرس، واستخدم المنقلة والمسطرة، واطلب التلميحات وتصحيح الحل بالذكاء الاصطناعي.'
+              : 'Choose a subject and topic, inspect diagrams with the Protractor & Ruler, and use AI Hints whenever you need a nudge.'}
           </p>
         </div>
 
         <div className="flex items-center gap-6 text-sm">
           <div>
-            <span className="text-slate-500">Score: </span>
-            <strong className="font-mono-num text-lg text-blue-700">{currentUser.score} pts</strong>
+            <span className="text-slate-500">{lang === 'ar' ? 'النقاط: ' : 'Score: '}</span>
+            <strong className="font-mono-num text-lg text-blue-700">{currentUser.score} {t('pts', 'pts')}</strong>
           </div>
           <div>
-            <span className="text-slate-500">Solved: </span>
+            <span className="text-slate-500">{lang === 'ar' ? 'المحلولة: ' : 'Solved: '}</span>
             <strong className="font-mono-num text-lg text-emerald-700">{currentUser.questions_solved}</strong>
           </div>
         </div>
@@ -258,15 +285,21 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
         <>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Quick Warm-Up: Solo Crossword Practice</h3>
-              <p className="text-xs text-slate-500">Solve up to 9 visual questions in a 2-minute grid (practice mode).</p>
+              <h3 className="text-sm font-bold text-slate-900">
+                {lang === 'ar' ? 'تحمية سريعة: الكلمات المتقاطعة الفردية' : 'Quick Warm-Up: Solo Crossword Practice'}
+              </h3>
+              <p className="text-xs text-slate-500">
+                {lang === 'ar'
+                  ? 'حل حتى 9 أسئلة تفاعلية في شبكة مدتها دقيقتان.'
+                  : 'Solve up to 9 visual questions in a 2-minute grid (practice mode).'}
+              </p>
             </div>
             <button
               type="button"
               onClick={onStartSoloCrossword}
               className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
             >
-              Play Solo Crossword
+              {lang === 'ar' ? 'ابدأ الكلمات المتقاطعة' : 'Play Solo Crossword'}
             </button>
           </div>
 
@@ -277,7 +310,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                 htmlFor="practice-subject-select"
                 className="text-xs font-bold text-slate-700 whitespace-nowrap"
               >
-                Choose Subject:
+                {lang === 'ar' ? 'اختر المادة:' : 'Choose Subject:'}
               </label>
               <select
                 id="practice-subject-select"
@@ -285,12 +318,14 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                 onChange={(e) => setSelectedSubjectId(e.target.value)}
                 className="w-full min-w-0 sm:w-auto sm:min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
               >
-                <option value="all">All Subjects ({topics.length} topics)</option>
+                <option value="all">
+                  {lang === 'ar' ? `جميع المواد (${topics.length} درساً)` : `All Subjects (${topics.length} topics)`}
+                </option>
                 {subjects.map((sub) => {
                   const subTopicCount = topics.filter((t) => t.subject_id === sub.id).length;
                   return (
                     <option key={sub.id} value={sub.id}>
-                      {sub.icon} {sub.name} ({subTopicCount} topics)
+                      {sub.icon} {sub.name} ({subTopicCount} {lang === 'ar' ? 'دروس' : 'topics'})
                     </option>
                   );
                 })}
@@ -298,40 +333,42 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
             </div>
             <p className="text-xs text-slate-500">
               {selectedSubjectId === 'all'
-                ? 'Showing topics across all subjects'
-                : `Showing only ${subjects.find((s) => s.id === selectedSubjectId)?.name || 'selected subject'} topics`}
+                ? lang === 'ar' ? 'عرض جميع الدروس في كل المواد' : 'Showing topics across all subjects'
+                : lang === 'ar'
+                  ? `عرض دروس ${subjects.find((s) => s.id === selectedSubjectId)?.name || 'المادة المحددة'}`
+                  : `Showing only ${subjects.find((s) => s.id === selectedSubjectId)?.name || 'selected subject'} topics`}
             </p>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {topics
-              .filter((t) => selectedSubjectId === 'all' || t.subject_id === selectedSubjectId)
-              .map((t) => {
-                const sub = subjects.find((s) => s.id === t.subject_id);
-                const topicQs = questions.filter((q) => q.topic_id === t.id);
+              .filter((topic) => selectedSubjectId === 'all' || topic.subject_id === selectedSubjectId)
+              .map((topic) => {
+                const sub = subjects.find((s) => s.id === topic.subject_id);
+                const topicQs = questions.filter((q) => q.topic_id === topic.id);
                 const solvedCount = topicQs.filter((q) => solvedIds.has(q.id)).length;
                 return (
                   <button
-                    key={t.id}
+                    key={topic.id}
                     type="button"
-                    onClick={() => setActiveTopicId(t.id)}
-                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-transform hover:-translate-y-0.5 hover:border-blue-300 cursor-pointer"
+                    onClick={() => setActiveTopicId(topic.id)}
+                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-start transition-transform hover:-translate-y-0.5 hover:border-blue-300 cursor-pointer"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-3xl">{t.icon}</span>
+                        <span className="text-3xl">{topic.icon}</span>
                         {sub && (
                           <span className="text-[11px] font-semibold text-teal-700">
                             {sub.icon} {sub.name}
                           </span>
                         )}
                       </div>
-                      <h3 className="mt-3 text-lg font-bold text-slate-900">{t.name}</h3>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-600">{t.description || t.stage_group}</p>
+                      <h3 dir="auto" className="mt-3 text-lg font-bold text-slate-900">{topic.name}</h3>
+                      <p dir="auto" className="mt-1 text-xs leading-relaxed text-slate-600">{topic.description || topic.stage_group}</p>
                     </div>
                     <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs font-semibold text-slate-600">
-                      <span>{topicQs.length} Questions</span>
-                      <span className="text-emerald-700">{solvedCount} Solved</span>
+                      <span>{topicQs.length} {lang === 'ar' ? 'أسئلة' : 'Questions'}</span>
+                      <span className="text-emerald-700">{solvedCount} {t('solved', 'Solved')}</span>
                     </div>
                   </button>
                 );
@@ -345,12 +382,12 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTopicId(null)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                All Topics
+                {lang === 'ar' ? 'كل الدروس' : 'All Topics'}
               </button>
-              <h3 className="text-lg font-bold text-slate-900">
+              <h3 dir="auto" className="text-lg font-bold text-slate-900">
                 {activeTopic?.icon} {activeTopic?.name}
               </h3>
             </div>
@@ -361,11 +398,15 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                   key={f}
                   type="button"
                   onClick={() => setFilter(f)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold capitalize transition-colors ${
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold capitalize transition-colors cursor-pointer ${
                     filter === f ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {f}
+                  {f === 'all'
+                    ? t('filter_all', 'all')
+                    : f === 'unsolved'
+                      ? t('filter_unsolved', 'unsolved')
+                      : t('filter_solved', 'solved')}
                 </button>
               ))}
             </div>
@@ -373,7 +414,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
 
           {filteredQuestions.length === 0 ? (
             <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-              No questions match this filter.
+              {lang === 'ar' ? 'لا توجد أسئلة مطابقة لهذا الفلتر.' : 'No questions match this filter.'}
             </div>
           ) : (
             <AntiCheatShield
@@ -442,7 +483,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                           )}
                         </div>
 
-                        <h4 className="mt-1.5 text-base font-bold text-slate-900">
+                        <h4 dir="auto" className="mt-1.5 text-base font-bold text-slate-900">
                           <MathFormattedText text={q.title} />
                         </h4>
 
@@ -450,7 +491,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                           <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50/70 p-3">
                             <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-teal-900">
                               <Headphones className="h-4 w-4 text-teal-700" />
-                              <span>{q.audio_name || 'Listening Exercise Audio'}</span>
+                              <span>{q.audio_name || (lang === 'ar' ? 'ملف الاستماع' : 'Listening Exercise Audio')}</span>
                             </div>
                             <audio controls preload="metadata" src={q.audio_url} className="h-9 w-full" />
                           </div>
@@ -462,18 +503,18 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onOpenMeasure(q.image_url, 'protractor', q.image_width_cm)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                               >
                                 <TriangleRight className="h-3.5 w-3.5 text-blue-700" />
-                                Protractor
+                                {lang === 'ar' ? 'المنقلة' : 'Protractor'}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => onOpenMeasure(q.image_url, 'ruler', q.image_width_cm)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                               >
                                 <Ruler className="h-3.5 w-3.5 text-amber-600" />
-                                Ruler
+                                {lang === 'ar' ? 'المسطرة' : 'Ruler'}
                               </button>
                             </>
                           )}
@@ -481,29 +522,31 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                             type="button"
                             disabled={hintLoadingId === q.id}
                             onClick={() => handleRequestHint(q)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
                           >
                             <HelpCircle className="h-3.5 w-3.5" />
                             {hintLoadingId === q.id
-                              ? 'Thinking…'
+                              ? t('ai_thinking', 'Thinking…')
                               : hintLevel > 0 && hintLevel < 3
-                                ? `Next AI Hint (${hintLevel}/3)`
-                                : 'Get AI Hint'}
+                                ? lang === 'ar' ? `التلميح التالي (${hintLevel}/3)` : `Next AI Hint (${hintLevel}/3)`
+                                : t('ai_get_hint', 'Get AI Hint')}
                           </button>
                           <button
                             type="button"
                             onClick={() => setWorkingsOpenId(workingsOpenId === q.id ? null : q.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
                           >
                             <Sparkles className="h-3.5 w-3.5" />
-                            AI Workings Check
+                            {lang === 'ar' ? 'تصحيح خطوات الحل بالذكاء الاصطناعي' : 'AI Workings Check'}
                           </button>
                         </div>
 
                         {hintData && (
-                          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs">
+                          <div dir="auto" className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs">
                             <p className="font-semibold text-amber-900">
-                              AI Tutor Hint (Level {hintLevel}) — {hintData.encouragement}
+                              {lang === 'ar'
+                                ? `تلميح المعلّم الذكي (مستوى ${hintLevel}) — ${hintData.encouragement}`
+                                : `AI Tutor Hint (Level ${hintLevel}) — ${hintData.encouragement}`}
                             </p>
                             <p className="mt-1 leading-relaxed text-slate-800">{hintData.hint}</p>
                           </div>
@@ -515,11 +558,14 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                             className="mt-3 space-y-2 rounded-lg border border-blue-200 bg-blue-50/50 p-3"
                           >
                             <label className="block text-xs font-semibold text-slate-800">
-                              Show your steps or reasoning for AI grading feedback:
+                              {lang === 'ar'
+                                ? 'اكتب خطوات الحل أو الشرح ليقوم الذكاء الاصطناعي بتقييمه:'
+                                : 'Show your steps or reasoning for AI grading feedback:'}
                             </label>
                             <textarea
                               rows={2}
-                              placeholder="e.g. Angles in a triangle sum to 180, so 180 - (55 + 65) = 60..."
+                              dir="auto"
+                              placeholder={t('explain_steps_placeholder', 'e.g. Angles in a triangle sum to 180, so 180 - (55 + 65) = 60...')}
                               value={workingsText[q.id] || ''}
                               onChange={(e) =>
                                 setWorkingsText((prev) => ({ ...prev, [q.id]: e.target.value }))
@@ -529,9 +575,11 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                             <button
                               type="submit"
                               disabled={gradingId === q.id}
-                              className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                              className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
                             >
-                              {gradingId === q.id ? 'Grading…' : 'Grade My Workings'}
+                              {gradingId === q.id
+                                ? t('ai_grading', 'Grading…')
+                                : t('ai_grade_steps', 'Grade My Workings')}
                             </button>
                             {gradeErrorMap[q.id] && (
                               <p className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-medium text-rose-800">
@@ -539,16 +587,16 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                               </p>
                             )}
                             {gradeResult && (
-                              <div className="mt-2 space-y-1 rounded-lg border border-slate-200 bg-white p-2.5 text-xs">
+                              <div dir="auto" className="mt-2 space-y-1 rounded-lg border border-slate-200 bg-white p-2.5 text-xs">
                                 <p className="font-bold text-slate-900">
-                                  AI Rubric Score: {gradeResult.score} / {gradeResult.maxScore}
+                                  {lang === 'ar' ? 'التقييم بالذكاء الاصطناعي:' : 'AI Rubric Score:'} {gradeResult.score} / {gradeResult.maxScore}
                                 </p>
                                 <p className="text-slate-700">{gradeResult.feedback}</p>
                                 <p className="text-emerald-700">
-                                  <strong>Strength:</strong> {gradeResult.strengths}
+                                  <strong>{lang === 'ar' ? 'نقاط القوة:' : 'Strength:'}</strong> {gradeResult.strengths}
                                 </p>
                                 <p className="text-blue-700">
-                                  <strong>Next step:</strong> {gradeResult.nextStep}
+                                  <strong>{lang === 'ar' ? 'الخطوة التالية:' : 'Next step:'}</strong> {gradeResult.nextStep}
                                 </p>
                               </div>
                             )}
@@ -559,7 +607,9 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                       <form onSubmit={(e) => handleSubmitAnswer(e, q)} className="mt-4 space-y-2">
                         {q.answer_mode === 'explanation' && (
                           <p className="text-[11px] font-medium text-teal-800">
-                            Explanation Question — write in your own words (AI checks that your meaning matches).
+                            {lang === 'ar'
+                              ? 'سؤال مقالي — اكتب بأسلوبك (يتحقق الذكاء الاصطناعي من صحة المعنى بالعربية أو الإنجليزية).'
+                              : 'Explanation Question — write in your own words (AI checks that your meaning matches).'}
                           </p>
                         )}
                         {q.answer_mode === 'match' &&
@@ -578,7 +628,9 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                           />
                         ) : q.answer_mode === 'mcq' && q.mcq_options && q.mcq_options.length > 0 ? (
                           <div className="space-y-2">
-                            <p className="text-xs font-semibold text-slate-700">Choose the correct answer:</p>
+                            <p className="text-xs font-semibold text-slate-700">
+                              {lang === 'ar' ? 'اختر الإجابة الصحيحة:' : 'Choose the correct answer:'}
+                            </p>
                             <div className="space-y-1.5">
                               {q.mcq_options.map((opt, oIdx) => {
                                 const selected = slots[0] === opt;
@@ -588,7 +640,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                                     type="button"
                                     disabled={solved || submittingAnswerId === q.id}
                                     onClick={() => handleSlotChange(q, 0, opt)}
-                                    className={`w-full flex items-center gap-2.5 rounded-lg border px-3 py-2 text-left text-sm transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                                    className={`w-full flex items-center gap-2.5 rounded-lg border px-3 py-2 text-start text-sm transition-colors cursor-pointer disabled:cursor-not-allowed ${
                                       selected
                                         ? 'border-blue-600 bg-blue-50 font-semibold text-blue-950'
                                         : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
@@ -603,7 +655,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                                     >
                                       {String.fromCharCode(65 + oIdx)}
                                     </span>
-                                    <span>
+                                    <span dir="auto">
                                       <MathFormattedText text={opt} />
                                     </span>
                                   </button>
@@ -617,11 +669,11 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                             const fallbackLabel =
                               slots.length > 1
                                 ? q.answer_mode === 'explanation'
-                                  ? `Explanation Part #${idx + 1}`
-                                  : `Answer #${idx + 1}`
+                                  ? lang === 'ar' ? `الجزء #${idx + 1}` : `Explanation Part #${idx + 1}`
+                                  : lang === 'ar' ? `الإجابة #${idx + 1}` : `Answer #${idx + 1}`
                                 : q.answer_mode === 'explanation'
-                                  ? 'Your Explanation'
-                                  : 'Your Answer';
+                                  ? lang === 'ar' ? 'شرحك' : 'Your Explanation'
+                                  : lang === 'ar' ? 'إجابتك' : 'Your Answer';
                             const labelText = slotPrompt
                               ? slots.length > 1
                                 ? `${idx + 1}. ${slotPrompt}`
@@ -629,31 +681,33 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                               : fallbackLabel;
                             return (
                               <div key={idx}>
-                                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                                <label dir="auto" className="mb-1 block text-xs font-semibold text-slate-700">
                                   <MathFormattedText text={labelText} />
                                 </label>
                                 {q.answer_mode === 'explanation' ? (
                                   <textarea
                                     rows={3}
+                                    dir="auto"
                                     disabled={solved || submittingAnswerId === q.id}
                                     value={val}
                                     onChange={(e) => handleSlotChange(q, idx, e.target.value)}
-                                    placeholder="Explain in your own words…"
+                                    placeholder={lang === 'ar' ? 'اشرح بأسلوبك…' : 'Explain in your own words…'}
                                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                                   />
                                 ) : (
                                   <>
                                     <input
                                       type="text"
+                                      dir="auto"
                                       disabled={solved || submittingAnswerId === q.id}
                                       value={val}
                                       onChange={(e) => handleSlotChange(q, idx, e.target.value)}
                                       placeholder={
                                         slotPrompt
-                                          ? 'Type your answer…'
+                                          ? t('type_answer_placeholder', 'Type your answer…')
                                           : slots.length > 1
-                                            ? `Answer ${idx + 1}`
-                                            : 'Type your answer…'
+                                            ? lang === 'ar' ? `الإجابة ${idx + 1}` : `Answer ${idx + 1}`
+                                            : t('type_answer_placeholder', 'Type your answer…')
                                       }
                                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                                     />
@@ -678,12 +732,12 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                           className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 disabled:bg-emerald-600 cursor-pointer"
                         >
                           {solved
-                            ? 'Solved'
+                            ? t('filter_solved', 'Solved')
                             : submittingAnswerId === q.id
                               ? q.answer_mode === 'explanation'
-                                ? 'Checking meaning…'
-                                : 'Checking…'
-                              : 'Check Answer'}
+                                ? lang === 'ar' ? 'جاري التحقق من المعنى…' : 'Checking meaning…'
+                                : lang === 'ar' ? 'جاري التحقق…' : 'Checking…'
+                              : t('check_answer', 'Check Answer')}
                         </button>
 
                         {fb && (

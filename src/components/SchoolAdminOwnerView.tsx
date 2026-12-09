@@ -480,7 +480,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         return;
       }
 
-      const normKey = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const normKey = (k: string) => k.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
       const pickField = (rec: Record<string, unknown>, candidates: string[]): string => {
         for (const [key, val] of Object.entries(rec)) {
           if (candidates.includes(normKey(key))) {
@@ -493,25 +493,77 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       const parsed: typeof excelRows = [];
       for (let i = 0; i < rawRecords.length; i += 1) {
         const rec = rawRecords[i];
-        const fullName = pickField(rec, ['fullname', 'name', 'studentname', 'student', 'studentfullname']);
+        const fullName = pickField(rec, [
+          'fullname',
+          'name',
+          'studentname',
+          'student',
+          'studentfullname',
+          'الاسمالكامل',
+          'الاسم',
+          'اسمالطالب',
+          'الطالب',
+          'اسمالكاملللطالب',
+        ]);
         if (!fullName) {
           const allEmpty = Object.values(rec).every((v) => String(v ?? '').trim() === '');
           if (allEmpty) continue;
           continue;
         }
-        const rawClassLabel = pickField(rec, ['class', 'classname', 'classroom', 'section']);
-        const isPlaceholderClass = ['default class', 'unassigned', 'no class', 'none', 'n/a', '-'].includes(
-          rawClassLabel.toLowerCase(),
-        );
+        const rawClassLabel = pickField(rec, [
+          'class',
+          'classname',
+          'classroom',
+          'section',
+          'الفصل',
+          'اسمالفصل',
+          'الصف',
+          'الشعبة',
+        ]);
+        const isPlaceholderClass = [
+          'default class',
+          'unassigned',
+          'no class',
+          'none',
+          'n/a',
+          '-',
+          'فصل افتراضي',
+          'بدون فصل',
+          'غير محدد',
+        ].includes(rawClassLabel.toLowerCase());
         const classLabel = isPlaceholderClass ? '' : rawClassLabel;
         const matchedClass = classLabel
           ? classes.find((c) => c.name.trim().toLowerCase() === classLabel.toLowerCase())
           : undefined;
-        const yg = pickField(rec, ['yeargroup', 'year', 'grade', 'stage']);
-        const username = pickField(rec, ['username', 'user', 'login', 'studentusername'])
+        const yg = pickField(rec, [
+          'yeargroup',
+          'year',
+          'grade',
+          'stage',
+          'السنةالدراسية',
+          'المرحلة',
+          'المرحلةالدراسية',
+          'الصفالدراسي',
+        ]);
+        const username = pickField(rec, [
+          'username',
+          'user',
+          'login',
+          'studentusername',
+          'اسممستخدم',
+          'اسمالمستخدم',
+          'اسمالدخول',
+        ])
           .toLowerCase()
           .replace(/[^a-z0-9_.]/g, '');
-        const password = pickField(rec, ['password', 'pass', 'passcode']);
+        const password = pickField(rec, [
+          'password',
+          'pass',
+          'passcode',
+          'كلمةالمرور',
+          'كلمةالسر',
+          'الرقمالسري',
+        ]);
         parsed.push({
           localId: `xl-${i}-${Math.random().toString(36).slice(2, 7)}`,
           full_name: fullName,
@@ -525,7 +577,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
       if (parsed.length === 0) {
         setExcelParseError(
-          'Could not find a "Full Name" or "Name" column. Download the template to check column names.',
+          'Could not find a "Full Name" / "الاسم" column. Download the template to check column names.',
         );
         return;
       }
@@ -2827,7 +2879,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     const canAttachAudio =
       isOwnerOrAdmin ||
       editableSubjects.some(
-        (s) => s.id === 'sub-english' || /\b(?:english|esl|ela|literacy|listening|phonics)\b/i.test(s.name),
+        (s) =>
+          s.id === 'sub-english' ||
+          s.id === 'sub-arabic' ||
+          /\b(?:english|esl|ela|literacy|listening|phonics|arabic)\b|عرب/i.test(s.name),
       );
     const activeSubjectObj = editableSubjects.find((s) => s.id === activeSubjectId) || null;
     const subjectTopics = topics.filter((t) => t.subject_id === activeSubjectId);
@@ -3368,7 +3423,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       subjects.some(
                         (s) =>
                           s.id === 'sub-english' ||
-                          /\b(?:english|esl|ela|literacy|listening|phonics)\b/i.test(s.name),
+                          s.id === 'sub-arabic' ||
+                          /\b(?:english|esl|ela|literacy|listening|phonics|arabic)\b|عرب/i.test(s.name),
                       );
                     return (
                       <div
@@ -3871,7 +3927,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
             {(isOwnerOrAdmin ||
               subjects.some(
-                (s) => s.id === 'sub-english' || /\b(?:english|esl|ela|literacy|listening|phonics)\b/i.test(s.name),
+                (s) =>
+                  s.id === 'sub-english' ||
+                  s.id === 'sub-arabic' ||
+                  /\b(?:english|esl|ela|literacy|listening|phonics|arabic)\b|عرب/i.test(s.name),
               )) && (
               <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-3 space-y-2">
                 <label className="flex items-center gap-1.5 text-xs font-semibold text-teal-900">

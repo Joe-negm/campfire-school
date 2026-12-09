@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiRequest, trackContentViewsBatch } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { exportJsonToExcel } from '../lib/ranking';
 import type {
   AssignmentScope,
@@ -180,6 +181,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   addOnly = false,
   onNotify,
 }) => {
+  const { lang } = useI18n();
   const canAdd = !readOnly || addOnly;
   const isLeader = currentUser.role === 'owner' || currentUser.role === 'admin';
   // Teacher Marks Sub-tabs
@@ -520,6 +522,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           max_score: selectedQuiz.max_mark,
           student_work: aiWorkText,
           rubric: aiRubric || undefined,
+          language: lang,
         }),
       });
       setDraftMarks((prev) => ({
@@ -620,7 +623,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
     try {
       const res = await apiRequest<{ summary: string; parentTip: string }>('/api/ai/report-comment', {
         method: 'POST',
-        body: JSON.stringify({ student_id: activeReport.student.id }),
+        body: JSON.stringify({ student_id: activeReport.student.id, language: lang }),
       });
       setAiComment(res);
     } catch (err: any) {
@@ -1780,7 +1783,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                Back to All Students
+                {lang === 'ar' ? 'العودة لكل الطلاب' : 'Back to All Students'}
               </button>
             )}
             {linkedChildren.length > 1 && (
@@ -1807,7 +1810,9 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                {aiCommentLoading ? 'Writing Report Summary…' : 'Generate AI Report Narrative'}
+                {aiCommentLoading
+                  ? lang === 'ar' ? 'جاري كتابة التقرير…' : 'Writing Report Summary…'
+                  : lang === 'ar' ? 'توليد تقييم الذكاء الاصطناعي' : 'Generate AI Report Narrative'}
               </button>
             )}
             <button
@@ -1820,7 +1825,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
             >
               <Printer className="h-3.5 w-3.5" />
-              Print / Save PDF
+              {lang === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save PDF'}
             </button>
           </div>
         </div>
@@ -1828,15 +1833,17 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-6">
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
             <div>
-              <p className="text-xs font-semibold text-blue-700">Automated Progress &amp; Grade Report</p>
-              <h2 className="mt-0.5 text-2xl font-bold text-slate-900">{activeReport.student.full_name}</h2>
+              <p className="text-xs font-semibold text-blue-700">
+                {lang === 'ar' ? 'تقرير التقدم والدرجات التلقائي' : 'Automated Progress & Grade Report'}
+              </p>
+              <h2 dir="auto" className="mt-0.5 text-2xl font-bold text-slate-900">{activeReport.student.full_name}</h2>
               <p className="text-xs text-slate-500">
-                {activeReport.student.username} · {activeReport.student.class_name || 'General Class'} ·{' '}
-                {activeReport.student.school_name || 'School'}
+                {activeReport.student.username} · {activeReport.student.class_name || (lang === 'ar' ? 'فصل عام' : 'General Class')} ·{' '}
+                {activeReport.student.school_name || (lang === 'ar' ? 'المدرسة' : 'School')}
               </p>
             </div>
-            <div className="text-right text-xs text-slate-500">
-              Report Date
+            <div className="text-end text-xs text-slate-500">
+              {lang === 'ar' ? 'تاريخ التقرير' : 'Report Date'}
               <p className="font-semibold text-slate-900">{new Date().toLocaleDateString()}</p>
             </div>
           </div>
@@ -1847,7 +1854,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               <p className="font-mono-num text-xl font-bold text-slate-900">
                 {acc !== null ? `${acc}%` : '—'}
               </p>
-              <p className="text-xs text-slate-500">Online Accuracy</p>
+              <p className="text-xs text-slate-500">{lang === 'ar' ? 'الدقة الإلكترونية' : 'Online Accuracy'}</p>
             </div>
             <div className="rounded-xl bg-slate-50 p-3 text-center">
               <p className="font-mono-num text-xl font-bold text-slate-900">

@@ -28,6 +28,35 @@ export function getOwnerSchoolId(): string | null {
   return ownerSchoolId;
 }
 
+export function getAppLanguage(): 'en' | 'ar' {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem('campfire_lang');
+      if (saved === 'ar' || saved === 'en') return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    if (typeof document !== 'undefined' && document.documentElement?.lang === 'ar') {
+      return 'ar';
+    }
+  }
+  return 'en';
+}
+
+export function setAppLanguagePreference(lang: 'en' | 'ar'): void {
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem('campfire_lang', lang);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  }
+}
+
 export function getRateLimitWaitMs(): number {
   return Math.max(0, rateLimitUntilMs - Date.now());
 }
@@ -61,6 +90,7 @@ export async function apiRequest<T = any>(
 ): Promise<T> {
   const { skipRateLimitRetry = false, ...fetchOptions } = options;
   const maxAttempts = skipRateLimitRetry ? 1 : 3;
+  const currentLang = getAppLanguage();
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (!skipRateLimitRetry) {
@@ -79,6 +109,9 @@ export async function apiRequest<T = any>(
     }
     if (ownerSchoolId) {
       headers.set('X-Owner-School-Id', ownerSchoolId);
+    }
+    if (!headers.has('Accept-Language')) {
+      headers.set('Accept-Language', currentLang);
     }
     const isFormData = typeof FormData !== 'undefined' && fetchOptions.body instanceof FormData;
     if (!isFormData && !headers.has('Content-Type')) {
@@ -102,7 +135,11 @@ export async function apiRequest<T = any>(
     } catch (err: any) {
       if (timeoutId) clearTimeout(timeoutId);
       if (err?.name === 'AbortError') {
-        throw new Error('The AI request took too long. Please wait 15 seconds and try again.');
+        throw new Error(
+          currentLang === 'ar'
+            ? 'استغرق طلب الذكاء الاصطناعي وقتاً طويلاً. يرجى الانتظار ١٥ ثانية والمحاولة مرة أخرى.'
+            : 'The AI request took too long. Please wait 15 seconds and try again.',
+        );
       }
       if (!skipRateLimitRetry && attempt < maxAttempts - 1 && !fetchOptions.signal?.aborted) {
         await sleep(2000 * (attempt + 1));
@@ -137,17 +174,29 @@ export async function apiRequest<T = any>(
 
     if (!res.ok) {
       if (!data?.error && res.status === 429) {
-        throw new Error('Too many requests right now — please wait a few seconds and try again.');
+        throw new Error(
+          currentLang === 'ar'
+            ? 'طلبات كثيرة في الوقت نفسه — يرجى الانتظار بضع ثوانٍ والمحاولة مرة أخرى.'
+            : 'Too many requests right now — please wait a few seconds and try again.',
+        );
       }
       if (!data?.error && (res.status === 502 || res.status === 503 || res.status === 504)) {
-        throw new Error('The server is waking up or temporarily busy. Please wait 15 seconds and try again.');
+        throw new Error(
+          currentLang === 'ar'
+            ? 'الخادم مشغول مؤقتاً الآن. يرجى الانتظار ١٥ ثانية والمحاولة مرة أخرى.'
+            : 'The server is waking up or temporarily busy. Please wait 15 seconds and try again.',
+        );
       }
       throw new Error(data?.error || `Request failed (${res.status})`);
     }
     return data as T;
   }
 
-  throw new Error('Too many requests right now — please wait a few seconds and try again.');
+  throw new Error(
+    currentLang === 'ar'
+      ? 'طلبات كثيرة في الوقت نفسه — يرجى الانتظار بضع ثوانٍ والمحاولة مرة أخرى.'
+      : 'Too many requests right now — please wait a few seconds and try again.',
+  );
 }
 
 export async function uploadFile(file: File): Promise<{ url: string; originalName: string; mimeType: string }> {

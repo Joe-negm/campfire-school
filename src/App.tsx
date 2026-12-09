@@ -65,6 +65,7 @@ import {
   uploadFile,
 } from './lib/api';
 import { getHierarchyLabel, isHeadOfDepartment, isHeadOfSubject } from './lib/hierarchy';
+import { LanguageSwitcher, useI18n } from './lib/i18n';
 import { formatOfflineDuration } from './lib/presence';
 import type {
   AttemptResult,
@@ -131,113 +132,117 @@ function getTabsForRole(
   user: UserProfile,
   departments: Department[],
   subjects: Subject[],
+  t: (k: string, fb?: string) => string,
 ): NavItem[] {
   const isHoD = isHeadOfDepartment(user, departments);
   const isHoS = isHeadOfSubject(user, subjects);
   switch (user.role) {
     case 'owner':
       return [
-        { id: 'schools', label: 'Schools', icon: <Building2 className="h-4 w-4" /> },
-        { id: 'billing', label: 'Subscriptions & Promo', icon: <CreditCard className="h-4 w-4" /> },
-        { id: 'questions', label: 'Subjects & Bank', icon: <Layers className="h-4 w-4" /> },
-        { id: 'quiz-maker', label: 'Quiz Maker', icon: <CheckSquare className="h-4 w-4" /> },
-        { id: 'teachers', label: 'Leadership & Staff', icon: <ShieldCheck className="h-4 w-4" /> },
-        { id: 'classroom', label: 'Classes & Roster', icon: <Users className="h-4 w-4" /> },
-        { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
-        { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
-        { id: 'tasks', label: 'Task Requests', icon: <ClipboardList className="h-4 w-4" /> },
-        { id: 'homework', label: 'Homework', icon: <CheckSquare className="h-4 w-4" /> },
-        { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
-        { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
-        { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
-        { id: 'reports', label: 'Reports & AI', icon: <BarChart3 className="h-4 w-4" /> },
-        { id: 'data-analysis', label: 'Data Analysis', icon: <TrendingUp className="h-4 w-4" /> },
-        { id: 'games', label: 'HTML Games', icon: <Gamepad2 className="h-4 w-4" /> },
-        { id: 'feed', label: 'Campfire Feed', icon: <Sparkles className="h-4 w-4" /> },
-        { id: 'certificates', label: 'Certificates', icon: <Award className="h-4 w-4" /> },
-        { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-4 w-4" /> },
+        { id: 'schools', label: t('tab_schools', 'Schools'), icon: <Building2 className="h-4 w-4" /> },
+        { id: 'billing', label: t('tab_billing', 'Subscriptions & Promo'), icon: <CreditCard className="h-4 w-4" /> },
+        { id: 'questions', label: t('tab_questions', 'Subjects & Bank'), icon: <Layers className="h-4 w-4" /> },
+        { id: 'quiz-maker', label: t('tab_quiz_maker', 'Quiz Maker'), icon: <CheckSquare className="h-4 w-4" /> },
+        { id: 'teachers', label: t('tab_teachers', 'Leadership & Staff'), icon: <ShieldCheck className="h-4 w-4" /> },
+        { id: 'classroom', label: t('tab_classroom_owner', 'Classes & Roster'), icon: <Users className="h-4 w-4" /> },
+        { id: 'schedule', label: t('tab_schedule', 'School Schedule'), icon: <Calendar className="h-4 w-4" /> },
+        { id: 'weekly-plans', label: t('tab_weekly_plans', 'Weekly Plans'), icon: <CalendarDays className="h-4 w-4" /> },
+        { id: 'tasks', label: t('tab_tasks', 'Task Requests'), icon: <ClipboardList className="h-4 w-4" /> },
+        { id: 'homework', label: t('tab_homework', 'Homework'), icon: <CheckSquare className="h-4 w-4" /> },
+        { id: 'attendance', label: t('tab_attendance', 'Attendance'), icon: <ClipboardCheck className="h-4 w-4" /> },
+        { id: 'materials', label: t('tab_materials', 'Materials & Live'), icon: <FolderOpen className="h-4 w-4" /> },
+        { id: 'marks', label: t('tab_marks', 'Marks & Notes'), icon: <FileSpreadsheet className="h-4 w-4" /> },
+        { id: 'reports', label: t('tab_reports', 'Reports & AI'), icon: <BarChart3 className="h-4 w-4" /> },
+        { id: 'data-analysis', label: t('tab_data_analysis', 'Data Analysis'), icon: <TrendingUp className="h-4 w-4" /> },
+        { id: 'games', label: t('tab_games_owner', 'HTML Games'), icon: <Gamepad2 className="h-4 w-4" /> },
+        { id: 'feed', label: t('tab_feed', 'Campfire Feed'), icon: <Sparkles className="h-4 w-4" /> },
+        { id: 'certificates', label: t('tab_certificates', 'Certificates'), icon: <Award className="h-4 w-4" /> },
+        { id: 'leaderboard', label: t('tab_leaderboard', 'Leaderboard'), icon: <Trophy className="h-4 w-4" /> },
       ];
     case 'admin':
       return [
-        { id: 'classroom', label: 'School Roster', icon: <Users className="h-4 w-4" /> },
-        { id: 'teachers', label: 'Leadership & Staff', icon: <ShieldCheck className="h-4 w-4" /> },
-        { id: 'questions', label: 'Subjects & Bank', icon: <Layers className="h-4 w-4" /> },
-        { id: 'quiz-maker', label: 'Quiz Maker', icon: <CheckSquare className="h-4 w-4" /> },
-        { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
-        { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
-        { id: 'tasks', label: 'Task Requests', icon: <ClipboardList className="h-4 w-4" /> },
-        { id: 'homework', label: 'Homework', icon: <CheckSquare className="h-4 w-4" /> },
-        { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
-        { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
-        { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
-        { id: 'reports', label: 'Reports & AI', icon: <BarChart3 className="h-4 w-4" /> },
-        { id: 'data-analysis', label: 'Data Analysis', icon: <TrendingUp className="h-4 w-4" /> },
-        { id: 'games', label: 'Game Arcade', icon: <Gamepad2 className="h-4 w-4" /> },
-        { id: 'feed', label: 'Campfire Feed', icon: <Sparkles className="h-4 w-4" /> },
-        { id: 'certificates', label: 'Certificates', icon: <Award className="h-4 w-4" /> },
-        { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-4 w-4" /> },
+        { id: 'classroom', label: t('tab_classroom_admin', 'School Roster'), icon: <Users className="h-4 w-4" /> },
+        { id: 'teachers', label: t('tab_teachers', 'Leadership & Staff'), icon: <ShieldCheck className="h-4 w-4" /> },
+        { id: 'questions', label: t('tab_questions', 'Subjects & Bank'), icon: <Layers className="h-4 w-4" /> },
+        { id: 'quiz-maker', label: t('tab_quiz_maker', 'Quiz Maker'), icon: <CheckSquare className="h-4 w-4" /> },
+        { id: 'schedule', label: t('tab_schedule', 'School Schedule'), icon: <Calendar className="h-4 w-4" /> },
+        { id: 'weekly-plans', label: t('tab_weekly_plans', 'Weekly Plans'), icon: <CalendarDays className="h-4 w-4" /> },
+        { id: 'tasks', label: t('tab_tasks', 'Task Requests'), icon: <ClipboardList className="h-4 w-4" /> },
+        { id: 'homework', label: t('tab_homework', 'Homework'), icon: <CheckSquare className="h-4 w-4" /> },
+        { id: 'attendance', label: t('tab_attendance', 'Attendance'), icon: <ClipboardCheck className="h-4 w-4" /> },
+        { id: 'materials', label: t('tab_materials', 'Materials & Live'), icon: <FolderOpen className="h-4 w-4" /> },
+        { id: 'marks', label: t('tab_marks', 'Marks & Notes'), icon: <FileSpreadsheet className="h-4 w-4" /> },
+        { id: 'reports', label: t('tab_reports', 'Reports & AI'), icon: <BarChart3 className="h-4 w-4" /> },
+        { id: 'data-analysis', label: t('tab_data_analysis', 'Data Analysis'), icon: <TrendingUp className="h-4 w-4" /> },
+        { id: 'games', label: t('tab_games', 'Game Arcade'), icon: <Gamepad2 className="h-4 w-4" /> },
+        { id: 'feed', label: t('tab_feed', 'Campfire Feed'), icon: <Sparkles className="h-4 w-4" /> },
+        { id: 'certificates', label: t('tab_certificates', 'Certificates'), icon: <Award className="h-4 w-4" /> },
+        { id: 'leaderboard', label: t('tab_leaderboard', 'Leaderboard'), icon: <Trophy className="h-4 w-4" /> },
       ];
     case 'teacher':
       return [
-        { id: 'classroom', label: 'My Classroom', icon: <Users className="h-4 w-4" /> },
+        { id: 'classroom', label: t('tab_classroom_teacher', 'My Classroom'), icon: <Users className="h-4 w-4" /> },
         ...(isHoD || isHoS
           ? [
               {
                 id: 'teachers' as AppTab,
-                label: isHoD ? 'Department Staff' : 'Subject Staff',
+                label: isHoD
+                  ? t('tab_dept_staff', 'Department Staff')
+                  : t('tab_subj_staff', 'Subject Staff'),
                 icon: <ShieldCheck className="h-4 w-4" />,
               },
             ]
           : []),
-        { id: 'questions', label: 'Topics & Bank', icon: <Layers className="h-4 w-4" /> },
-        { id: 'quiz-maker', label: 'Quiz Maker', icon: <CheckSquare className="h-4 w-4" /> },
-        { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
-        { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
-        { id: 'tasks', label: 'My Tasks', icon: <ClipboardList className="h-4 w-4" /> },
-        { id: 'homework', label: 'Homework', icon: <CheckSquare className="h-4 w-4" /> },
-        { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
-        { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
-        { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
-        { id: 'reports', label: 'Reports & AI', icon: <BarChart3 className="h-4 w-4" /> },
-        { id: 'data-analysis', label: 'Data Analysis', icon: <TrendingUp className="h-4 w-4" /> },
-        { id: 'games', label: 'Game Arcade', icon: <Gamepad2 className="h-4 w-4" /> },
-        { id: 'feed', label: 'Campfire Feed', icon: <Sparkles className="h-4 w-4" /> },
-        { id: 'certificates', label: 'Certificates', icon: <Award className="h-4 w-4" /> },
-        { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-4 w-4" /> },
+        { id: 'questions', label: t('tab_topics_bank', 'Topics & Bank'), icon: <Layers className="h-4 w-4" /> },
+        { id: 'quiz-maker', label: t('tab_quiz_maker', 'Quiz Maker'), icon: <CheckSquare className="h-4 w-4" /> },
+        { id: 'schedule', label: t('tab_schedule', 'School Schedule'), icon: <Calendar className="h-4 w-4" /> },
+        { id: 'weekly-plans', label: t('tab_weekly_plans', 'Weekly Plans'), icon: <CalendarDays className="h-4 w-4" /> },
+        { id: 'tasks', label: t('tab_my_tasks', 'My Tasks'), icon: <ClipboardList className="h-4 w-4" /> },
+        { id: 'homework', label: t('tab_homework', 'Homework'), icon: <CheckSquare className="h-4 w-4" /> },
+        { id: 'attendance', label: t('tab_attendance', 'Attendance'), icon: <ClipboardCheck className="h-4 w-4" /> },
+        { id: 'materials', label: t('tab_materials', 'Materials & Live'), icon: <FolderOpen className="h-4 w-4" /> },
+        { id: 'marks', label: t('tab_marks', 'Marks & Notes'), icon: <FileSpreadsheet className="h-4 w-4" /> },
+        { id: 'reports', label: t('tab_reports', 'Reports & AI'), icon: <BarChart3 className="h-4 w-4" /> },
+        { id: 'data-analysis', label: t('tab_data_analysis', 'Data Analysis'), icon: <TrendingUp className="h-4 w-4" /> },
+        { id: 'games', label: t('tab_games', 'Game Arcade'), icon: <Gamepad2 className="h-4 w-4" /> },
+        { id: 'feed', label: t('tab_feed', 'Campfire Feed'), icon: <Sparkles className="h-4 w-4" /> },
+        { id: 'certificates', label: t('tab_certificates', 'Certificates'), icon: <Award className="h-4 w-4" /> },
+        { id: 'leaderboard', label: t('tab_leaderboard', 'Leaderboard'), icon: <Trophy className="h-4 w-4" /> },
       ];
     case 'student':
       return [
-        { id: 'practice', label: 'Practice Arena', icon: <BookOpen className="h-4 w-4" /> },
-        { id: 'quiz-maker', label: 'Quizzes', icon: <CheckSquare className="h-4 w-4" /> },
-        { id: 'homework', label: 'Homework', icon: <ClipboardList className="h-4 w-4" /> },
-        { id: 'challenges', label: '1v1 & Crossword', icon: <Swords className="h-4 w-4" /> },
-        { id: 'games', label: 'Game Arcade', icon: <Gamepad2 className="h-4 w-4" /> },
-        { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
-        { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
-        { id: 'materials', label: 'Lessons & Files', icon: <FolderOpen className="h-4 w-4" /> },
-        { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
-        { id: 'parent-progress', label: 'My Progress', icon: <BarChart3 className="h-4 w-4" /> },
-        { id: 'feed', label: 'Campfire Feed', icon: <Sparkles className="h-4 w-4" /> },
-        { id: 'class-leaderboard', label: 'Class Ranks', icon: <Grid3X3 className="h-4 w-4" /> },
-        { id: 'certificates', label: 'Certificates', icon: <Award className="h-4 w-4" /> },
-        { id: 'leaderboard', label: 'Global Ranks', icon: <Trophy className="h-4 w-4" /> },
+        { id: 'practice', label: t('tab_practice', 'Practice Arena'), icon: <BookOpen className="h-4 w-4" /> },
+        { id: 'quiz-maker', label: t('tab_quizzes', 'Quizzes'), icon: <CheckSquare className="h-4 w-4" /> },
+        { id: 'homework', label: t('tab_homework', 'Homework'), icon: <ClipboardList className="h-4 w-4" /> },
+        { id: 'challenges', label: t('tab_challenges', '1v1 & Crossword'), icon: <Swords className="h-4 w-4" /> },
+        { id: 'games', label: t('tab_games', 'Game Arcade'), icon: <Gamepad2 className="h-4 w-4" /> },
+        { id: 'schedule', label: t('tab_schedule', 'School Schedule'), icon: <Calendar className="h-4 w-4" /> },
+        { id: 'weekly-plans', label: t('tab_weekly_plans', 'Weekly Plans'), icon: <CalendarDays className="h-4 w-4" /> },
+        { id: 'materials', label: t('tab_materials_student', 'Lessons & Files'), icon: <FolderOpen className="h-4 w-4" /> },
+        { id: 'attendance', label: t('tab_attendance', 'Attendance'), icon: <ClipboardCheck className="h-4 w-4" /> },
+        { id: 'parent-progress', label: t('tab_my_progress', 'My Progress'), icon: <BarChart3 className="h-4 w-4" /> },
+        { id: 'feed', label: t('tab_feed', 'Campfire Feed'), icon: <Sparkles className="h-4 w-4" /> },
+        { id: 'class-leaderboard', label: t('tab_class_ranks', 'Class Ranks'), icon: <Grid3X3 className="h-4 w-4" /> },
+        { id: 'certificates', label: t('tab_certificates', 'Certificates'), icon: <Award className="h-4 w-4" /> },
+        { id: 'leaderboard', label: t('tab_global_ranks', 'Global Ranks'), icon: <Trophy className="h-4 w-4" /> },
       ];
     case 'parent':
       return [
-        { id: 'parent-progress', label: 'Child Progress', icon: <BarChart3 className="h-4 w-4" /> },
-        { id: 'homework', label: 'Homework', icon: <CheckSquare className="h-4 w-4" /> },
-        { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
-        { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
-        { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
-        { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
-        { id: 'feed', label: 'Campfire Feed', icon: <Sparkles className="h-4 w-4" /> },
-        { id: 'certificates', label: 'Certificates', icon: <Award className="h-4 w-4" /> },
-        { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-4 w-4" /> },
+        { id: 'parent-progress', label: t('tab_child_progress', 'Child Progress'), icon: <BarChart3 className="h-4 w-4" /> },
+        { id: 'homework', label: t('tab_homework', 'Homework'), icon: <CheckSquare className="h-4 w-4" /> },
+        { id: 'weekly-plans', label: t('tab_weekly_plans', 'Weekly Plans'), icon: <CalendarDays className="h-4 w-4" /> },
+        { id: 'schedule', label: t('tab_schedule', 'School Schedule'), icon: <Calendar className="h-4 w-4" /> },
+        { id: 'attendance', label: t('tab_attendance', 'Attendance'), icon: <ClipboardCheck className="h-4 w-4" /> },
+        { id: 'materials', label: t('tab_materials', 'Materials & Live'), icon: <FolderOpen className="h-4 w-4" /> },
+        { id: 'feed', label: t('tab_feed', 'Campfire Feed'), icon: <Sparkles className="h-4 w-4" /> },
+        { id: 'certificates', label: t('tab_certificates', 'Certificates'), icon: <Award className="h-4 w-4" /> },
+        { id: 'leaderboard', label: t('tab_leaderboard', 'Leaderboard'), icon: <Trophy className="h-4 w-4" /> },
       ];
   }
 }
 
 export default function App() {
+  const { lang, dir, t } = useI18n();
   const [booting, setBooting] = useState(true);
   const [needsOwnerSetup, setNeedsOwnerSetup] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
@@ -416,11 +421,11 @@ export default function App() {
       setActiveOwnerSchool(null);
       setCurrentUser(user);
       setNeedsOwnerSetup(false);
-      const roleTabs = getTabsForRole(user, departments, subjects);
+      const roleTabs = getTabsForRole(user, departments, subjects, t);
       setActiveTab(roleTabs[0].id);
       await loadWorkspaceData(user);
     },
-    [departments, loadWorkspaceData, subjects],
+    [departments, loadWorkspaceData, subjects, t],
   );
 
   const enterSchoolView = useCallback(
@@ -459,14 +464,14 @@ export default function App() {
       setInspectedStaff(staff);
       setMessagesOpen(false);
       setMobileNavOpen(false);
-      const staffTabs = getTabsForRole(staff, departments, subjects);
-      if (!staffTabs.some((t) => t.id === activeTab)) {
+      const staffTabs = getTabsForRole(staff, departments, subjects, t);
+      if (!staffTabs.some((tab) => tab.id === activeTab)) {
         setActiveTab(staffTabs[0]?.id || 'classroom');
       }
       await loadWorkspaceData(staff);
       notify(`Viewing ${staff.full_name}’s account in read-only mode.`, 'info');
     },
-    [activeTab, departments, loadWorkspaceData, notify, subjects],
+    [activeTab, departments, loadWorkspaceData, notify, subjects, t],
   );
 
   const exitStaffView = useCallback(async () => {
@@ -475,14 +480,14 @@ export default function App() {
     setMessagesOpen(false);
     setMobileNavOpen(false);
     if (currentUser) {
-      const ownTabs = getTabsForRole(currentUser, departments, subjects);
-      if (!ownTabs.some((t) => t.id === activeTab)) {
+      const ownTabs = getTabsForRole(currentUser, departments, subjects, t);
+      if (!ownTabs.some((tab) => tab.id === activeTab)) {
         setActiveTab(ownTabs[0]?.id || 'classroom');
       }
       await loadWorkspaceData(currentUser);
       notify('Returned to your account.', 'info');
     }
-  }, [activeTab, currentUser, departments, loadWorkspaceData, notify, subjects]);
+  }, [activeTab, currentUser, departments, loadWorkspaceData, notify, subjects, t]);
 
   const loadWorkspaceDataRef = useRef(loadWorkspaceData);
   useEffect(() => {
@@ -818,8 +823,8 @@ export default function App() {
   };
 
   const navItems = useMemo(
-    () => (effectiveUser ? getTabsForRole(effectiveUser, departments, subjects) : []),
-    [effectiveUser, departments, subjects],
+    () => (effectiveUser ? getTabsForRole(effectiveUser, departments, subjects, t) : []),
+    [effectiveUser, departments, subjects, lang],
   );
 
   const currentHierarchyLabel = useMemo(
@@ -852,12 +857,12 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen math-grid-bg flex items-center justify-center p-6">
+      <div className="min-h-screen math-grid-bg flex items-center justify-center p-6" dir={dir}>
         <div className="bg-white border border-slate-200 rounded-2xl px-8 py-6 shadow-sm text-center">
           <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white mb-3">
             <GraduationCap className="h-5 w-5" />
           </div>
-          <p className="text-sm font-semibold text-slate-900">Loading Campfire...</p>
+          <p className="text-sm font-semibold text-slate-900">{t('loading_workspace', 'Loading Campfire...')}</p>
         </div>
       </div>
     );
@@ -1219,9 +1224,9 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
+    <div dir={dir} className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 lg:start-0 bg-white border-e border-slate-200 z-30">
         <div className="px-5 py-5 border-b border-slate-200 flex items-center gap-3">
           {activeSchool?.logo_url ? (
             <img
@@ -1239,10 +1244,10 @@ export default function App() {
           )}
           <div className="min-w-0">
             <p className="text-sm font-extrabold text-slate-900 truncate font-['Outfit']">
-              Campfire
+              {t('brand_name', 'Campfire')}
             </p>
             <p className="text-[11px] font-medium text-slate-500 truncate">
-              {activeOwnerSchool?.name || effectiveUser.school_name || 'School & AI Hub'}
+              {activeOwnerSchool?.name || effectiveUser.school_name || t('school_ai_hub', 'School & AI Hub')}
             </p>
           </div>
         </div>
@@ -1283,7 +1288,7 @@ export default function App() {
           <div className="px-3 py-3 border-t border-slate-200 bg-indigo-50/50 space-y-1.5">
             <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-indigo-900">
               <Building2 className="h-3.5 w-3.5" />
-              School System
+              {t('school_system_scope', 'School System')}
             </label>
             <select
               value={activeOwnerSchool?.id || ''}
@@ -1298,7 +1303,7 @@ export default function App() {
               }}
               className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
             >
-              <option value="">All Schools (Platform)</option>
+              <option value="">{t('all_schools_platform', 'All Schools (Platform)')}</option>
               {schools.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -1312,7 +1317,7 @@ export default function App() {
           <div className="px-3 py-3 border-t border-slate-200 bg-teal-50/40 space-y-1.5">
             <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-teal-800">
               <Eye className="h-3.5 w-3.5" />
-              Staff Account View
+              {t('staff_account_view', 'Staff Account View')}
             </label>
             <select
               value={inspectedStaff?.id || ''}
@@ -1327,7 +1332,7 @@ export default function App() {
               }}
               className="w-full rounded-lg border border-teal-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
             >
-              <option value="">My Account ({currentUser.full_name})</option>
+              <option value="">{t('my_account', 'My Account')} ({currentUser.full_name})</option>
               {supervisedStaff.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.full_name} — {getHierarchyLabel(s, departments, subjects)}
@@ -1349,8 +1354,8 @@ export default function App() {
               <p className="text-xs font-bold text-slate-900 truncate">{effectiveUser.full_name}</p>
               <p className="text-[11px] text-slate-600 mt-0.5 truncate">
                 {currentHierarchyLabel}
-                {effectiveUser.role === 'student' ? ` · ${effectiveUser.score} pts` : ''}
-                {isReadOnlyStaffView ? ' · Add-Only' : ''}
+                {effectiveUser.role === 'student' ? ` · ${effectiveUser.score} ${t('pts', 'pts')}` : ''}
+                {isReadOnlyStaffView ? ` · ${lang === 'ar' ? 'إضافة فقط' : 'Add-Only'}` : ''}
               </p>
             </div>
           </div>
@@ -1358,8 +1363,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAvatarModalOpen(true)}
-              title="Change profile picture"
-              aria-label="Change profile picture"
+              title={lang === 'ar' ? 'تغيير الصورة الشخصية' : 'Change profile picture'}
+              aria-label={lang === 'ar' ? 'تغيير الصورة الشخصية' : 'Change profile picture'}
               className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
             >
               <Camera className="h-3.5 w-3.5" />
@@ -1375,7 +1380,7 @@ export default function App() {
             className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
             onClick={() => setMobileNavOpen(false)}
           />
-          <aside className="relative w-72 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col z-10">
+          <aside className="relative w-72 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col z-10 border-e border-slate-200">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 {activeSchool?.logo_url ? (
@@ -1393,7 +1398,7 @@ export default function App() {
                   />
                 )}
                 <span className="text-sm font-extrabold text-slate-900 font-['Outfit']">
-                  Campfire
+                  {t('brand_name', 'Campfire')}
                 </span>
               </div>
               <button
@@ -1432,7 +1437,7 @@ export default function App() {
               <div className="p-3 border-t border-slate-200 bg-indigo-50/50 space-y-1.5">
                 <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-indigo-900">
                   <Building2 className="h-3.5 w-3.5" />
-                  School System
+                  {t('school_system_scope', 'School System')}
                 </label>
                 <select
                   value={activeOwnerSchool?.id || ''}
@@ -1447,7 +1452,7 @@ export default function App() {
                   }}
                   className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
                 >
-                  <option value="">All Schools (Platform)</option>
+                  <option value="">{t('all_schools_platform', 'All Schools (Platform)')}</option>
                   {schools.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -1460,7 +1465,7 @@ export default function App() {
               <div className="p-3 border-t border-slate-200 bg-teal-50/40 space-y-1.5">
                 <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-teal-800">
                   <Eye className="h-3.5 w-3.5" />
-                  Staff Account View
+                  {t('staff_account_view', 'Staff Account View')}
                 </label>
                 <select
                   value={inspectedStaff?.id || ''}
@@ -1475,7 +1480,7 @@ export default function App() {
                   }}
                   className="w-full rounded-lg border border-teal-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
                 >
-                  <option value="">My Account ({currentUser.full_name})</option>
+                  <option value="">{t('my_account', 'My Account')} ({currentUser.full_name})</option>
                   {supervisedStaff.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.full_name} — {getHierarchyLabel(s, departments, subjects)}
@@ -1492,7 +1497,7 @@ export default function App() {
       )}
 
       {/* Main Column */}
-      <div className="flex-1 min-w-0 max-w-full lg:pl-64 flex flex-col min-h-screen">
+      <div className="flex-1 min-w-0 max-w-full lg:ps-64 flex flex-col min-h-screen">
         {/* 3-Zone Top Bar */}
         <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
           {/* Zone 1: Menu + Active Section */}
@@ -1500,13 +1505,13 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="lg:hidden p-2 -ms-2 rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
             </button>
             <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate font-['Outfit']">
-              {activeNavMeta?.label || 'Workspace'}
+              {activeNavMeta?.label || t('workspace', 'Workspace')}
             </h1>
           </div>
 
@@ -1518,21 +1523,23 @@ export default function App() {
             {isReadOnlyStaffView && (
               <>
                 <span className="mx-2 text-slate-300">·</span>
-                <span className="text-amber-700 font-bold">Add-Only Staff View</span>
+                <span className="text-amber-700 font-bold">{t('add_only_staff_view', 'Add-Only Staff View')}</span>
               </>
             )}
             {effectiveUser.role === 'student' && (
               <>
                 <span className="mx-2 text-slate-300">·</span>
-                <span className="text-teal-700 font-bold">{effectiveUser.score} pts</span>
+                <span className="text-teal-700 font-bold">{effectiveUser.score} {t('pts', 'pts')}</span>
                 <span className="mx-2 text-slate-300">·</span>
-                <span>{effectiveUser.questions_solved} solved</span>
+                <span>{effectiveUser.questions_solved} {t('solved', 'solved')}</span>
               </>
             )}
           </div>
 
-          {/* Zone 3: Online Presence + Real-time Inbox + Profile Photo + Sign Out */}
+          {/* Zone 3: Language Switcher + Online Presence + Real-time Inbox + Profile Photo + Sign Out */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
+            <LanguageSwitcher compact />
+
             {effectiveUser.role !== 'parent' && (
               <div className="relative">
                 <button
@@ -1544,23 +1551,29 @@ export default function App() {
                   className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
                 >
                   <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-                  <span className="hidden sm:inline">Online</span>
+                  <span className="hidden sm:inline">{t('online', 'Online')}</span>
                   <span className="tabular-nums font-bold text-teal-700">{onlineNowCount}</span>
                 </button>
 
                 {presenceOpen && (
-                  <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl z-40">
+                  <div className="absolute end-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl z-40">
                     <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-2">
                       <div>
                         <p className="text-xs font-bold text-slate-900">
-                          Active &amp; Online Now ({onlineNowCount})
+                          {t('active_online_now', 'Active & Online Now')} ({onlineNowCount})
                         </p>
                         <p className="text-[11px] text-slate-500">
                           {effectiveUser.role === 'student'
-                            ? 'Students in your Year Group'
+                            ? lang === 'ar'
+                              ? 'زملاؤك في نفس السنة الدراسية'
+                              : 'Students in your Year Group'
                             : effectiveUser.role === 'teacher' && getHierarchyLabel(effectiveUser, departments, subjects) === 'Subject Teacher'
-                              ? 'Your students online status'
-                              : 'Teachers, admins & students online'}
+                              ? lang === 'ar'
+                                ? 'حالة اتصال طلابك'
+                                : 'Your students online status'
+                              : lang === 'ar'
+                                ? 'المعلمون والمديرون والطلاب المتصلون'
+                                : 'Teachers, admins & students online'}
                         </p>
                       </div>
                       <button
@@ -1575,7 +1588,7 @@ export default function App() {
                     <div className="max-h-64 space-y-1.5 overflow-y-auto">
                       {onlineUsers.length === 0 ? (
                         <p className="py-4 text-center text-xs text-slate-500">
-                          No active users in your visibility scope yet.
+                          {t('no_active_users', 'No active users in your visibility scope yet.')}
                         </p>
                       ) : (
                         onlineUsers.map((u) => (
@@ -1606,7 +1619,7 @@ export default function App() {
                               }`}
                             >
                               {u.online
-                                ? 'Online now'
+                                ? lang === 'ar' ? 'متصل الآن' : 'Online now'
                                 : formatOfflineDuration(u.last_seen_at, u.offline_duration_sec, presenceNowMs)}
                             </span>
                           </div>
@@ -1625,10 +1638,14 @@ export default function App() {
                 type="button"
                 onClick={() => setSeenActivityOpen(true)}
                 className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-                title="See when students or parents viewed messages, materials, questions, or quizzes"
+                title={
+                  lang === 'ar'
+                    ? 'معرفة متى شاهد الطلاب أو أولياء الأمور الرسائل أو الدروس أو الاختبارات'
+                    : 'See when students or parents viewed messages, materials, questions, or quizzes'
+                }
               >
                 <Eye className="h-3.5 w-3.5 text-teal-600" />
-                <span className="hidden sm:inline">Seen</span>
+                <span className="hidden sm:inline">{lang === 'ar' ? 'المشاهدات' : 'Seen'}</span>
               </button>
             )}
 
@@ -1642,10 +1659,12 @@ export default function App() {
             >
               <MessageSquare className="h-3.5 w-3.5 text-teal-600" />
               <span className="hidden sm:inline">
-                {isReadOnlyStaffView ? 'Staff Inbox' : 'Messages'}
+                {isReadOnlyStaffView
+                  ? lang === 'ar' ? 'بريد الموظف' : 'Staff Inbox'
+                  : t('messages', 'Messages')}
               </span>
               {unreadCount > 0 && (
-                <span className="ml-0.5 rounded-md bg-teal-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                <span className="ms-0.5 rounded-md bg-teal-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
                   {unreadCount}
                 </span>
               )}
@@ -1659,10 +1678,10 @@ export default function App() {
                   type="button"
                   onClick={() => setPromoModalOpen(true)}
                   className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2 sm:px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
-                  title="Redeem Gift Promo Code"
+                  title={lang === 'ar' ? 'استخدام كود هدية' : 'Redeem Gift Promo Code'}
                 >
                   <Gift className="h-3.5 w-3.5 text-emerald-700" />
-                  <span className="hidden sm:inline">Redeem Gift</span>
+                  <span className="hidden sm:inline">{lang === 'ar' ? 'كود هدية' : 'Redeem Gift'}</span>
                 </button>
               )}
 
@@ -1683,10 +1702,10 @@ export default function App() {
               type="button"
               onClick={handleSignOut}
               className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 cursor-pointer whitespace-nowrap"
-              aria-label="Sign Out"
+              aria-label={t('sign_out', 'Sign Out')}
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
+              <span className="hidden sm:inline">{t('sign_out', 'Sign Out')}</span>
             </button>
           </div>
         </header>
@@ -1707,7 +1726,7 @@ export default function App() {
                 onClick={() => setActiveReminder(null)}
                 className="rounded-lg bg-white border border-teal-200 px-3 py-1 text-xs font-semibold text-teal-900 hover:bg-teal-100 cursor-pointer shrink-0"
               >
-                Dismiss
+                {lang === 'ar' ? 'إغلاق' : 'Dismiss'}
               </button>
             </div>
           )}
@@ -1718,10 +1737,14 @@ export default function App() {
                 <Building2 className="h-4 w-4 text-indigo-800 mt-0.5 shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-bold text-indigo-950 truncate">
-                    Viewing School System: {activeOwnerSchool.name} — Separate Entity
+                    {lang === 'ar'
+                      ? `عرض نظام مدرسة: ${activeOwnerSchool.name} — كيان مستقل`
+                      : `Viewing School System: ${activeOwnerSchool.name} — Separate Entity`}
                   </p>
                   <p className="text-xs text-indigo-800">
-                    Students, classes, homework, attendance, marks, quizzes, and staff shown here belong exclusively to {activeOwnerSchool.name}.
+                    {lang === 'ar'
+                      ? `جميع الطلاب والفصول والواجبات والحضور والدرجات والاختبارات المعروضة هنا تخص ${activeOwnerSchool.name} فقط.`
+                      : `Students, classes, homework, attendance, marks, quizzes, and staff shown here belong exclusively to ${activeOwnerSchool.name}.`}
                   </p>
                 </div>
               </div>
@@ -1748,7 +1771,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
-                  Back to All Schools
+                  {lang === 'ar' ? 'العودة إلى كل المدارس' : 'Back to All Schools'}
                 </button>
               </div>
             </div>
@@ -1760,10 +1783,14 @@ export default function App() {
                 <Eye className="h-4 w-4 text-amber-800 mt-0.5 shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-bold text-amber-950 truncate">
-                    Viewing {inspectedStaff.full_name}’s Account ({currentHierarchyLabel}) — Add-Only
+                    {lang === 'ar'
+                      ? `عرض حساب ${inspectedStaff.full_name} (${currentHierarchyLabel}) — إضافة فقط`
+                      : `Viewing ${inspectedStaff.full_name}’s Account (${currentHierarchyLabel}) — Add-Only`}
                   </p>
                   <p className="text-xs text-amber-800">
-                    You can add new students, classes, questions, quizzes, weekly plans, materials, and marks here. Editing existing items, deleting, and sending messages are disabled.
+                    {lang === 'ar'
+                      ? 'يمكنك إضافة طلاب وفصول وأسئلة واختبارات وخطط ودروس ودرجات جديدة هنا. التعديل أو الحذف وإرسال الرسائل معطل.'
+                      : 'You can add new students, classes, questions, quizzes, weekly plans, materials, and marks here. Editing existing items, deleting, and sending messages are disabled.'}
                   </p>
                 </div>
               </div>
@@ -1790,7 +1817,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
-                  Exit Staff View
+                  {t('read_only_exit', 'Exit Staff View')}
                 </button>
               </div>
             </div>
@@ -1805,10 +1832,14 @@ export default function App() {
                   <CreditCard className="h-4 w-4 text-amber-800 mt-0.5 shrink-0" />
                   <div className="min-w-0">
                     <p className="text-xs sm:text-sm font-bold text-amber-950">
-                      InstaPay Subscription Pending Owner Verification
+                      {lang === 'ar'
+                        ? 'اشتراك إنستاباي بانتظار تأكيد المالك'
+                        : 'InstaPay Subscription Pending Owner Verification'}
                     </p>
                     <p className="text-xs text-amber-800">
-                      Your account is registered and will unlock full access once the Owner verifies your InstaPay transfer—or redeem a Gift Promo Code right now.
+                      {lang === 'ar'
+                        ? 'تم تسجيل حسابك وسيتم تفعيل جميع الصلاحيات فور مراجعة تحويل إنستاباي — أو يمكنك تفعيل كود هدية الآن.'
+                        : 'Your account is registered and will unlock full access once the Owner verifies your InstaPay transfer—or redeem a Gift Promo Code right now.'}
                     </p>
                   </div>
                 </div>
@@ -1818,7 +1849,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer shrink-0"
                 >
                   <Gift className="h-3.5 w-3.5" />
-                  Redeem Gift Code
+                  {lang === 'ar' ? 'تفعيل كود هدية' : 'Redeem Gift Code'}
                 </button>
               </div>
             )}
@@ -1995,9 +2026,13 @@ export default function App() {
                   <Gift className="h-5 w-5" />
                 </span>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Redeem Gift Promo Code</h3>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {lang === 'ar' ? 'تفعيل كود هدية' : 'Redeem Gift Promo Code'}
+                  </h3>
                   <p className="text-xs text-slate-500">
-                    Unlock timed or lifetime fee removal as a gift
+                    {lang === 'ar'
+                      ? 'احصل على إعفاء مؤقت أو مدى الحياة من الرسوم كهدية'
+                      : 'Unlock timed or lifetime fee removal as a gift'}
                   </p>
                 </div>
               </div>
@@ -2013,11 +2048,14 @@ export default function App() {
 
             {effectiveUser.redeemed_promo_code && (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-                Current gift code applied: <span className="font-mono font-bold">{effectiveUser.redeemed_promo_code}</span>
+                {lang === 'ar' ? 'كود الهدية المفعّل حالياً:' : 'Current gift code applied:'}{' '}
+                <span className="font-mono font-bold">{effectiveUser.redeemed_promo_code}</span>
                 {effectiveUser.subscription_waived && !effectiveUser.waiver_expires_at
-                  ? ' (Lifetime Fee Waived)'
+                  ? lang === 'ar' ? ' (إعفاء مدى الحياة)' : ' (Lifetime Fee Waived)'
                   : effectiveUser.waiver_expires_at
-                    ? ` (Free until ${new Date(effectiveUser.waiver_expires_at).toLocaleDateString()})`
+                    ? lang === 'ar'
+                      ? ` (مجاني حتى ${new Date(effectiveUser.waiver_expires_at).toLocaleDateString()})`
+                      : ` (Free until ${new Date(effectiveUser.waiver_expires_at).toLocaleDateString()})`
                     : ''}
               </div>
             )}
@@ -2025,10 +2063,11 @@ export default function App() {
             <form onSubmit={handleRedeemPromo} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Enter Gift Promo Code
+                  {lang === 'ar' ? 'أدخل كود الهدية' : 'Enter Gift Promo Code'}
                 </label>
                 <input
                   type="text"
+                  dir="ltr"
                   value={promoCodeInput}
                   onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
                   placeholder="e.g. GIFT-MATH-2026"
@@ -2042,7 +2081,7 @@ export default function App() {
                   onClick={() => setPromoModalOpen(false)}
                   className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  Cancel
+                  {t('cancel', 'Cancel')}
                 </button>
                 <button
                   type="submit"
@@ -2050,7 +2089,9 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                 >
                   <Gift className="h-3.5 w-3.5" />
-                  {redeemingPromo ? 'Redeeming…' : 'Activate Gift Code'}
+                  {redeemingPromo
+                    ? lang === 'ar' ? 'جاري التفعيل…' : 'Redeeming…'
+                    : lang === 'ar' ? 'تفعيل الكود' : 'Activate Gift Code'}
                 </button>
               </div>
             </form>
@@ -2068,7 +2109,7 @@ function ToastStack({ toasts }: { toasts: ToastMessage[] }) {
   if (toasts.length === 0) return null;
   return (
     <div
-      className="fixed bottom-4 inset-x-3 sm:left-auto sm:right-4 z-50 flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none"
+      className="fixed bottom-4 inset-x-3 sm:start-auto sm:end-4 z-50 flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none"
       aria-live="polite"
     >
       {toasts.map((t) => {

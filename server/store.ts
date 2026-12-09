@@ -764,6 +764,13 @@ function createInitialSeed(): StoredDatabase {
       description: 'Algorithms, logic, digital literacy, and programming.',
       created_at: now,
     },
+    {
+      id: 'sub-arabic',
+      name: 'اللغة العربية (Arabic)',
+      icon: '🌙',
+      description: 'القراءة والنحو والإملاء والأدب العربي — Arabic reading, grammar, and writing.',
+      created_at: now,
+    },
   ];
 
   const topics = [
@@ -822,6 +829,14 @@ function createInitialSeed(): StoredDatabase {
       icon: '✍️',
       stage_group: 'Primary & Lower Secondary',
       description: 'Sentence structure, parts of speech, and close reading.',
+    },
+    {
+      id: 'top-arabic-grammar',
+      subject_id: 'sub-arabic',
+      name: 'النحو والقراءة (Arabic Grammar & Reading)',
+      icon: '🌙',
+      stage_group: 'Primary & Lower Secondary',
+      description: 'قواعد النحو والإملاء وفهم المقروء والتعبير باللغة العربية.',
     },
   ];
 
@@ -1147,7 +1162,35 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
         head_user_id: null,
         created_at: now,
       },
+      {
+        id: 'sub-arabic',
+        name: 'اللغة العربية (Arabic)',
+        icon: '🌙',
+        description: 'القراءة والنحو والإملاء والأدب العربي — Arabic reading, grammar, and writing.',
+        head_user_id: null,
+        created_at: now,
+      },
     ];
+    dirty = true;
+  } else if (!db.subjects.some((s) => s.id === 'sub-arabic')) {
+    db.subjects.push({
+      id: 'sub-arabic',
+      name: 'اللغة العربية (Arabic)',
+      icon: '🌙',
+      description: 'القراءة والنحو والإملاء والأدب العربي — Arabic reading, grammar, and writing.',
+      head_user_id: null,
+      created_at: now,
+    });
+    if (Array.isArray(db.topics) && !db.topics.some((t) => t.id === 'top-arabic-grammar')) {
+      db.topics.push({
+        id: 'top-arabic-grammar',
+        subject_id: 'sub-arabic',
+        name: 'النحو والقراءة (Arabic Grammar & Reading)',
+        icon: '🌙',
+        stage_group: 'Primary & Lower Secondary',
+        description: 'قواعد النحو والإملاء وفهم المقروء والتعبير باللغة العربية.',
+      });
+    }
     dirty = true;
   }
   if (!Array.isArray(db.departments)) {
@@ -1417,8 +1460,56 @@ export function saveDb(): void {
   void queueCloudDbUpload(() => (dbCache ? JSON.stringify(dbCache) : null));
 }
 
+const ARABIC_INDIC_DIGIT_MAP: Record<string, string> = {
+  '٠': '0',
+  '١': '1',
+  '٢': '2',
+  '٣': '3',
+  '٤': '4',
+  '٥': '5',
+  '٦': '6',
+  '٧': '7',
+  '٨': '8',
+  '٩': '9',
+  '۰': '0',
+  '۱': '1',
+  '۲': '2',
+  '۳': '3',
+  '۴': '4',
+  '۵': '5',
+  '۶': '6',
+  '۷': '7',
+  '۸': '8',
+  '۹': '9',
+  '٫': '.',
+  '٬': ',',
+  '٪': '%',
+  '،': ',',
+  '؟': '?',
+  '؛': ';',
+};
+
+export function convertArabicDigitsAndPunctuation(val: string): string {
+  return val.replace(/[٠-٩۰-۹٫٬٪،؟؛]/g, (ch) => ARABIC_INDIC_DIGIT_MAP[ch] ?? ch);
+}
+
+export function normalizeArabicLetters(val: string): string {
+  return convertArabicDigitsAndPunctuation(val)
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
 export function normalizeAnswerText(val: string): string {
-  return val.trim().toLowerCase().replace(/\s+/g, ' ');
+  return convertArabicDigitsAndPunctuation(val)
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
 }
 
 const ONES_WORDS: Record<string, number> = {
@@ -1462,6 +1553,59 @@ const SCALE_WORDS: Record<string, number> = {
   hundred: 100,
   thousand: 1000,
   million: 1_000_000,
+};
+
+const ARABIC_NUMBER_WORDS: Record<string, number> = {
+  صفر: 0,
+  واحد: 1,
+  واحده: 1,
+  احد: 1,
+  اثنان: 2,
+  اثنين: 2,
+  اتنين: 2,
+  ثلاثه: 3,
+  ثلاث: 3,
+  تلاته: 3,
+  اربعه: 4,
+  اربع: 4,
+  خمسه: 5,
+  خمس: 5,
+  سته: 6,
+  ست: 6,
+  سبعه: 7,
+  سبع: 7,
+  ثمانيه: 8,
+  ثمان: 8,
+  تمانيه: 8,
+  تسعه: 9,
+  تسع: 9,
+  عشره: 10,
+  عشر: 10,
+  عشرون: 20,
+  عشرين: 20,
+  ثلاثون: 30,
+  ثلاثين: 30,
+  اربعون: 40,
+  اربعين: 40,
+  خمسون: 50,
+  خمسين: 50,
+  ستون: 60,
+  ستين: 60,
+  سبعون: 70,
+  سبعين: 70,
+  ثمانون: 80,
+  ثمانين: 80,
+  تسعون: 90,
+  تسعين: 90,
+  مئه: 100,
+  مائه: 100,
+  ميه: 100,
+  الف: 1000,
+  نصف: 0.5,
+  نص: 0.5,
+  ربع: 0.25,
+  'ثلاثه ارباع': 0.75,
+  'تلات تربع': 0.75,
 };
 
 function parseIntegerWords(tokens: string[]): number | null {
@@ -1526,14 +1670,14 @@ function normalizeLatexFractions(val: string): string {
 
 export function parseNumericOrWordValue(raw: string): number | null {
   let cleaned = replaceUnicodeSuperscripts(normalizeLatexFractions(normalizeAnswerText(raw)))
-    .replace(/^(?:[a-z]\s*=\s*|answer\s*[:=]\s*|ans\s*[:=]\s*)/i, '')
+    .replace(/^(?:[a-zسص]\s*=\s*|answer\s*[:=]\s*|ans\s*[:=]\s*|الاجابة\s*[:=]\s*|الإجابة\s*[:=]\s*)/i, '')
     .replace(/[.,;!?]+$/g, '')
     .trim();
 
   if (!cleaned) return null;
 
-  // Strip degree symbol/word when checking pure numeric answers
-  cleaned = cleaned.replace(/(?:°|\s*(?:degrees?|degs?))$/i, '').trim();
+  // Strip degree symbol/word (EN + AR) when checking pure numeric answers
+  cleaned = cleaned.replace(/(?:°|\s*(?:degrees?|degs?|درجة|درجه))$/i, '').trim();
 
   // Direct numeric literal (handles commas like 1,000 and leading + / -)
   const numericCandidate = cleaned.replace(/,/g, '');
@@ -1579,7 +1723,22 @@ export function parseNumericOrWordValue(raw: string): number | null {
     }
   }
 
-  // Handle common fraction words
+  // Handle Arabic number words & negative Arabic prefix ("سالب خمسة")
+  const arClean = normalizeArabicLetters(cleaned);
+  let arSign = 1;
+  let arNumBody = arClean;
+  if (/^(?:سالب|ناقص)\s+/.test(arNumBody)) {
+    arSign = -1;
+    arNumBody = arNumBody.replace(/^(?:سالب|ناقص)\s+/, '').trim();
+    if (/^(?:\d+\.?\d*|\.\d+)$/.test(arNumBody.replace(/,/g, ''))) {
+      return -Number(arNumBody.replace(/,/g, ''));
+    }
+  }
+  if (arNumBody in ARABIC_NUMBER_WORDS) {
+    return arSign * ARABIC_NUMBER_WORDS[arNumBody];
+  }
+
+  // Handle common English fraction words
   const fractionWordMap: Record<string, number> = {
     half: 0.5,
     'a half': 0.5,
@@ -1622,23 +1781,23 @@ export function parseNumericOrWordValue(raw: string): number | null {
 }
 
 function canonicalizeExpressionAndUnits(val: string): string {
-  return replaceUnicodeSuperscripts(normalizeLatexFractions(normalizeAnswerText(val)))
-    .replace(/^(?:[a-z]\s*=\s*|answer\s*[:=]\s*|ans\s*[:=]\s*)/i, '')
+  return replaceUnicodeSuperscripts(normalizeLatexFractions(normalizeArabicLetters(val)))
+    .replace(/^(?:[a-zسص]\s*=\s*|answer\s*[:=]\s*|ans\s*[:=]\s*|الاجابه\s*[:=]\s*)/i, '')
     .replace(/[.,;!?]+$/g, '')
     .replace(/\s*\/\s*/g, '/')
     .replace(/\s*\^\s*/g, '^')
     .replace(/\^\{([^}]+)\}/g, '^$1')
     .replace(/\s*:\s*/g, ':')
     .replace(/\s*°\s*/g, '°')
-    .replace(/\b(?:degrees?|degs?)\b/g, '°')
-    .replace(/\b(?:centimetres?|centimeters?)\b/g, 'cm')
-    .replace(/\b(?:millimetres?|millimeters?)\b/g, 'mm')
-    .replace(/\b(?:kilometres?|kilometers?)\b/g, 'km')
-    .replace(/\b(?:metres?|meters?)\b/g, 'm')
-    .replace(/\b(?:grams?)\b/g, 'g')
-    .replace(/\b(?:kilograms?)\b/g, 'kg')
+    .replace(/(?:degrees?|degs?|درجه)/g, '°')
+    .replace(/(?:centimetres?|centimeters?|سنتيمترات|سنتيمتر|سم)/g, 'cm')
+    .replace(/(?:millimetres?|millimeters?|ملليمترات|ملليمتر|مليمتر|مم)/g, 'mm')
+    .replace(/(?:kilometres?|kilometers?|كيلومترات|كيلومتر|كم)/g, 'km')
+    .replace(/(?:kilograms?|كيلوجرام|كيلوغرام|كجم)/g, 'kg')
+    .replace(/(?:grams?|جرام|غرام|جم)/g, 'g')
+    .replace(/(?:\bmetres?\b|\bmeters?\b|امتار|متر)/g, 'm')
     .replace(/\s*%\s*/g, '%')
-    .replace(/\s+percent\b/g, '%')
+    .replace(/\s*(?:percent|بالمئه|في المئه)\b/g, '%')
     .replace(/(\d)\s+(cm|mm|km|m|kg|g|°|%)\b/g, '$1$2')
     .replace(/\s+/g, ' ')
     .trim();
@@ -1650,11 +1809,15 @@ export function singleAnswerMatches(expectedRaw: string, submittedRaw: string): 
   if (!expNorm || !subNorm) return false;
   if (expNorm === subNorm) return true;
 
+  const expArNorm = normalizeArabicLetters(expectedRaw);
+  const subArNorm = normalizeArabicLetters(submittedRaw);
+  if (expArNorm && expArNorm === subArNorm) return true;
+
   const expCanon = canonicalizeExpressionAndUnits(expectedRaw);
   const subCanon = canonicalizeExpressionAndUnits(submittedRaw);
   if (expCanon === subCanon) return true;
 
-  // Compare numeric/word values (e.g. "9" === "Nine", "60°" === "sixty", "09" === "9.0")
+  // Compare numeric/word values (e.g. "9" === "Nine", "60°" === "sixty", "09" === "9.0", "٣/٤" === "0.75")
   const expNum = parseNumericOrWordValue(expectedRaw);
   const subNum = parseNumericOrWordValue(submittedRaw);
   if (expNum !== null && subNum !== null && Math.abs(expNum - subNum) < 1e-9) {
@@ -1715,7 +1878,10 @@ export function checkMcqAnswer(expectedChoice: string, rawAnswer: string): boole
   }
   const exp = normalizeAnswerText(expectedChoice);
   const sub = normalizeAnswerText(submitted);
-  return Boolean(exp && sub && exp === sub);
+  if (Boolean(exp && sub && exp === sub)) return true;
+  const expAr = normalizeArabicLetters(expectedChoice);
+  const subAr = normalizeArabicLetters(submitted);
+  return Boolean(expAr && subAr && expAr === subAr);
 }
 
 export function shuffleStrings(items: string[]): string[] {
@@ -1781,19 +1947,25 @@ export function evaluateMatchAnswer(
     expectedPairs.map((p) => p.left),
     rawAnswer,
   );
-  // Build normalized lookup so slight spacing/casing differences on keys still resolve cleanly
+  // Build normalized lookup so slight spacing/casing/Arabic-letter differences on keys still resolve cleanly
   const normalizedSubmittedByLeft = new Map<string, string>();
   for (const [k, v] of Object.entries(submittedMap)) {
     normalizedSubmittedByLeft.set(normalizeAnswerText(k), v);
+    normalizedSubmittedByLeft.set(normalizeArabicLetters(k), v);
   }
 
   let matchedCount = 0;
   for (const pair of expectedPairs) {
     const chosenRight =
-      submittedMap[pair.left] ?? normalizedSubmittedByLeft.get(normalizeAnswerText(pair.left)) ?? '';
+      submittedMap[pair.left] ??
+      normalizedSubmittedByLeft.get(normalizeAnswerText(pair.left)) ??
+      normalizedSubmittedByLeft.get(normalizeArabicLetters(pair.left)) ??
+      '';
     const expNorm = normalizeAnswerText(pair.right);
     const subNorm = normalizeAnswerText(chosenRight);
-    if (expNorm && subNorm && expNorm === subNorm) {
+    const expAr = normalizeArabicLetters(pair.right);
+    const subAr = normalizeArabicLetters(chosenRight);
+    if ((expNorm && subNorm && expNorm === subNorm) || (expAr && subAr && expAr === subAr)) {
       matchedCount += 1;
     }
   }

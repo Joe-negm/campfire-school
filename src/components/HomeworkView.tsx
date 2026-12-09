@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import {
   HomeworkAssignment,
   HomeworkCheckRecord,
@@ -80,6 +81,7 @@ export function HomeworkView({
   realtimeTick,
   isReadOnlyView = false,
 }: HomeworkViewProps) {
+  const { lang, t } = useI18n();
   const isStaff =
     currentUser.role === 'owner' ||
     currentUser.role === 'admin' ||
@@ -276,12 +278,20 @@ export function HomeworkView({
     if (!selectedHw) return;
     const draft = drafts[studentId];
     if (!draft || !draft.status) {
-      setError('Select Completed, Missing Pages, or Didn\'t Do It first.');
+      setError(
+        lang === 'ar'
+          ? 'اختر أولاً: تم الحل، صفحات ناقصة، أو لم يحل الواجب.'
+          : "Select Completed, Missing Pages, or Didn't Do It first.",
+      );
       return;
     }
     if (draft.status === 'missing_pages' && !draft.missing_pages.trim()) {
       const stName = users.find((u) => u.id === studentId)?.full_name || 'student';
-      setError(`Enter the missing page numbers for ${stName}.`);
+      setError(
+        lang === 'ar'
+          ? `أدخل أرقام الصفحات الناقصة للطالب ${stName}.`
+          : `Enter the missing page numbers for ${stName}.`,
+      );
       return;
     }
     setSavingStudentId(studentId);
@@ -293,6 +303,7 @@ export function HomeworkView({
         {
           method: 'POST',
           body: JSON.stringify({
+            language: lang,
             entries: [
               {
                 student_id: studentId,
@@ -327,7 +338,11 @@ export function HomeworkView({
       const d = drafts[st.id];
       if (!d || !d.status) continue;
       if (d.status === 'missing_pages' && !d.missing_pages.trim()) {
-        setError(`Enter the missing page numbers for ${st.full_name} before saving.`);
+        setError(
+          lang === 'ar'
+            ? `أدخل أرقام الصفحات الناقصة للطالب ${st.full_name} قبل الحفظ.`
+            : `Enter the missing page numbers for ${st.full_name} before saving.`,
+        );
         return;
       }
       entries.push({
@@ -339,7 +354,11 @@ export function HomeworkView({
     }
 
     if (entries.length === 0) {
-      setError('Mark at least one student as Completed, Missing Pages, or Didn\'t Do It.');
+      setError(
+        lang === 'ar'
+          ? 'حدد حالة طالب واحد على الأقل أولاً.'
+          : "Mark at least one student as Completed, Missing Pages, or Didn't Do It.",
+      );
       return;
     }
 
@@ -351,7 +370,7 @@ export function HomeworkView({
         `/api/homework/${selectedHw.id}/check`,
         {
           method: 'POST',
-          body: JSON.stringify({ entries }),
+          body: JSON.stringify({ language: lang, entries }),
         },
       );
       await fetchHomework(true);
@@ -376,12 +395,16 @@ export function HomeworkView({
           <div>
             <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
               <BookCheck className="w-5 h-5 text-emerald-600" />
-              Homework Tracker
+              {t('tab_homework', 'Homework Tracker')}
             </h2>
             <p className="text-sm text-slate-500">
               {currentUser.role === 'parent'
-                ? 'View assigned homework, completion status, and any unsolved pages for your child.'
-                : 'View your homework assignments, due dates, and teacher check results.'}
+                ? lang === 'ar'
+                  ? 'متابعة الواجبات المنزلية وحالة الإنجاز والصفحات غير المحلولة لأبنائك.'
+                  : 'View assigned homework, completion status, and any unsolved pages for your child.'
+                : lang === 'ar'
+                  ? 'استعراض الواجبات المسندة ومواعيد التسليم ونتائج مراجعة المعلم.'
+                  : 'View your homework assignments, due dates, and teacher check results.'}
             </p>
           </div>
         </div>
@@ -394,11 +417,11 @@ export function HomeworkView({
 
         {loading ? (
           <div className="p-8 bg-white border border-slate-200 rounded-2xl text-center text-sm text-slate-500">
-            Loading homework...
+            {lang === 'ar' ? 'جاري تحميل الواجبات…' : 'Loading homework...'}
           </div>
         ) : assignments.length === 0 ? (
           <div className="p-8 bg-white border border-slate-200 rounded-2xl text-center text-sm text-slate-500">
-            No homework assignments recorded yet.
+            {lang === 'ar' ? 'لا توجد واجبات مسجلة بعد.' : 'No homework assignments recorded yet.'}
           </div>
         ) : (
           <div className="space-y-4">
@@ -409,7 +432,7 @@ export function HomeworkView({
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h3 className="text-base font-bold text-slate-900">{hw.title}</h3>
+                    <h3 dir="auto" className="text-base font-bold text-slate-900">{hw.title}</h3>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
                       {hw.subject_name && (
                         <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">
@@ -418,15 +441,15 @@ export function HomeworkView({
                       )}
                       {hw.assigned_pages && (
                         <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
-                          Pages: {hw.assigned_pages}
+                          {lang === 'ar' ? 'الصفحات:' : 'Pages:'} {hw.assigned_pages}
                         </span>
                       )}
-                      <span>Due: {hw.due_date}</span>
-                      <span>By: {hw.teacher_name}</span>
+                      <span>{lang === 'ar' ? 'الموعد:' : 'Due:'} {hw.due_date}</span>
+                      <span>{lang === 'ar' ? 'المعلم:' : 'By:'} {hw.teacher_name}</span>
                     </div>
                   </div>
                 </div>
-                {hw.description && <p className="text-sm text-slate-600">{hw.description}</p>}
+                {hw.description && <p dir="auto" className="text-sm text-slate-600">{hw.description}</p>}
 
                 <div className="pt-2 border-t border-slate-100 space-y-2">
                   {childStudents.map((st) => {
@@ -434,6 +457,13 @@ export function HomeworkView({
                       (c) => c.homework_id === hw.id && c.student_id === st.id,
                     );
                     const badge = chk ? STATUS_BADGE[chk.status] : null;
+                    const badgeLabel = chk
+                      ? chk.status === 'completed'
+                        ? t('hw_completed', badge?.label)
+                        : chk.status === 'missing_pages'
+                          ? t('hw_missing_pages', badge?.label)
+                          : t('hw_not_done', badge?.label)
+                      : '';
                     return (
                       <div
                         key={st.id}
@@ -445,20 +475,22 @@ export function HomeworkView({
                             <span
                               className={`px-2.5 py-0.5 rounded-lg border text-xs font-semibold ${badge.badgeClass}`}
                             >
-                              {badge.label}
+                              {badgeLabel}
                             </span>
                             {(chk.status === 'missing_pages' || chk.status === 'not_done') &&
                               chk.missing_pages && (
                                 <span className="text-xs font-semibold text-rose-700">
-                                  Unsolved pages: {chk.missing_pages}
+                                  {t('hw_unsolved_pages', 'Unsolved pages')}: {chk.missing_pages}
                                 </span>
                               )}
                             {chk.note && (
-                              <span className="text-xs text-slate-500">({chk.note})</span>
+                              <span dir="auto" className="text-xs text-slate-500">({chk.note})</span>
                             )}
                           </div>
                         ) : (
-                          <span className="text-xs text-slate-400">Not checked yet</span>
+                          <span className="text-xs text-slate-400">
+                            {lang === 'ar' ? 'لم تُراجع بعد' : 'Not checked yet'}
+                          </span>
                         )}
                       </div>
                     );
@@ -492,21 +524,22 @@ export function HomeworkView({
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <ClipboardCheck className="w-5 h-5 text-emerald-600" />
-            Homework Checklist & Parent Alerts
+            {t('hw_title', 'Homework Checklist & Parent Alerts')}
           </h2>
           <p className="text-sm text-slate-500">
-            Mark whether each student completed homework, has missing pages, or didn&apos;t do it.
-            Missing/unsolved pages automatically message linked parent accounts.
+            {lang === 'ar'
+              ? 'حدّد حالة كل طالب (تم الحل، صفحات ناقصة، أو لم يحل الواجب). يتم إرسال رسالة تلقائية لولي الأمر بأرقام الصفحات الناقصة.'
+              : "Mark whether each student completed homework, has missing pages, or didn't do it. Missing/unsolved pages automatically message linked parent accounts."}
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => setShowCreateForm((v) => !v)}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          {showCreateForm ? 'Close Form' : 'New Homework'}
+          {showCreateForm ? t('close', 'Close Form') : t('hw_new', 'New Homework')}
         </button>
       </div>
 
@@ -529,24 +562,28 @@ export function HomeworkView({
           onSubmit={handleCreateHomework}
           className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4"
         >
-          <h3 className="text-base font-bold text-slate-900">Create Homework Assignment</h3>
+          <h3 className="text-base font-bold text-slate-900">{t('hw_create_heading', 'Create Homework Assignment')}</h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="md:col-span-2">
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Homework Title *
+                {lang === 'ar' ? 'عنوان الواجب *' : 'Homework Title *'}
               </label>
               <input
                 type="text"
+                dir="auto"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Fractions & Mixed Numbers Workbook"
+                placeholder={lang === 'ar' ? 'مثال: كتاب التدريبات - الكسور والأعداد الكسرية' : 'e.g. Fractions & Mixed Numbers Workbook'}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Due Date</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                {lang === 'ar' ? 'تاريخ التسليم' : 'Due Date'}
+              </label>
               <input
                 type="date"
+                dir="ltr"
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -554,24 +591,27 @@ export function HomeworkView({
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Assigned Pages (Optional)
+                {lang === 'ar' ? 'الصفحات المطلوبة (اختياري)' : 'Assigned Pages (Optional)'}
               </label>
               <input
                 type="text"
+                dir="auto"
                 value={assignedPages}
                 onChange={(e) => setAssignedPages(e.target.value)}
-                placeholder="e.g. Pages 12 - 16"
+                placeholder={lang === 'ar' ? 'مثال: الصفحات 12 إلى 16' : 'e.g. Pages 12 - 16'}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Subject</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                {lang === 'ar' ? 'المادة' : 'Subject'}
+              </label>
               <select
                 value={subjectId}
                 onChange={(e) => setSubjectId(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
               >
-                <option value="">All / General</option>
+                <option value="">{lang === 'ar' ? 'الكل / عام' : 'All / General'}</option>
                 {subjects.map((sub) => (
                   <option key={sub.id} value={sub.id}>
                     {sub.name}
@@ -580,13 +620,15 @@ export function HomeworkView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Class</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                {lang === 'ar' ? 'الفصل' : 'Class'}
+              </label>
               <select
                 value={classId}
                 onChange={(e) => setClassId(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
               >
-                <option value="">All Accessible Students</option>
+                <option value="">{lang === 'ar' ? 'كل طلابي' : 'All Accessible Students'}</option>
                 {classes.map((cls) => (
                   <option key={cls.id} value={cls.id}>
                     {cls.name}
@@ -596,14 +638,14 @@ export function HomeworkView({
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Year Group (Optional)
+                {lang === 'ar' ? 'المرحلة الدراسية (اختياري)' : 'Year Group (Optional)'}
               </label>
               <select
                 value={targetYearGroup}
                 onChange={(e) => setTargetYearGroup(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
               >
-                <option value="">All Year Groups</option>
+                <option value="">{lang === 'ar' ? 'كل المراحل' : 'All Year Groups'}</option>
                 {yearGroups.map((yg) => (
                   <option key={yg.id} value={yg.name}>
                     {yg.name}
@@ -613,13 +655,14 @@ export function HomeworkView({
             </div>
             <div className="md:col-span-2">
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Instructions / Details (Optional)
+                {lang === 'ar' ? 'التعليمات والتفاصيل (اختياري)' : 'Instructions / Details (Optional)'}
               </label>
               <input
                 type="text"
+                dir="auto"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="e.g. Solve questions 1 to 10 showing full working."
+                placeholder={lang === 'ar' ? 'مثال: حل الأسئلة من 1 إلى 10 مع توضيح الخطوات.' : 'e.g. Solve questions 1 to 10 showing full working.'}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
@@ -628,16 +671,18 @@ export function HomeworkView({
             <button
               type="button"
               onClick={() => setShowCreateForm(false)}
-              className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              Cancel
+              {t('cancel', 'Cancel')}
             </button>
             <button
               type="submit"
               disabled={creating}
-              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-50"
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-50 cursor-pointer"
             >
-              {creating ? 'Creating...' : 'Create Homework'}
+              {creating
+                ? lang === 'ar' ? 'جاري الإنشاء…' : 'Creating...'
+                : lang === 'ar' ? 'إضافة الواجب' : 'Create Homework'}
             </button>
           </div>
         </form>
@@ -740,29 +785,31 @@ export function HomeworkView({
 
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold">
-                      Done: {summaryCounts.completed}
+                      {t('hw_completed', 'Done')}: {summaryCounts.completed}
                     </span>
                     <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 text-xs font-semibold">
-                      Missing Pages: {summaryCounts.missingPages}
+                      {t('hw_missing_pages', 'Missing Pages')}: {summaryCounts.missingPages}
                     </span>
                     <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold">
-                      Didn&apos;t Do: {summaryCounts.notDone}
+                      {t('hw_not_done', "Didn't Do")}: {summaryCounts.notDone}
                     </span>
                     <button
                       type="button"
                       disabled={savingAll || studentsForSelectedHw.length === 0}
                       onClick={() => void handleSaveAllChecks()}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5" />
-                      {savingAll ? 'Saving...' : 'Save All & Notify Parents'}
+                      {savingAll ? (lang === 'ar' ? 'جاري الحفظ…' : 'Saving...') : t('hw_save_all', 'Save All & Notify Parents')}
                     </button>
                   </div>
                 </div>
 
                 {studentsForSelectedHw.length === 0 ? (
                   <div className="p-8 text-center text-sm text-slate-500">
-                    No students match this homework&apos;s class or year group filter.
+                    {lang === 'ar'
+                      ? 'لا يوجد طلاب مطابقون للفصل أو المرحلة المحددة.'
+                      : "No students match this homework's class or year group filter."}
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100">
@@ -783,23 +830,24 @@ export function HomeworkView({
                                   {st.full_name}
                                 </span>
                                 {st.username && (
-                                  <span className="text-xs text-slate-400">@{st.username}</span>
+                                  <span dir="ltr" className="text-xs text-slate-400">@{st.username}</span>
                                 )}
                                 {linkInfo?.has_parent ? (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[11px] font-semibold">
                                     <MessageSquare className="w-3 h-3" />
-                                    Parent: {linkInfo.parent_names.join(', ')}
+                                    {lang === 'ar' ? 'ولي الأمر:' : 'Parent:'} {linkInfo.parent_names.join(', ')}
                                   </span>
                                 ) : (
                                   <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-500 text-[11px]">
-                                    No Parent Linked
+                                    {lang === 'ar' ? 'لا يوجد ولي أمر مرتبط' : 'No Parent Linked'}
                                   </span>
                                 )}
                               </div>
                               {existingCheck?.last_notified_at && (
                                 <p className="text-[11px] text-emerald-700 mt-0.5">
-                                  Auto-notified{' '}
-                                  {existingCheck.notified_parent_names?.join(', ') || 'parent'} on{' '}
+                                  {lang === 'ar' ? 'تم إشعار' : 'Auto-notified'}{' '}
+                                  {existingCheck.notified_parent_names?.join(', ') || (lang === 'ar' ? 'ولي الأمر' : 'parent')}{' '}
+                                  {lang === 'ar' ? 'بتاريخ' : 'on'}{' '}
                                   {new Date(existingCheck.last_notified_at).toLocaleString()}
                                 </p>
                               )}
@@ -811,27 +859,27 @@ export function HomeworkView({
                                 onClick={() =>
                                   updateDraft(st.id, { status: 'completed', missing_pages: '' })
                                 }
-                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                                   d.status === 'completed'
                                     ? 'bg-emerald-600 text-white border-emerald-700'
                                     : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'
                                 }`}
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                Completed
+                                {t('hw_completed', 'Completed')}
                               </button>
 
                               <button
                                 type="button"
                                 onClick={() => updateDraft(st.id, { status: 'missing_pages' })}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                                   d.status === 'missing_pages'
                                     ? 'bg-amber-500 text-white border-amber-600'
                                     : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-50'
                                 }`}
                               >
                                 <AlertTriangle className="w-3.5 h-3.5" />
-                                Missing Pages
+                                {t('hw_missing_pages', 'Missing Pages')}
                               </button>
 
                               <button
@@ -843,53 +891,55 @@ export function HomeworkView({
                                       d.missing_pages || selectedHw.assigned_pages || '',
                                   })
                                 }
-                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                                   d.status === 'not_done'
                                     ? 'bg-rose-600 text-white border-rose-700'
                                     : 'bg-white text-slate-700 border-slate-300 hover:bg-rose-50'
                                 }`}
                               >
                                 <XCircle className="w-3.5 h-3.5" />
-                                Didn&apos;t Do It
+                                {t('hw_not_done', "Didn't Do It")}
                               </button>
 
                               <button
                                 type="button"
                                 disabled={!d.status || savingStudentId === st.id}
                                 onClick={() => void handleSaveStudentCheck(st.id, false)}
-                                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold disabled:opacity-40 ml-1"
+                                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold disabled:opacity-40 ms-1 cursor-pointer"
                               >
-                                {savingStudentId === st.id ? 'Saving...' : 'Save'}
+                                {savingStudentId === st.id ? (lang === 'ar' ? 'جاري الحفظ…' : 'Saving...') : t('save', 'Save')}
                               </button>
                             </div>
                           </div>
 
                           {needsPages && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-1">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 ps-1">
                               <div>
                                 <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
-                                  Unsolved / Missing Page Numbers{' '}
-                                  {d.status === 'missing_pages' ? '*' : '(Optional)'}
+                                  {t('hw_unsolved_pages', 'Unsolved / Missing Page Numbers')}{' '}
+                                  {d.status === 'missing_pages' ? '*' : lang === 'ar' ? '(اختياري)' : '(Optional)'}
                                 </label>
                                 <input
                                   type="text"
+                                  dir="auto"
                                   value={d.missing_pages}
                                   onChange={(e) =>
                                     updateDraft(st.id, { missing_pages: e.target.value })
                                   }
-                                  placeholder="e.g. Pages 14, 15, 16"
+                                  placeholder={lang === 'ar' ? 'مثال: صفحة 14، 15، 16' : 'e.g. Pages 14, 15, 16'}
                                   className="w-full px-2.5 py-1.5 border border-amber-300 bg-white rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
                                 />
                               </div>
                               <div>
                                 <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
-                                  Teacher Note for Parent (Optional)
+                                  {lang === 'ar' ? 'ملاحظة المعلم لولي الأمر (اختياري)' : 'Teacher Note for Parent (Optional)'}
                                 </label>
                                 <input
                                   type="text"
+                                  dir="auto"
                                   value={d.note}
                                   onChange={(e) => updateDraft(st.id, { note: e.target.value })}
-                                  placeholder="e.g. Please complete before Thursday"
+                                  placeholder={lang === 'ar' ? 'مثال: يرجى الحل قبل الخميس' : 'e.g. Please complete before Thursday'}
                                   className="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                                 />
                               </div>

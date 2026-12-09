@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useI18n } from '../lib/i18n';
 
 interface FractionMathButtonsProps {
   value: string;
@@ -43,7 +44,7 @@ function StackedFractionSpan({
   className?: string;
 }) {
   return (
-    <span className={`inline-flex items-center gap-1 align-middle mx-0.5 ${className}`}>
+    <span dir="ltr" className={`math-ltr inline-flex items-center gap-1 align-middle mx-0.5 ${className}`}>
       {whole ? <span className="font-bold text-slate-900 leading-none">{whole}</span> : null}
       <span className="inline-flex flex-col items-center leading-none text-center font-bold text-slate-900">
         <span className="px-1 pb-0.5 border-b-2 border-slate-800 text-[0.82em] min-w-[1.1rem]">
@@ -65,7 +66,7 @@ function PowerIndexSpan({
   className?: string;
 }) {
   return (
-    <span className={`inline-flex items-baseline font-bold text-slate-900 mx-0.5 ${className}`}>
+    <span dir="ltr" className={`math-ltr inline-flex items-baseline font-bold text-slate-900 mx-0.5 ${className}`}>
       <span>{base}</span>
       <sup className="text-[0.72em] font-extrabold text-indigo-700 leading-none ml-0.5 -top-1.5 relative">
         {power}
@@ -166,6 +167,7 @@ export function FractionMathButtons({
   commaSeparatedMode = false,
   compact = false,
 }: FractionMathButtonsProps) {
+  const { t, lang } = useI18n();
   const [openTool, setOpenTool] = useState<'fraction' | 'mixed' | 'power' | null>(null);
   const [whole, setWhole] = useState('');
   const [numerator, setNumerator] = useState('');
@@ -272,7 +274,7 @@ export function FractionMathButtons({
             <span className="border-b border-current px-0.5 pb-[1px]">a</span>
             <span className="px-0.5 pt-[1px]">b</span>
           </span>
-          <span>Fraction</span>
+          <span>{t('math_fraction', 'Fraction')}</span>
         </button>
 
         <button
@@ -293,7 +295,7 @@ export function FractionMathButtons({
               <span className="px-0.5 pt-[1px]">b</span>
             </span>
           </span>
-          <span>Mixed Number</span>
+          <span>{t('math_mixed', 'Mixed Number')}</span>
         </button>
 
         <button
@@ -310,34 +312,34 @@ export function FractionMathButtons({
           <span className="font-bold text-[11px] leading-none">
             b<sup className="text-[9px] ml-[1px]">p</sup>
           </span>
-          <span>Power (Indices)</span>
+          <span>{t('math_power', 'Power (Indices)')}</span>
         </button>
       </div>
 
       {openTool === 'fraction' && (
         <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl flex flex-wrap items-center gap-3">
-          <div className="inline-flex flex-col items-center gap-1">
+          <div dir="ltr" className="math-ltr inline-flex flex-col items-center gap-1">
             <input
               type="text"
               value={numerator}
               onChange={(e) => setNumerator(e.target.value)}
-              placeholder="Top"
+              placeholder={t('math_numerator', 'Top')}
               aria-label="Fraction numerator"
-              className="w-20 px-2 py-1 text-center text-sm font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="w-24 px-2 py-1 text-center text-sm font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
             <div className="w-24 h-0.5 bg-slate-800 rounded-full" />
             <input
               type="text"
               value={denominator}
               onChange={(e) => setDenominator(e.target.value)}
-              placeholder="Bottom"
+              placeholder={t('math_denominator', 'Bottom')}
               aria-label="Fraction denominator"
-              className="w-20 px-2 py-1 text-center text-sm font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="w-24 px-2 py-1 text-center text-sm font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
           <div className="flex flex-col gap-1.5">
             <div className="text-xs text-slate-600">
-              Preview:{' '}
+              {t('math_preview', 'Preview')}:{' '}
               <StackedFractionSpan num={numerator.trim() || '3'} den={denominator.trim() || '4'} />
             </div>
             <div className="flex items-center gap-2">
@@ -346,14 +348,14 @@ export function FractionMathButtons({
                 onClick={handleApplyFraction}
                 className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg"
               >
-                Insert Fraction
+                {t('math_insert_fraction', 'Insert Fraction')}
               </button>
               <button
                 type="button"
                 onClick={() => setOpenTool(null)}
                 className="px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-800"
               >
-                Cancel
+                {t('cancel', 'Cancel')}
               </button>
             </div>
             {builderError && <p className="text-xs text-rose-600 font-medium">{builderError}</p>}
@@ -363,38 +365,38 @@ export function FractionMathButtons({
 
       {openTool === 'mixed' && (
         <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl flex flex-wrap items-center gap-3">
-          <div className="inline-flex items-center gap-2">
+          <div dir="ltr" className="math-ltr inline-flex items-center gap-2">
             <input
               type="text"
               value={whole}
               onChange={(e) => setWhole(e.target.value)}
-              placeholder="Whole"
+              placeholder={t('math_whole', 'Whole')}
               aria-label="Mixed number whole part"
-              className="w-16 px-2 py-2 text-center text-sm font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="w-20 px-2 py-2 text-center text-sm font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
             <div className="inline-flex flex-col items-center gap-1">
               <input
                 type="text"
                 value={numerator}
                 onChange={(e) => setNumerator(e.target.value)}
-                placeholder="Top"
+                placeholder={t('math_numerator', 'Top')}
                 aria-label="Mixed number numerator"
-                className="w-20 px-2 py-1 text-center text-sm font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-24 px-2 py-1 text-center text-sm font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
               <div className="w-24 h-0.5 bg-slate-800 rounded-full" />
               <input
                 type="text"
                 value={denominator}
                 onChange={(e) => setDenominator(e.target.value)}
-                placeholder="Bottom"
+                placeholder={t('math_denominator', 'Bottom')}
                 aria-label="Mixed number denominator"
-                className="w-20 px-2 py-1 text-center text-sm font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-24 px-2 py-1 text-center text-sm font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
           </div>
           <div className="flex flex-col gap-1.5">
             <div className="text-xs text-slate-600">
-              Preview:{' '}
+              {t('math_preview', 'Preview')}:{' '}
               <StackedFractionSpan
                 whole={whole.trim() || '2'}
                 num={numerator.trim() || '3'}
@@ -407,14 +409,14 @@ export function FractionMathButtons({
                 onClick={handleApplyMixed}
                 className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg"
               >
-                Insert Mixed Number
+                {t('math_insert_mixed', 'Insert Mixed Number')}
               </button>
               <button
                 type="button"
                 onClick={() => setOpenTool(null)}
                 className="px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-800"
               >
-                Cancel
+                {t('cancel', 'Cancel')}
               </button>
             </div>
             {builderError && <p className="text-xs text-rose-600 font-medium">{builderError}</p>}
@@ -424,20 +426,20 @@ export function FractionMathButtons({
 
       {openTool === 'power' && (
         <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl flex flex-wrap items-center gap-3">
-          <div className="inline-flex items-start gap-1.5">
+          <div dir="ltr" className="math-ltr inline-flex items-start gap-1.5">
             <div className="flex flex-col items-center">
-              <span className="text-[10px] font-semibold text-slate-500 uppercase mb-0.5">Base</span>
+              <span className="text-[10px] font-semibold text-slate-500 uppercase mb-0.5">{t('math_base', 'Base')}</span>
               <input
                 type="text"
                 value={baseVal}
                 onChange={(e) => setBaseVal(e.target.value)}
-                placeholder="e.g. 2 or x"
+                placeholder="e.g. 2"
                 aria-label="Power base"
                 className="w-20 px-2 py-1.5 text-center text-sm font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
             <div className="flex flex-col items-center -mt-2">
-              <span className="text-[10px] font-semibold text-indigo-700 uppercase mb-0.5">Power</span>
+              <span className="text-[10px] font-semibold text-indigo-700 uppercase mb-0.5">{t('math_exponent', 'Power')}</span>
               <input
                 type="text"
                 value={powerVal}
@@ -451,10 +453,10 @@ export function FractionMathButtons({
           <div className="flex flex-col gap-1.5">
             <div className="text-xs text-slate-600 flex items-center gap-2">
               <span>
-                Preview:{' '}
+                {t('math_preview', 'Preview')}:{' '}
                 <PowerIndexSpan base={baseVal.trim() || '2'} power={powerVal.trim() || '5'} />
                 {renderTokenSuperscript(powerVal.trim() || '5') ? (
-                  <span className="text-[11px] text-slate-400 ml-1">
+                  <span dir="ltr" className="text-[11px] text-slate-400 ms-1">
                     ({baseVal.trim() || '2'}
                     {renderTokenSuperscript(powerVal.trim() || '5')})
                   </span>
@@ -475,16 +477,16 @@ export function FractionMathButtons({
               <button
                 type="button"
                 onClick={handleApplyPower}
-                className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg ml-1"
+                className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg ms-1"
               >
-                Insert Power
+                {t('math_insert_power', 'Insert Power')}
               </button>
               <button
                 type="button"
                 onClick={() => setOpenTool(null)}
                 className="px-2 py-1 text-xs font-medium text-slate-600 hover:text-slate-800"
               >
-                Cancel
+                {t('cancel', 'Cancel')}
               </button>
             </div>
             {builderError && <p className="text-xs text-rose-600 font-medium">{builderError}</p>}
@@ -494,8 +496,10 @@ export function FractionMathButtons({
 
       {hasMathNotation && (
         <div className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-slate-500">Math View:</span>
-          <MathFormattedText text={value} className="text-sm font-semibold text-slate-900" />
+          <span className="font-semibold text-slate-500">
+            {lang === 'ar' ? 'معاينة رياضية:' : 'Math View:'}
+          </span>
+          <MathFormattedText text={value} className="text-sm font-semibold text-slate-900 math-ltr" />
         </div>
       )}
     </div>

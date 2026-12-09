@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest, uploadFile } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { isHeadOfSubject } from '../lib/hierarchy';
 import { formatOfflineDuration } from '../lib/presence';
 import { UserAvatar } from './UserAvatar';
@@ -92,6 +93,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
   onUnreadRefresh,
   onNotify,
 }) => {
+  const { lang, dir, t } = useI18n();
   const canBroadcast =
     !readOnly && ['owner', 'admin', 'teacher'].includes(currentUser.role);
   const canCreatePrivateGroup =
@@ -514,7 +516,8 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
           />
           <input
             type="text"
-            placeholder="Title (optional)"
+            dir="auto"
+            placeholder={lang === 'ar' ? 'العنوان (اختياري)' : 'Title (optional)'}
             value={linkTitleInput}
             onChange={(e) => setLinkTitleInput(e.target.value)}
             className="w-full sm:w-40 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
@@ -524,7 +527,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
             onClick={handleAddLink}
             className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
           >
-            Attach Link
+            {lang === 'ar' ? 'إرفاق رابط' : 'Attach Link'}
           </button>
         </div>
       )}
@@ -547,14 +550,16 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         >
           <Paperclip className="h-3.5 w-3.5 text-teal-600" />
           <span className="hidden sm:inline">
-            {uploadingFile ? 'Uploading…' : 'Image / PDF / PPT'}
+            {uploadingFile
+              ? lang === 'ar' ? 'جاري الرفع…' : 'Uploading…'
+              : lang === 'ar' ? 'صورة / PDF / PPT' : 'Image / PDF / PPT'}
           </span>
         </button>
         <button
           type="button"
           disabled={disabledSend}
           onClick={() => setShowLinkBox((prev) => !prev)}
-          title="Attach a web link"
+          title={lang === 'ar' ? 'إرفاق رابط' : 'Attach a web link'}
           className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer ${
             showLinkBox
               ? 'border-teal-600 bg-teal-50 text-teal-800'
@@ -562,10 +567,11 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
           }`}
         >
           <Link2 className="h-3.5 w-3.5 text-sky-600" />
-          <span className="hidden sm:inline">Link</span>
+          <span className="hidden sm:inline">{lang === 'ar' ? 'رابط' : 'Link'}</span>
         </button>
         <input
           type="text"
+          dir="auto"
           disabled={disabledSend}
           placeholder={placeholderText}
           value={body}
@@ -578,7 +584,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
           className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
         >
           <Send className="h-3.5 w-3.5" />
-          {sending ? 'Sending…' : submitLabel}
+          {sending ? (lang === 'ar' ? 'جاري الإرسال…' : 'Sending…') : submitLabel}
         </button>
       </form>
     </div>
@@ -589,6 +595,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
   return (
     <div
+      dir={dir}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
@@ -599,12 +606,17 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-3 sm:px-5 sm:py-3.5">
           <div className="min-w-0">
             <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              Messages &amp; Communications {readOnly ? '(Read-Only Staff View)' : ''}
+              {lang === 'ar' ? 'الرسائل والتواصل' : 'Messages & Communications'}{' '}
+              {readOnly ? (lang === 'ar' ? '(عرض الموظف للقراءة فقط)' : '(Read-Only Staff View)') : ''}
             </h3>
             <p className="text-xs text-slate-500">
               {readOnly
-                ? `Inspecting ${currentUser.full_name}’s inbox — view only, sending is disabled.`
-                : 'Direct chats, targeted broadcasts, and private Head of Subject chat groups'}
+                ? lang === 'ar'
+                  ? `عرض صندوق رسائل ${currentUser.full_name} — للقراءة فقط، الإرسال معطّل.`
+                  : `Inspecting ${currentUser.full_name}’s inbox — view only, sending is disabled.`
+                : lang === 'ar'
+                  ? 'رسائل مباشرة، إعلانات جماعية، ومجموعات المواد الدراسية الخاصة'
+                  : 'Direct chats, targeted broadcasts, and private Head of Subject chat groups'}
             </p>
           </div>
 
@@ -618,7 +630,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                 }`}
               >
                 <MessageSquare className="h-3.5 w-3.5 text-teal-600" />
-                Direct
+                {t('msg_direct', 'Direct')}
               </button>
               {canBroadcast && (
                 <button
@@ -629,7 +641,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                   }`}
                 >
                   <Megaphone className="h-3.5 w-3.5 text-amber-600" />
-                  Broadcast
+                  {t('msg_broadcast', 'Broadcast')}
                 </button>
               )}
               {showGroupsTab && (
@@ -641,7 +653,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                   }`}
                 >
                   <Lock className="h-3.5 w-3.5 text-indigo-600" />
-                  Subject Groups ({groups.length})
+                  {t('msg_groups', 'Subject Groups')} ({groups.length})
                 </button>
               )}
             </div>
@@ -660,9 +672,11 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         {/* MODE 1: DIRECT MESSAGES */}
         {mode === 'direct' && (
           <div className="grid grid-cols-1 flex-1 min-h-0 overflow-hidden sm:grid-cols-12">
-            <div className="max-h-44 sm:max-h-none overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-r">
+            <div className="max-h-44 sm:max-h-none overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-e">
               {contacts.length === 0 ? (
-                <p className="p-3 text-xs text-slate-500">No contacts available yet.</p>
+                <p className="p-3 text-xs text-slate-500">
+                  {lang === 'ar' ? 'لا توجد جهات اتصال متاحة بعد.' : 'No contacts available yet.'}
+                </p>
               ) : (
                 <div className="space-y-1.5">
                   {contacts.map((c) => {
@@ -671,7 +685,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                     const isOnline = Boolean(presence?.online);
                     const statusLabel = presence
                       ? isOnline
-                        ? 'Online now'
+                        ? lang === 'ar' ? 'متصل الآن' : 'Online now'
                         : formatOfflineDuration(presence.last_seen_at, presence.offline_duration_sec)
                       : c.last_seen_at
                         ? formatOfflineDuration(c.last_seen_at)
@@ -681,7 +695,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                         key={c.id}
                         type="button"
                         onClick={() => setSelectedId(c.id)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-start transition-colors cursor-pointer ${
                           active ? 'bg-teal-600 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'
                         }`}
                       >
@@ -713,7 +727,9 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                                 active ? 'text-teal-100' : 'text-slate-500'
                               }`}
                             >
-                              {c.role === 'owner' ? 'Platform Owner' : c.role}
+                              {c.role === 'owner'
+                                ? t('role_owner', 'Platform Owner')
+                                : c.role}
                               {c.year_group
                                 ? ` · ${c.year_group}`
                                 : c.role !== 'owner' && c.school_name
@@ -722,11 +738,12 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                             </p>
                             {c.last_message_preview ? (
                               <p
+                                dir="auto"
                                 className={`truncate text-[10px] ${
                                   active ? 'text-teal-50' : 'text-slate-500'
                                 }`}
                               >
-                                {c.last_message_sender_id === currentUser.id ? 'You: ' : ''}
+                                {c.last_message_sender_id === currentUser.id ? (lang === 'ar' ? 'أنت: ' : 'You: ') : ''}
                                 {c.last_message_preview}
                               </p>
                             ) : (
@@ -747,7 +764,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                           </div>
                         </div>
                         {Boolean(c.unread_count && c.unread_count > 0 && !active) && (
-                          <span className="ml-2 tabular-nums text-xs font-bold text-rose-600">
+                          <span className="ms-2 tabular-nums text-xs font-bold text-rose-600">
                             {c.unread_count}
                           </span>
                         )}
@@ -766,7 +783,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                 const isOnline = Boolean(presence?.online);
                 const statusText = presence
                   ? isOnline
-                    ? 'Online now'
+                    ? lang === 'ar' ? 'متصل الآن' : 'Online now'
                     : formatOfflineDuration(presence.last_seen_at, presence.offline_duration_sec)
                   : formatOfflineDuration(selectedContact.last_seen_at);
                 return (
@@ -794,10 +811,12 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
               })()}
               <div className="flex-1 space-y-3 overflow-y-auto bg-white p-4">
                 {!selectedId ? (
-                  <p className="py-12 text-center text-sm text-slate-500">Select a contact to start messaging.</p>
+                  <p className="py-12 text-center text-sm text-slate-500">
+                    {lang === 'ar' ? 'اختر جهة اتصال لبدء المحادثة.' : 'Select a contact to start messaging.'}
+                  </p>
                 ) : messages.length === 0 ? (
                   <p className="py-12 text-center text-sm text-slate-500">
-                    No messages yet. Say hello or attach a file!
+                    {lang === 'ar' ? 'لا توجد رسائل بعد. ابدأ التحية أو أرفق ملفاً!' : 'No messages yet. Say hello or attach a file!'}
                   </p>
                 ) : (
                   messages.map((m) => {
@@ -816,10 +835,10 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                                 isMe ? 'text-teal-100' : 'text-amber-700'
                               }`}
                             >
-                              Broadcast · {m.broadcast_label}
+                              {t('msg_broadcast', 'Broadcast')} · {m.broadcast_label}
                             </p>
                           )}
-                          {m.body && <p className="whitespace-pre-wrap">{m.body}</p>}
+                          {m.body && <p dir="auto" className="whitespace-pre-wrap">{m.body}</p>}
                           {renderAttachments(atts, isMe)}
                           <div className={`flex items-center justify-between gap-2 text-[10px] ${isMe ? 'text-teal-100' : 'text-slate-400'}`}>
                             <span>
@@ -832,12 +851,13 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                               m.read ? (
                                 <span className="inline-flex items-center gap-0.5 font-semibold text-white">
                                   <CheckCheck className="h-3 w-3" />
-                                  Seen{m.read_at ? ` · ${new Date(m.read_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                                  {lang === 'ar' ? 'تمت القراءة' : 'Seen'}
+                                  {m.read_at ? ` · ${new Date(m.read_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
                                 </span>
                               ) : (
                                 <span className="inline-flex items-center gap-0.5 opacity-80">
                                   <Check className="h-3 w-3" />
-                                  Sent
+                                  {lang === 'ar' ? 'تم الإرسال' : 'Sent'}
                                 </span>
                               )
                             )}
@@ -852,10 +872,17 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
               {readOnly ? (
                 <div className="border-t border-slate-200 bg-amber-50 px-4 py-2.5 text-center text-xs font-semibold text-amber-800">
-                  Read-Only View: You can read conversations on this staff account, but cannot send messages.
+                  {lang === 'ar'
+                    ? 'عرض للقراءة فقط: يمكنك استعراض المحادثات دون إرسال رسائل.'
+                    : 'Read-Only View: You can read conversations on this staff account, but cannot send messages.'}
                 </div>
               ) : (
-                renderAttachmentBar(handleSendDirect, !selectedId, 'Type a message…', 'Send')
+                renderAttachmentBar(
+                  handleSendDirect,
+                  !selectedId,
+                  t('msg_placeholder', 'Type a message…'),
+                  t('msg_send', 'Send'),
+                )
               )}
             </div>
           </div>
@@ -1031,8 +1058,10 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
               handleSendBroadcast,
               (bcScope === 'class' && !classes.length) ||
                 (bcScope === 'year_group' && !yearGroupOptions.length),
-              'Write announcement message (images, PDFs, PPTs, or links supported)…',
-              'Send Broadcast',
+              lang === 'ar'
+                ? 'اكتب رسالة الإعلان (يدعم الصور وملفات PDF وPPT والروابط)…'
+                : 'Write announcement message (images, PDFs, PPTs, or links supported)…',
+              lang === 'ar' ? 'إرسال الإعلان' : 'Send Broadcast',
             )}
           </div>
         )}
@@ -1040,7 +1069,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         {/* MODE 3: PRIVATE SUBJECT CHAT GROUPS (UNMONITORED EXCEPT BY OWNER) */}
         {mode === 'groups' && (
           <div className="grid grid-cols-1 flex-1 min-h-0 overflow-hidden sm:grid-cols-12">
-            <div className="max-h-44 sm:max-h-none flex flex-col overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-r space-y-3">
+            <div className="max-h-44 sm:max-h-none flex flex-col overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-e space-y-3">
               {canCreatePrivateGroup && (
                 <button
                   type="button"
@@ -1048,7 +1077,9 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  {showNewGroupForm ? 'Cancel New Group' : 'New Private Subject Group'}
+                  {showNewGroupForm
+                    ? t('cancel', 'Cancel New Group')
+                    : lang === 'ar' ? 'مجموعة مادة خاصة جديدة' : 'New Private Subject Group'}
                 </button>
               )}
 
@@ -1059,8 +1090,9 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                 >
                   <input
                     type="text"
+                    dir="auto"
                     required
-                    placeholder="Group name (e.g. Science Team)"
+                    placeholder={lang === 'ar' ? 'اسم المجموعة (مثال: فريق اللغة العربية)' : 'Group name (e.g. Science Team)'}
                     value={newGroupName}
                     onChange={(e) => setNewGroupName(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
@@ -1122,18 +1154,18 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                         key={g.id}
                         type="button"
                         onClick={() => setSelectedGroupId(g.id)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition cursor-pointer ${
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-start transition cursor-pointer ${
                           active ? 'bg-indigo-600 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'
                         }`}
                       >
                         <div className="min-w-0">
                           <p className="flex items-center gap-1.5 truncate text-xs font-bold">
                             <Lock className="h-3 w-3 shrink-0" />
-                            <span className="truncate">{g.name}</span>
+                            <span dir="auto" className="truncate">{g.name}</span>
                           </p>
                           <p className={`truncate text-[11px] ${active ? 'text-indigo-100' : 'text-slate-500'}`}>
                             {g.subject_name ? `${g.subject_name} · ` : ''}
-                            {g.member_ids.length} members
+                            {g.member_ids.length} {lang === 'ar' ? 'أعضاء' : 'members'}
                           </p>
                         </div>
                       </button>
@@ -1147,13 +1179,15 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
               {selectedGroup && (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-indigo-50/40 px-4 py-2.5">
                   <div className="min-w-0">
-                    <p className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <p dir="auto" className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
                       <Users className="h-3.5 w-3.5 text-indigo-600" />
                       {selectedGroup.name}
                       {selectedGroup.subject_name ? ` · ${selectedGroup.subject_name}` : ''}
                     </p>
                     <p className="text-[11px] text-slate-500 truncate">
-                      Private to group members · Unmonitored outside the group (Owner oversight only)
+                      {lang === 'ar'
+                        ? 'خاصة بأعضاء المجموعة فقط · بإشراف المالك'
+                        : 'Private to group members · Unmonitored outside the group (Owner oversight only)'}
                     </p>
                   </div>
                   {!readOnly && (currentUser.role === 'owner' || selectedGroup.created_by === currentUser.id) && (
@@ -1166,7 +1200,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
                     >
-                      <Trash2 className="h-3 w-3" /> Delete Group
+                      <Trash2 className="h-3 w-3" /> {t('delete', 'Delete Group')}
                     </button>
                   )}
                 </div>
@@ -1175,11 +1209,13 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
               <div className="flex-1 space-y-3 overflow-y-auto bg-white p-4">
                 {!selectedGroup ? (
                   <p className="py-12 text-center text-sm text-slate-500">
-                    Select or create a private subject group to begin.
+                    {lang === 'ar'
+                      ? 'اختر أو أنشئ مجموعة مادة خاصة للبدء.'
+                      : 'Select or create a private subject group to begin.'}
                   </p>
                 ) : groupMessages.length === 0 ? (
                   <p className="py-12 text-center text-sm text-slate-500">
-                    No messages in this private group yet.
+                    {lang === 'ar' ? 'لا توجد رسائل في هذه المجموعة بعد.' : 'No messages in this private group yet.'}
                   </p>
                 ) : (
                   groupMessages.map((m) => {
@@ -1202,7 +1238,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                             {!isMe && (
                               <p className="text-[11px] font-bold text-slate-700">{m.sender_name || 'Member'}</p>
                             )}
-                            {m.body && <p className="whitespace-pre-wrap">{m.body}</p>}
+                            {m.body && <p dir="auto" className="whitespace-pre-wrap">{m.body}</p>}
                             {renderAttachments(m.attachments || [], isMe)}
                             <p className={`text-[10px] ${isMe ? 'text-indigo-100' : 'text-slate-400'}`}>
                               {new Date(m.created_at).toLocaleTimeString([], {
@@ -1221,14 +1257,16 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
               {readOnly ? (
                 <div className="border-t border-slate-200 bg-amber-50 px-4 py-2.5 text-center text-xs font-semibold text-amber-800">
-                  Read-Only View: Group replies are disabled while inspecting another staff account.
+                  {lang === 'ar'
+                    ? 'عرض للقراءة فقط: الرد على المجموعات معطّل.'
+                    : 'Read-Only View: Group replies are disabled while inspecting another staff account.'}
                 </div>
               ) : (
                 renderAttachmentBar(
                   handleSendGroupMessage,
                   !selectedGroupId,
-                  'Message private group…',
-                  'Send',
+                  t('msg_placeholder', 'Message private group…'),
+                  t('msg_send', 'Send'),
                 )
               )}
             </div>

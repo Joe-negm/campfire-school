@@ -97,14 +97,19 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   ]);
   const [uploadingMat, setUploadingMat] = useState(false);
 
-  const isEnglishSubject = (sub?: Subject | null) =>
-    Boolean(sub && (sub.id === 'sub-english' || /\b(?:english|esl|ela|literacy|listening|phonics)\b/i.test(sub.name)));
+  const isAudioLanguageSubject = (sub?: Subject | null) =>
+    Boolean(
+      sub &&
+        (sub.id === 'sub-english' ||
+          sub.id === 'sub-arabic' ||
+          /\b(?:english|esl|ela|literacy|listening|phonics|arabic)\b|عرب/i.test(sub.name)),
+    );
   const selectedMatTopic = topics.find((t) => t.id === matTopicId);
   const selectedMatSubject = selectedMatTopic ? subjects.find((s) => s.id === selectedMatTopic.subject_id) : null;
   const canAddAudio =
     isLeader ||
-    isEnglishSubject(selectedMatSubject) ||
-    (!selectedMatTopic && subjects.some((s) => isEnglishSubject(s)));
+    isAudioLanguageSubject(selectedMatSubject) ||
+    (!selectedMatTopic && subjects.some((s) => isAudioLanguageSubject(s)));
 
   // Create Virtual Lesson Form
   const [lesTitle, setLesTitle] = useState('');
