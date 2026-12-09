@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Building2,
+  Check,
   Compass,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -15,6 +17,7 @@ import {
   Ruler,
   Search,
   Send,
+  Sparkles,
   Trash2,
   Upload,
   UserPlus,
@@ -22,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest, uploadFile, uploadFilesBatch } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';
 import { UserAvatar } from './UserAvatar';
 import { MatchPairsEditor } from './MatchQuestionPlayer';
@@ -124,6 +128,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   onOpenInboxWith,
   onNotify,
 }) => {
+  const { lang } = useI18n();
   const canAdd = !readOnly || addOnly;
   const isTopicMath = (topicId?: string) => {
     const t = topics.find((item) => item.id === topicId);
@@ -201,6 +206,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [excelDefaultYearGroup, setExcelDefaultYearGroup] = useState('');
   const [excelParseError, setExcelParseError] = useState('');
   const [importingExcel, setImportingExcel] = useState(false);
+  const [excelAutoGenerateCredentials, setExcelAutoGenerateCredentials] = useState(true);
+  const [excelGeneratedCreds, setExcelGeneratedCreds] = useState<
+    Array<{
+      user_id: string;
+      full_name: string;
+      class_name: string;
+      year_group: string;
+      username: string;
+      password: string;
+    }>
+  >([]);
+  const [copiedGeneratedCreds, setCopiedGeneratedCreds] = useState(false);
 
   // Set / Update student username & password modal state
   const [credStudent, setCredStudent] = useState<UserProfile | null>(null);
@@ -597,48 +614,118 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     if (excelRows.length === 0) return;
     setImportingExcel(true);
     try {
-      const res = await apiRequest<{ created_count: number; users: UserProfile[] }>(
-        '/api/users/bulk-students',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            default_class_id: excelDefaultClassId || null,
-            default_year_group: excelDefaultYearGroup || null,
-            students: excelRows.map((r) => {
-              const hasFullLogin = Boolean(r.username.trim() && r.password);
-              return {
-                full_name: r.full_name.trim(),
-                class_id: r.class_id || null,
-                class_name:
-                  !r.class_id && !excelDefaultClassId && r.class_name ? r.class_name.trim() : null,
-                year_group: r.year_group.trim() || null,
-                username: hasFullLogin ? r.username.trim() : null,
-                password: hasFullLogin ? r.password : null,
-              };
-            }),
+      const res = await apiRequest<{
+        created_count: number;
+        users: UserProfile[];
+        generated_credentials?: Array<{
+          user_id: string;
+          full_name: string;
+          class_name: string;
+          year_group: string;
+          username: string;
+          password: string;
+        }>;
+      }>('/api/users/bulk-students', {
+        method: 'POST',
+        body: JSON.stringify({
+          default_class_id: excelDefaultClassId || null,
+          default_year_group: excelDefaultYearGroup || null,
+          auto_generate_credentials: excelAutoGenerateCredentials,
+          students: excelRows.map((r) => {
+            const trimmedUser = r.username.trim();
+            const hasPassword = Boolean(r.password);
+            const hasFullLogin = Boolean(trimmedUser && hasPassword);
+            return {
+              full_name: r.full_name.trim(),
+              class_id: r.class_id || null,
+              class_name:
+                !r.class_id && !excelDefaultClassId && r.class_name ? r.class_name.trim() : null,
+              year_group: r.year_group.trim() || null,
+              username: excelAutoGenerateCredentials ? trimmedUser || null : hasFullLogin ? trimmedUser : null,
+              password: excelAutoGenerateCredentials ? r.password || null : hasFullLogin ? r.password : null,
+            };
           }),
-        },
-      );
+        }),
+      });
+      const generatedList = res.generated_credentials || [];
       const pendingAdded = (res.users || []).filter(
         (u) => u.credentials_pending || !u.username,
       ).length;
       setExcelRows([]);
       setExcelFileName('');
       setExcelParseError('');
-      if (pendingAdded > 0) {
+      setExcelGeneratedCreds(generatedList);
+      setCopiedGeneratedCreds(false);
+      if (generatedList.length > 0 && pendingAdded === 0) {
+        onNotify(
+          lang === 'ar'
+            ? `تم استيراد ${res.created_count} طالب وإنشاء ${generatedList.length} حساب (اسم مستخدم وكلمة مرور) بنجاح! يمكنك تحميل الجدول الآن.`
+            : `Imported ${res.created_count} student(s) and generated ${generatedList.length} username & password login(s)! Download or copy them below.`,
+          'success',
+        );
+      } else if (pendingAdded > 0) {
         setClassroomFilterLoginStatus('pending');
         onNotify(
-          `Imported ${res.created_count} student(s)! ${pendingAdded} need a username & password — click "Add Login" next to each student below.`,
+          lang === 'ar'
+            ? `تم استيراد ${res.created_count} طالب! ${pendingAdded} بدون بيانات دخول — اضغط "إضافة بيانات دخول" بجانب كل طالب بالأسفل.`
+            : `Imported ${res.created_count} student(s)! ${pendingAdded} need a username & password — click "Add Login" next to each student below.`,
           'success',
         );
       } else {
-        onNotify(`Imported ${res.created_count} student(s) from spreadsheet!`, 'success');
+        onNotify(
+          lang === 'ar'
+            ? `تم استيراد ${res.created_count} طالب من ملف الإكسل!`
+            : `Imported ${res.created_count} student(s) from spreadsheet!`,
+          'success',
+        );
       }
       await onRefresh();
     } catch (err: any) {
-      onNotify(err.message || 'Could not import students from spreadsheet.', 'error');
+      onNotify(
+        err.message ||
+          (lang === 'ar'
+            ? 'تعذر استيراد الطلاب من ملف الإكسل.'
+            : 'Could not import students from spreadsheet.'),
+        'error',
+      );
     } finally {
       setImportingExcel(false);
+    }
+  };
+
+  const downloadGeneratedCredentialsExcel = () => {
+    if (excelGeneratedCreds.length === 0) return;
+    const rows = excelGeneratedCreds.map((c) => ({
+      'Full Name': c.full_name,
+      Class: c.class_name || '',
+      'Year Group': c.year_group || '',
+      Username: c.username,
+      Password: c.password,
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [{ wch: 24 }, { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 16 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Student Logins');
+    XLSX.writeFile(wb, 'student-generated-logins.xlsx');
+  };
+
+  const copyAllGeneratedCredentials = async () => {
+    if (excelGeneratedCreds.length === 0) return;
+    const lines = excelGeneratedCreds.map(
+      (c) => `${c.full_name} | Username: ${c.username} | Password: ${c.password}${c.class_name ? ` | Class: ${c.class_name}` : ''}`,
+    );
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedGeneratedCreds(true);
+      onNotify(
+        lang === 'ar' ? 'تم نسخ جميع بيانات الدخول.' : 'Copied all generated student logins.',
+        'success',
+      );
+    } catch {
+      onNotify(
+        lang === 'ar' ? 'تعذر النسخ التلقائي — استخدم زر تنزيل الإكسل.' : 'Copy failed — download the Excel file instead.',
+        'error',
+      );
     }
   };
 
@@ -6024,10 +6111,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <div>
                 <div className="flex items-center gap-2 text-base font-bold text-slate-900">
                   <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-                  Import Students from Excel
+                  {lang === 'ar' ? 'استيراد الطلاب من ملف إكسل' : 'Import Students from Excel'}
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Upload a .xlsx, .xls, or .csv sheet. Leave Username &amp; Password blank to assign them for each student afterwards.
+                  {lang === 'ar'
+                    ? 'ارفع ملف (.xlsx / .xls / .csv) بأسماء الطلاب فقط أو مع بيانات الدخول، واختر الإنشاء التلقائي لأسماء المستخدمين وكلمات المرور.'
+                    : 'Upload a .xlsx, .xls, or .csv sheet with student names. Enable auto-generate to create usernames & passwords automatically, or leave unchecked to assign manually later.'}
                 </p>
               </div>
               <button
@@ -6036,7 +6125,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5 text-teal-600" />
-                Template
+                {lang === 'ar' ? 'نموذج إكسل' : 'Template'}
               </button>
             </div>
 
@@ -6047,7 +6136,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 aria-label="Default class for imported students"
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
               >
-                <option value="">Default Class (if blank in sheet)</option>
+                <option value="">
+                  {lang === 'ar' ? 'الفصل الافتراضي (إذا كان فارغاً)' : 'Default Class (if blank in sheet)'}
+                </option>
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -6060,7 +6151,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 aria-label="Default year group for imported students"
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
               >
-                <option value="">Default Year Group (if blank)</option>
+                <option value="">
+                  {lang === 'ar' ? 'المرحلة الافتراضية (إذا كانت فارغة)' : 'Default Year Group (if blank)'}
+                </option>
                 {yearGroupOptions.map((yg) => (
                   <option key={yg} value={yg}>
                     {yg}
@@ -6069,10 +6162,38 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </select>
             </div>
 
+            <label className="flex items-start gap-2.5 rounded-xl border border-teal-200 bg-teal-50/50 px-3 py-2.5 cursor-pointer hover:bg-teal-50">
+              <input
+                type="checkbox"
+                checked={excelAutoGenerateCredentials}
+                onChange={(e) => setExcelAutoGenerateCredentials(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-teal-400 text-teal-700 focus:ring-teal-600 cursor-pointer shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-teal-950">
+                  <Sparkles className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+                  {lang === 'ar'
+                    ? 'إنشاء اسم المستخدم وكلمة المرور تلقائياً للطلاب'
+                    : 'Auto-generate usernames & passwords for missing logins'}
+                </div>
+                <p className="mt-0.5 text-[11px] text-teal-800/80">
+                  {lang === 'ar'
+                    ? 'عند التفعيل، يقوم النظام بإنشاء اسم مستخدم وكلمة مرور فريدة لأي طالب بدون بيانات دخول، مع إمكانية تنزيلها فوراً في ملف إكسل.'
+                    : 'When enabled, the platform creates a unique username & secure password for every student without logins, ready to download as an Excel sheet.'}
+                </p>
+              </div>
+            </label>
+
             <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-teal-400 bg-teal-50/40 px-3 py-3 text-xs font-semibold text-teal-900 hover:bg-teal-50 cursor-pointer">
               <Upload className="h-4 w-4 text-teal-700 shrink-0" />
               <span className="truncate">
-                {excelFileName ? `Selected: ${excelFileName}` : 'Choose Excel / CSV File (.xlsx, .xls, .csv)'}
+                {excelFileName
+                  ? lang === 'ar'
+                    ? `تم اختيار: ${excelFileName}`
+                    : `Selected: ${excelFileName}`
+                  : lang === 'ar'
+                    ? 'اختر ملف إكسل أو CSV (.xlsx, .xls, .csv)'
+                    : 'Choose Excel / CSV File (.xlsx, .xls, .csv)'}
               </span>
               <input
                 type="file"
@@ -6096,7 +6217,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-bold text-slate-900 tabular-nums">
-                    Preview ({excelRows.length} student{excelRows.length === 1 ? '' : 's'})
+                    {lang === 'ar'
+                      ? `معاينة (${excelRows.length} طالب)`
+                      : `Preview (${excelRows.length} student${excelRows.length === 1 ? '' : 's'})`}
                   </p>
                   <button
                     type="button"
@@ -6107,11 +6230,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     }}
                     className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
                   >
-                    Clear
+                    {lang === 'ar' ? 'مسح' : 'Clear'}
                   </button>
                 </div>
 
-                <div className="max-h-60 space-y-2 overflow-y-auto pr-0.5">
+                <div className="max-h-60 space-y-2 overflow-y-auto pe-0.5">
                   {excelRows.map((row, idx) => (
                     <div
                       key={row.localId}
@@ -6120,13 +6243,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <input
                           type="text"
+                          dir="auto"
                           value={row.full_name}
                           onChange={(e) =>
                             setExcelRows((prev) =>
                               prev.map((item, i) => (i === idx ? { ...item, full_name: e.target.value } : item)),
                             )
                           }
-                          placeholder="Full Name"
+                          placeholder={lang === 'ar' ? 'الاسم الكامل' : 'Full Name'}
                           className="flex-1 min-w-0 rounded border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-900"
                         />
                         <button
@@ -6154,10 +6278,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         >
                           <option value="">
                             {excelDefaultClassId
-                              ? `Use Default: ${classes.find((c) => c.id === excelDefaultClassId)?.name || 'Selected'}`
+                              ? `${lang === 'ar' ? 'الافتراضي:' : 'Use Default:'} ${classes.find((c) => c.id === excelDefaultClassId)?.name || 'Selected'}`
                               : row.class_name
-                                ? `Unmatched: ${row.class_name}`
-                                : 'No Class (Unassigned)'}
+                                ? `${lang === 'ar' ? 'غير مطابق:' : 'Unmatched:'} ${row.class_name}`
+                                : lang === 'ar'
+                                  ? 'بدون فصل'
+                                  : 'No Class (Unassigned)'}
                           </option>
                           {classes.map((c) => (
                             <option key={c.id} value={c.id}>
@@ -6167,21 +6293,34 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         </select>
                         <input
                           type="text"
+                          dir="auto"
                           value={row.year_group}
                           onChange={(e) =>
                             setExcelRows((prev) =>
                               prev.map((item, i) => (i === idx ? { ...item, year_group: e.target.value } : item)),
                             )
                           }
-                          placeholder="Year Group (optional)"
+                          placeholder={lang === 'ar' ? 'المرحلة (اختياري)' : 'Year Group (optional)'}
                           className="w-full rounded border border-slate-200 px-2 py-1 text-[11px]"
                         />
                       </div>
                       <p className="text-[11px] font-medium text-slate-500">
                         {row.username && row.password ? (
-                          <span className="text-emerald-700">Login included: {row.username}</span>
+                          <span className="text-emerald-700">
+                            {lang === 'ar' ? `بيانات الدخول من الملف: ${row.username}` : `Login included: ${row.username}`}
+                          </span>
+                        ) : excelAutoGenerateCredentials ? (
+                          <span className="text-teal-700">
+                            {lang === 'ar'
+                              ? 'سيتم إنشاء اسم المستخدم وكلمة المرور تلقائياً عند الاستيراد'
+                              : 'Username & password will be auto-generated on import'}
+                          </span>
                         ) : (
-                          <span className="text-amber-700">Username &amp; password will be added afterwards</span>
+                          <span className="text-amber-700">
+                            {lang === 'ar'
+                              ? 'ستُضاف بيانات الدخول يدوياً بعد الاستيراد'
+                              : 'Username & password will be added afterwards'}
+                          </span>
                         )}
                       </p>
                     </div>
@@ -6196,9 +6335,85 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5" />
                   {importingExcel
-                    ? 'Importing Students…'
-                    : `Import ${excelRows.length} Student${excelRows.length === 1 ? '' : 's'}`}
+                    ? lang === 'ar'
+                      ? 'جارٍ استيراد الطلاب…'
+                      : 'Importing Students…'
+                    : lang === 'ar'
+                      ? `استيراد ${excelRows.length} طالب`
+                      : `Import ${excelRows.length} Student${excelRows.length === 1 ? '' : 's'}`}
                 </button>
+              </div>
+            )}
+
+            {excelGeneratedCreds.length > 0 && (
+              <div className="space-y-2.5 rounded-xl border border-emerald-300 bg-emerald-50/70 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-emerald-950">
+                      {lang === 'ar'
+                        ? `تم إنشاء بيانات الدخول (${excelGeneratedCreds.length} طالب)`
+                        : `Generated Student Logins (${excelGeneratedCreds.length})`}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-emerald-800">
+                      {lang === 'ar'
+                        ? 'احفظ أو نزّل هذا الجدول الآن — كلمات المرور المشفرة لا تظهر مرة أخرى بعد الإغلاق.'
+                        : 'Save or download this sheet now — passwords are encrypted once stored.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={copyAllGeneratedCredentials}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      {copiedGeneratedCreds ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      {lang === 'ar' ? (copiedGeneratedCreds ? 'تم النسخ' : 'نسخ الكل') : copiedGeneratedCreds ? 'Copied' : 'Copy All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={downloadGeneratedCredentialsExcel}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                    >
+                      <Download className="h-3 w-3" />
+                      {lang === 'ar' ? 'تنزيل إكسل' : 'Download Excel'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExcelGeneratedCreds([])}
+                      className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-200/60 cursor-pointer"
+                      aria-label="Dismiss generated credentials"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-52 overflow-y-auto rounded-lg border border-emerald-200 bg-white">
+                  <table className="w-full text-start text-[11px]">
+                    <thead className="sticky top-0 bg-emerald-50 text-emerald-900 font-bold">
+                      <tr>
+                        <th className="px-2.5 py-1.5 text-start">{lang === 'ar' ? 'الاسم' : 'Name'}</th>
+                        <th className="px-2.5 py-1.5 text-start">{lang === 'ar' ? 'اسم المستخدم' : 'Username'}</th>
+                        <th className="px-2.5 py-1.5 text-start">{lang === 'ar' ? 'كلمة المرور' : 'Password'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-emerald-100">
+                      {excelGeneratedCreds.map((item) => (
+                        <tr key={item.user_id} className="hover:bg-emerald-50/40">
+                          <td dir="auto" className="px-2.5 py-1.5 font-semibold text-slate-900">
+                            {item.full_name}
+                          </td>
+                          <td dir="ltr" className="px-2.5 py-1.5 font-mono font-semibold text-teal-800">
+                            {item.username}
+                          </td>
+                          <td dir="ltr" className="px-2.5 py-1.5 font-mono font-bold text-slate-900">
+                            {item.password}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </div>
