@@ -4328,6 +4328,93 @@ async function startServer(): Promise<void> {
   app.post('/api/users/:id/credentials', requireAuth, requireRole('owner', 'admin', 'teacher'), setStudentCredentialsHandler);
   app.patch('/api/users/:id/credentials', requireAuth, requireRole('owner', 'admin', 'teacher'), setStudentCredentialsHandler);
 
+  app.post('/api/users/bulk-reset-student-passwords', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    if (req.isAddOnlyStaffView) {
+      res.status(403).json({
+        error: 'Add-only staff view: editing existing student login credentials is disabled.',
+      });
+      return;
+    }
+    const db = getDb();
+    const actor = req.authUser!;
+    if (actor.role === 'teacher' && !isTeacherActive(actor)) {
+      res.status(403).json({ error: 'Your subscription or trial has expired.' });
+      return;
+    }
+    const rawIds: unknown[] = Array.isArray(req.body?.student_ids) ? req.body.student_ids : [];
+    const studentIds = Array.from(
+      new Set(rawIds.map((id) => String(id || '').trim()).filter(Boolean)),
+    ).slice(0, 300);
+    if (studentIds.length === 0) {
+      res.status(400).json({ error: 'Select at least one student.' });
+      return;
+    }
+
+    const generateCardPassword = (length = 8): string => {
+      const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+      const lower = 'abcdefghjkmnpqrstuvwxyz';
+      const digits = '23456789';
+      const all = upper + lower + digits;
+      const chars: string[] = [
+        upper[crypto.randomInt(0, upper.length)],
+        lower[crypto.randomInt(0, lower.length)],
+        digits[crypto.randomInt(0, digits.length)],
+      ];
+      while (chars.length < length) {
+        chars.push(all[crypto.randomInt(0, all.length)]);
+      }
+      for (let i = chars.length - 1; i > 0; i -= 1) {
+        const j = crypto.randomInt(0, i + 1);
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+      }
+      return chars.join('');
+    };
+
+    const seenUsernames = new Set<string>(
+      db.users.filter((u) => u.username).map((u) => u.username!.toLowerCase()),
+    );
+
+    const credentials: Array<{ user_id: string; username: string; password: string }> = [];
+    for (let idx = 0; idx < studentIds.length; idx += 1) {
+      const sid = studentIds[idx];
+      const target = db.users.find((u) => u.id === sid && u.role === 'student');
+      if (!target || !canAccessStudent(actor, target)) {
+        res.status(403).json({ error: 'One or more selected students are not accessible.' });
+        return;
+      }
+
+      if (!target.username || target.username.trim().length < 3) {
+        const base = target.full_name
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9\s.]/g, '')
+          .replace(/\s+/g, '.')
+          .replace(/\.+/g, '.')
+          .replace(/^[_.]+|[_.]+$/g, '')
+          .slice(0, 18);
+        let candidate = base.length >= 3 ? base : `student.${idx + 1}`;
+        while (seenUsernames.has(candidate)) {
+          candidate = `${base.length >= 3 ? base : 'student'}.${crypto.randomInt(100, 1000)}`;
+        }
+        seenUsernames.add(candidate);
+        target.username = candidate;
+      }
+
+      const plainPassword = generateCardPassword(8);
+      const { salt, hash } = hashPassword(plainPassword);
+      target.password_salt = salt;
+      target.password_hash = hash;
+      credentials.push({
+        user_id: target.id,
+        username: target.username,
+        password: plainPassword,
+      });
+    }
+
+    saveDb();
+    res.json({ credentials });
+  });
+
   app.patch('/api/users/:id/waive', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const target = db.users.find(

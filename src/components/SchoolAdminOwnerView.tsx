@@ -14,6 +14,7 @@ import {
   KeyRound,
   Pencil,
   Plus,
+  QrCode,
   Ruler,
   Search,
   Send,
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, uploadFile, uploadFilesBatch } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { generateStudentCardsPdf, type StudentLoginCardItem } from '../lib/studentCardsPdf';
 import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';
 import { UserAvatar } from './UserAvatar';
 import { MatchPairsEditor } from './MatchQuestionPlayer';
@@ -218,6 +220,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     }>
   >([]);
   const [copiedGeneratedCreds, setCopiedGeneratedCreds] = useState(false);
+  const [sessionStudentPasswords, setSessionStudentPasswords] = useState<Record<string, string>>({});
+  const [generatingCardsPdf, setGeneratingCardsPdf] = useState(false);
+  const [cardsPdfModalOpen, setCardsPdfModalOpen] = useState(false);
+  const [cardsPdfPlatformUrl, setCardsPdfPlatformUrl] = useState(() =>
+    typeof window !== 'undefined' ? window.location.origin : '',
+  );
+  const [cardsPdfResetMissingPasswords, setCardsPdfResetMissingPasswords] = useState(false);
 
   // Set / Update student username & password modal state
   const [credStudent, setCredStudent] = useState<UserProfile | null>(null);
@@ -648,6 +657,25 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         }),
       });
       const generatedList = res.generated_credentials || [];
+      const pwMap: Record<string, string> = {};
+      generatedList.forEach((item) => {
+        if (item.user_id && item.password) {
+          pwMap[item.user_id] = item.password;
+        }
+      });
+      excelRows.forEach((r) => {
+        if (r.username.trim() && r.password) {
+          const matchedUser = (res.users || []).find(
+            (u) => u.username?.toLowerCase() === r.username.trim().toLowerCase(),
+          );
+          if (matchedUser) {
+            pwMap[matchedUser.id] = r.password;
+          }
+        }
+      });
+      if (Object.keys(pwMap).length > 0) {
+        setSessionStudentPasswords((prev) => ({ ...prev, ...pwMap }));
+      }
       const pendingAdded = (res.users || []).filter(
         (u) => u.credentials_pending || !u.username,
       ).length;
@@ -659,8 +687,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       if (generatedList.length > 0 && pendingAdded === 0) {
         onNotify(
           lang === 'ar'
-            ? `تم استيراد ${res.created_count} طالب وإنشاء ${generatedList.length} حساب (اسم مستخدم وكلمة مرور) بنجاح! يمكنك تحميل الجدول الآن.`
-            : `Imported ${res.created_count} student(s) and generated ${generatedList.length} username & password login(s)! Download or copy them below.`,
+            ? `تم استيراد ${res.created_count} طالب وإنشاء ${generatedList.length} حساب (اسم مستخدم وكلمة مرور) بنجاح! يمكنك تحميل الجدول أو بطاقات PDF الآن.`
+            : `Imported ${res.created_count} student(s) and generated ${generatedList.length} username & password login(s)! Download Excel or Cards PDF below.`,
           'success',
         );
       } else if (pendingAdded > 0) {
@@ -690,6 +718,55 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       );
     } finally {
       setImportingExcel(false);
+    }
+  };
+
+  const getCardsBranding = () => {
+    const resolvedSchool =
+      activeOwnerSchool ||
+      schools.find((s) => s.id === currentUser.school_id) ||
+      null;
+    return {
+      schoolName: resolvedSchool?.name || currentUser.school_name || null,
+      schoolLogoUrl: resolvedSchool?.logo_url || null,
+    };
+  };
+
+  const handleDownloadGeneratedCardsPdf = async () => {
+    if (excelGeneratedCreds.length === 0) return;
+    setGeneratingCardsPdf(true);
+    try {
+      const { schoolName: cardSchoolName, schoolLogoUrl } = getCardsBranding();
+      const platformUrl =
+        (cardsPdfPlatformUrl || (typeof window !== 'undefined' ? window.location.origin : '')).trim() ||
+        'https://campfire.education';
+      await generateStudentCardsPdf({
+        cards: excelGeneratedCreds.map((c) => ({
+          full_name: c.full_name,
+          year_group: c.year_group,
+          class_name: c.class_name,
+          username: c.username,
+          password: c.password,
+        })),
+        platformUrl,
+        schoolName: cardSchoolName,
+        schoolLogoUrl,
+        lang,
+        filename: `student-login-cards-${new Date().toISOString().slice(0, 10)}.pdf`,
+      });
+      onNotify(
+        lang === 'ar'
+          ? `تم إنشاء ملف PDF لبطاقات ${excelGeneratedCreds.length} طالب مع رمز QR.`
+          : `Downloaded PDF login cards for ${excelGeneratedCreds.length} student(s) with QR code.`,
+        'success',
+      );
+    } catch (err: any) {
+      onNotify(
+        err?.message || (lang === 'ar' ? 'تعذر إنشاء ملف PDF للبطاقات.' : 'Could not generate cards PDF.'),
+        'error',
+      );
+    } finally {
+      setGeneratingCardsPdf(false);
     }
   };
 
@@ -774,6 +851,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           password: credPassword,
         }),
       });
+      if (credPassword.length > 0) {
+        const targetId = credStudent.id;
+        const savedPw = credPassword;
+        setSessionStudentPasswords((prev) => ({ ...prev, [targetId]: savedPw }));
+      }
       onNotify(
         isPending
           ? `Username & password saved for ${credStudent.full_name}.`
@@ -800,7 +882,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     try {
       const targetRole = effectiveClassroomRole;
       const isStaffRole = targetRole === 'teacher';
-      await apiRequest('/api/users', {
+      const createdRes = await apiRequest<{ user?: UserProfile }>('/api/users', {
         method: 'POST',
         body: JSON.stringify({
           role: targetRole,
@@ -818,6 +900,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           student_username: targetRole === 'parent' ? newParentChildUsername : undefined,
         }),
       });
+      if (targetRole === 'student' && createdRes?.user?.id && newPassword) {
+        const createdId = createdRes.user.id;
+        const savedPw = newPassword;
+        setSessionStudentPasswords((prev) => ({ ...prev, [createdId]: savedPw }));
+      }
       onNotify(`${isStaffRole ? newStaffTitle : targetRole.toUpperCase()} account created!`, 'success');
       setNewName('');
       setNewUsername('');
@@ -6372,10 +6459,25 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     <button
                       type="button"
                       onClick={downloadGeneratedCredentialsExcel}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
                     >
                       <Download className="h-3 w-3" />
                       {lang === 'ar' ? 'تنزيل إكسل' : 'Download Excel'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={generatingCardsPdf}
+                      onClick={() => void handleDownloadGeneratedCardsPdf()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#0F2942] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0F5257] disabled:opacity-50 cursor-pointer"
+                    >
+                      <QrCode className="h-3 w-3 text-amber-300" />
+                      {generatingCardsPdf
+                        ? lang === 'ar'
+                          ? 'جارٍ التحضير…'
+                          : 'Preparing…'
+                        : lang === 'ar'
+                          ? 'بطاقات PDF (QR)'
+                          : 'Cards PDF (QR)'}
                     </button>
                     <button
                       type="button"
@@ -6630,20 +6732,35 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   </button>
                 )}
               </div>
-              {hasClassroomFilters && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setClassroomFilterClassId('all');
-                    setClassroomFilterYearGroup('all');
-                    setClassroomFilterLoginStatus('all');
-                    setSearch('');
-                  }}
-                  className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
-                >
-                  Reset Filters
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {rankedStudents.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCardsPdfResetMissingPasswords(false);
+                      setCardsPdfModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2942] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F5257] cursor-pointer whitespace-nowrap"
+                  >
+                    <QrCode className="h-3.5 w-3.5 text-amber-300" />
+                    {lang === 'ar' ? 'بطاقات الطلاب PDF (QR)' : 'Student Cards PDF (QR)'}
+                  </button>
+                )}
+                {hasClassroomFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClassroomFilterClassId('all');
+                      setClassroomFilterYearGroup('all');
+                      setClassroomFilterLoginStatus('all');
+                      setSearch('');
+                    }}
+                    className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'مسح الفلاتر' : 'Reset Filters'}
+                  </button>
+                )}
+              </div>
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
               <select
@@ -7105,6 +7222,214 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {cardsPdfModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onClick={() => !generatingCardsPdf && setCardsPdfModalOpen(false)}
+        >
+          <div
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0F2942] to-[#0D9488] text-amber-300">
+                  <QrCode className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900">
+                    {lang === 'ar' ? 'إنشاء بطاقات دخول الطلاب PDF' : 'Generate Student Login Cards PDF'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {lang === 'ar'
+                      ? 'تتضمن كل بطاقة: الاسم، الصف، الفصل، اسم المستخدم، كلمة المرور، شعار المنصة ورمز QR.'
+                      : 'Each card includes Name, Year, Class, Username, Password, Campfire theme & logo, and QR code.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={generatingCardsPdf}
+                onClick={() => setCardsPdfModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                aria-label="Close student cards modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {(() => {
+              const targetStudents = rankedStudents;
+              const missingPwStudents = targetStudents.filter((s) => !sessionStudentPasswords[s.id]);
+              const knownPwCount = targetStudents.length - missingPwStudents.length;
+
+              const handleGenerateRosterCardsPdf = async () => {
+                if (targetStudents.length === 0) return;
+                setGeneratingCardsPdf(true);
+                try {
+                  let activePwMap: Record<string, string> = { ...sessionStudentPasswords };
+                  const resolvedUsernames: Record<string, string> = {};
+
+                  if (cardsPdfResetMissingPasswords && missingPwStudents.length > 0 && !readOnly) {
+                    const resetRes = await apiRequest<{
+                      credentials: Array<{ user_id: string; username: string; password: string }>;
+                    }>('/api/users/bulk-reset-student-passwords', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        student_ids: missingPwStudents.map((s) => s.id),
+                      }),
+                    });
+                    (resetRes.credentials || []).forEach((item) => {
+                      activePwMap[item.user_id] = item.password;
+                      resolvedUsernames[item.user_id] = item.username;
+                    });
+                    setSessionStudentPasswords((prev) => ({ ...prev, ...activePwMap }));
+                    await onRefresh();
+                  }
+
+                  const cardsPayload: StudentLoginCardItem[] = targetStudents.map((s) => {
+                    const clsObj = classes.find((c) => c.id === s.class_id);
+                    const resolvedYg = s.year_group || clsObj?.year_group || clsObj?.stage || '';
+                    return {
+                      full_name: s.full_name,
+                      year_group: resolvedYg,
+                      class_name: clsObj?.name || '',
+                      username: resolvedUsernames[s.id] || s.username || '',
+                      password: activePwMap[s.id] || '',
+                    };
+                  });
+
+                  const { schoolName: cardSchoolName, schoolLogoUrl } = getCardsBranding();
+                  const platformUrl =
+                    (cardsPdfPlatformUrl || (typeof window !== 'undefined' ? window.location.origin : '')).trim() ||
+                    'https://campfire.education';
+
+                  await generateStudentCardsPdf({
+                    cards: cardsPayload,
+                    platformUrl,
+                    schoolName: cardSchoolName,
+                    schoolLogoUrl,
+                    lang,
+                    filename: `student-login-cards-${new Date().toISOString().slice(0, 10)}.pdf`,
+                  });
+                  onNotify(
+                    lang === 'ar'
+                      ? `تم تحميل ملف PDF يحتوي على ${cardsPayload.length} بطاقة طالب.`
+                      : `Downloaded PDF with ${cardsPayload.length} student login card(s).`,
+                    'success',
+                  );
+                  setCardsPdfModalOpen(false);
+                } catch (err: any) {
+                  onNotify(
+                    err?.message ||
+                      (lang === 'ar' ? 'تعذر إنشاء ملف PDF للبطاقات.' : 'Could not generate cards PDF.'),
+                    'error',
+                  );
+                } finally {
+                  setGeneratingCardsPdf(false);
+                }
+              };
+
+              return (
+                <>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700">
+                        {lang === 'ar' ? 'الطلاب المشمولون (حسب الفلاتر الحالية):' : 'Students included (current filter):'}
+                      </span>
+                      <span className="font-bold text-slate-900 tabular-nums">{targetStudents.length}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-emerald-700 font-medium">
+                        {lang === 'ar' ? 'لديهم كلمة مرور جاهزة للطباعة:' : 'Ready with printable password:'}
+                      </span>
+                      <span className="font-bold text-emerald-700 tabular-nums">{knownPwCount}</span>
+                    </div>
+                    {missingPwStudents.length > 0 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-amber-700 font-medium">
+                          {lang === 'ar' ? 'حسابات أُنشئت مسبقاً (كلمة المرور مشفرة):' : 'Previously created (encrypted password):'}
+                        </span>
+                        <span className="font-bold text-amber-700 tabular-nums">{missingPwStudents.length}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="cards-pdf-url" className="mb-1 block text-xs font-semibold text-slate-700">
+                      {lang === 'ar' ? 'رابط المنصة لرمز الاستجابة السريعة (QR Code)' : 'Platform Link for QR Code'}
+                    </label>
+                    <input
+                      id="cards-pdf-url"
+                      type="url"
+                      dir="ltr"
+                      value={cardsPdfPlatformUrl}
+                      onChange={(e) => setCardsPdfPlatformUrl(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono focus:border-teal-600 focus:outline-none"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {lang === 'ar'
+                        ? 'يمسح ولي الأمر رمز QR للوصول مباشرة إلى صفحة المنصة ومتابعة ابنه.'
+                        : 'Parents scan this QR code to open the platform directly and follow up with their children.'}
+                    </p>
+                  </div>
+
+                  {missingPwStudents.length > 0 && !readOnly && (
+                    <label className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={cardsPdfResetMissingPasswords}
+                        onChange={(e) => setCardsPdfResetMissingPasswords(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-amber-400 text-teal-700 cursor-pointer shrink-0"
+                      />
+                      <div className="min-w-0 text-xs">
+                        <span className="block font-bold text-amber-950">
+                          {lang === 'ar'
+                            ? `تعيين كلمات مرور جديدة تلقائياً للـ ${missingPwStudents.length} طالب لطباعتها على البطاقات`
+                            : `Generate fresh passwords for the ${missingPwStudents.length} student(s) with hidden passwords`}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] text-amber-800">
+                          {lang === 'ar'
+                            ? 'كلمات المرور السابقة مشفرة لأغراض الأمان. عند التفعيل سيتم إنشاء كلمة مرور جديدة وطباعتها مباشرة على بطاقة كل طالب، أو اتركه غير محدد للإبقاء على كلمات المرور الحالية.'
+                            : 'Existing passwords are encrypted for security. Enable to assign & print new passwords for these students, or leave unchecked to keep their current passwords.'}
+                        </span>
+                      </div>
+                    </label>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                    <button
+                      type="button"
+                      disabled={generatingCardsPdf}
+                      onClick={() => setCardsPdfModalOpen(false)}
+                      className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={generatingCardsPdf || targetStudents.length === 0}
+                      onClick={() => void handleGenerateRosterCardsPdf()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0F2942] to-[#0D9488] px-4 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {generatingCardsPdf
+                        ? lang === 'ar'
+                          ? 'جارٍ إنشاء البطاقات…'
+                          : 'Generating PDF…'
+                        : lang === 'ar'
+                          ? `تحميل بطاقات PDF (${targetStudents.length})`
+                          : `Download Cards PDF (${targetStudents.length})`}
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
         </div>
       )}
     </div>
