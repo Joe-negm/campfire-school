@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Headphones, HelpCircle, Ruler, Sparkles, TriangleRight } from 'lucide-react';
 import { apiRequest, trackContentView, trackContentViewsBatch } from '../lib/api';
 import { AntiCheatShield, ProtectedWatermarkOverlay } from './AntiCheatShield';
+import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';
 import { isMatchAnswerComplete, MatchQuestionPlayer } from './MatchQuestionPlayer';
 import type { AttemptResult, MathQuestion, Subject, Topic, UserProfile } from '../types';
 
@@ -390,6 +391,13 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                   const hintData = hintContentMap[q.id];
                   const hintLevel = hintLevelMap[q.id] || 0;
                   const gradeResult = gradeResultMap[q.id];
+                  const qTopic = topics.find((t) => t.id === q.topic_id) || activeTopic;
+                  const qSubject = subjects.find((s) => s.id === qTopic?.subject_id);
+                  const isMathQuestion =
+                    qTopic?.subject_id === 'sub-math' ||
+                    /\b(?:math|mathematics|algebra|geometry|fraction|arithmetic|number|index|indices|power|exponent|ratio|percent)\b/i.test(
+                      `${qSubject?.name || ''} ${qTopic?.name || ''} ${q.subject_name || ''} ${q.topic_name || ''} ${q.title || ''}`,
+                    );
 
                   return (
                     <article
@@ -434,7 +442,9 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                           )}
                         </div>
 
-                        <h4 className="mt-1.5 text-base font-bold text-slate-900">{q.title}</h4>
+                        <h4 className="mt-1.5 text-base font-bold text-slate-900">
+                          <MathFormattedText text={q.title} />
+                        </h4>
 
                         {q.audio_url && (
                           <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50/70 p-3">
@@ -593,7 +603,9 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                                     >
                                       {String.fromCharCode(65 + oIdx)}
                                     </span>
-                                    <span>{opt}</span>
+                                    <span>
+                                      <MathFormattedText text={opt} />
+                                    </span>
                                   </button>
                                 );
                               })}
@@ -618,7 +630,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                             return (
                               <div key={idx}>
                                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                                  {labelText}
+                                  <MathFormattedText text={labelText} />
                                 </label>
                                 {q.answer_mode === 'explanation' ? (
                                   <textarea
@@ -630,20 +642,30 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                                   />
                                 ) : (
-                                  <input
-                                    type="text"
-                                    disabled={solved || submittingAnswerId === q.id}
-                                    value={val}
-                                    onChange={(e) => handleSlotChange(q, idx, e.target.value)}
-                                    placeholder={
-                                      slotPrompt
-                                        ? 'Type your answer…'
-                                        : slots.length > 1
-                                          ? `Answer ${idx + 1}`
-                                          : 'Type your answer…'
-                                    }
-                                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
-                                  />
+                                  <>
+                                    <input
+                                      type="text"
+                                      disabled={solved || submittingAnswerId === q.id}
+                                      value={val}
+                                      onChange={(e) => handleSlotChange(q, idx, e.target.value)}
+                                      placeholder={
+                                        slotPrompt
+                                          ? 'Type your answer…'
+                                          : slots.length > 1
+                                            ? `Answer ${idx + 1}`
+                                            : 'Type your answer…'
+                                      }
+                                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                                    />
+                                    {isMathQuestion && (
+                                      <FractionMathButtons
+                                        value={val}
+                                        onChange={(next) => handleSlotChange(q, idx, next)}
+                                        disabled={solved || submittingAnswerId === q.id}
+                                        compact
+                                      />
+                                    )}
+                                  </>
                                 )}
                               </div>
                             );

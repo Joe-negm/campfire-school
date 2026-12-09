@@ -881,3 +881,41 @@ export interface MessageReceiptItem {
   read_at?: string | null;
   created_at: string;
 }
+
+export type HomeworkStatus = 'completed' | 'missing_pages' | 'not_done';
+
+export interface HomeworkAssignment {
+  id: string;
+  school_id?: string | null;
+  teacher_id: string;
+  teacher_name?: string;
+  class_id?: string | null;
+  class_name?: string;
+  target_year_group?: string | null;
+  subject_id?: string | null;
+  subject_name?: string;
+  title: string;
+  description?: string;
+  assigned_pages?: string;
+  due_date: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HomeworkCheckRecord {
+  id: string;
+  homework_id: string;
+  student_id: string;
+  student_name?: string;
+  class_id?: string | null;
+  school_id?: string | null;
+  status: HomeworkStatus;
+  missing_pages?: string;
+  note?: string;
+  notified_parent_ids?: string[];
+  notified_parent_names?: string[];
+  last_notified_at?: string | null;
+  marked_by: string;
+  updated_at: string;
+}
+

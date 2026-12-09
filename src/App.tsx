@@ -40,6 +40,7 @@ import { ChallengesView } from './components/ChallengesView';
 import { CommunityViews } from './components/CommunityViews';
 import { DataAnalysisView } from './components/DataAnalysisView';
 import { GamesGalleryView } from './components/GamesGalleryView';
+import { HomeworkView } from './components/HomeworkView';
 import { MaterialsLessonsView } from './components/MaterialsLessonsView';
 import { MeasuringToolsModal } from './components/MeasuringToolsModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -59,6 +60,7 @@ import {
   connectRealtimeSocket,
   getAuthToken,
   setAuthToken,
+  setOwnerSchoolId,
   setViewAsUserId,
   uploadFile,
 } from './lib/api';
@@ -86,6 +88,7 @@ type AppTab =
   | 'challenges'
   | 'games'
   | 'materials'
+  | 'homework'
   | 'attendance'
   | 'marks'
   | 'reports'
@@ -143,6 +146,7 @@ function getTabsForRole(
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
         { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
         { id: 'tasks', label: 'Task Requests', icon: <ClipboardList className="h-4 w-4" /> },
+        { id: 'homework', label: 'Homework', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
         { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
@@ -162,6 +166,7 @@ function getTabsForRole(
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
         { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
         { id: 'tasks', label: 'Task Requests', icon: <ClipboardList className="h-4 w-4" /> },
+        { id: 'homework', label: 'Homework', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
         { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
@@ -189,6 +194,7 @@ function getTabsForRole(
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
         { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
         { id: 'tasks', label: 'My Tasks', icon: <ClipboardList className="h-4 w-4" /> },
+        { id: 'homework', label: 'Homework', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
         { id: 'materials', label: 'Materials & Live', icon: <FolderOpen className="h-4 w-4" /> },
         { id: 'marks', label: 'Marks & Notes', icon: <FileSpreadsheet className="h-4 w-4" /> },
@@ -203,6 +209,7 @@ function getTabsForRole(
       return [
         { id: 'practice', label: 'Practice Arena', icon: <BookOpen className="h-4 w-4" /> },
         { id: 'quiz-maker', label: 'Quizzes', icon: <CheckSquare className="h-4 w-4" /> },
+        { id: 'homework', label: 'Homework', icon: <ClipboardList className="h-4 w-4" /> },
         { id: 'challenges', label: '1v1 & Crossword', icon: <Swords className="h-4 w-4" /> },
         { id: 'games', label: 'Game Arcade', icon: <Gamepad2 className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
@@ -218,6 +225,7 @@ function getTabsForRole(
     case 'parent':
       return [
         { id: 'parent-progress', label: 'Child Progress', icon: <BarChart3 className="h-4 w-4" /> },
+        { id: 'homework', label: 'Homework', icon: <CheckSquare className="h-4 w-4" /> },
         { id: 'weekly-plans', label: 'Weekly Plans', icon: <CalendarDays className="h-4 w-4" /> },
         { id: 'schedule', label: 'School Schedule', icon: <Calendar className="h-4 w-4" /> },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
@@ -234,6 +242,7 @@ export default function App() {
   const [needsOwnerSetup, setNeedsOwnerSetup] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [inspectedStaff, setInspectedStaff] = useState<UserProfile | null>(null);
+  const [activeOwnerSchool, setActiveOwnerSchool] = useState<School | null>(null);
   const [supervisedStaff, setSupervisedStaff] = useState<UserProfile[]>([]);
   const [activeTab, setActiveTab] = useState<AppTab>('practice');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -403,6 +412,8 @@ export default function App() {
     async (user: UserProfile) => {
       setViewAsUserId(null);
       setInspectedStaff(null);
+      setOwnerSchoolId(null);
+      setActiveOwnerSchool(null);
       setCurrentUser(user);
       setNeedsOwnerSetup(false);
       const roleTabs = getTabsForRole(user, departments, subjects);
@@ -412,8 +423,38 @@ export default function App() {
     [departments, loadWorkspaceData, subjects],
   );
 
+  const enterSchoolView = useCallback(
+    async (school: School) => {
+      setViewAsUserId(null);
+      setInspectedStaff(null);
+      setOwnerSchoolId(school.id);
+      setActiveOwnerSchool(school);
+      setMessagesOpen(false);
+      setMobileNavOpen(false);
+      if (activeTab === 'schools' || activeTab === 'billing') {
+        setActiveTab('classroom');
+      }
+      await loadWorkspaceData(currentUser);
+      notify(`Opened ${school.name} as a separate school system.`, 'info');
+    },
+    [activeTab, currentUser, loadWorkspaceData, notify],
+  );
+
+  const exitSchoolView = useCallback(async () => {
+    setOwnerSchoolId(null);
+    setActiveOwnerSchool(null);
+    setMessagesOpen(false);
+    setMobileNavOpen(false);
+    if (currentUser) {
+      await loadWorkspaceData(currentUser);
+      notify('Returned to all schools overview.', 'info');
+    }
+  }, [currentUser, loadWorkspaceData, notify]);
+
   const enterStaffView = useCallback(
     async (staff: UserProfile) => {
+      setOwnerSchoolId(null);
+      setActiveOwnerSchool(null);
       setViewAsUserId(staff.id);
       setInspectedStaff(staff);
       setMessagesOpen(false);
@@ -612,6 +653,8 @@ export default function App() {
     }
     setViewAsUserId(null);
     setInspectedStaff(null);
+    setOwnerSchoolId(null);
+    setActiveOwnerSchool(null);
     setSupervisedStaff([]);
     setAuthToken(null);
     setCurrentUser(null);
@@ -798,8 +841,10 @@ export default function App() {
   );
 
   const activeSchool = useMemo(
-    () => (effectiveUser?.school_id ? schools.find((s) => s.id === effectiveUser.school_id) : null),
-    [effectiveUser, schools],
+    () =>
+      activeOwnerSchool ||
+      (effectiveUser?.school_id ? schools.find((s) => s.id === effectiveUser.school_id) : null),
+    [activeOwnerSchool, effectiveUser, schools],
   );
 
   const activeNavMeta = navItems.find((n) => n.id === activeTab) || navItems[0];
@@ -853,6 +898,8 @@ export default function App() {
             questionAssignments={questionAssignments}
             readOnly={isReadOnlyStaffView}
             addOnly={isReadOnlyStaffView}
+            activeOwnerSchool={activeOwnerSchool}
+            onEnterSchool={currentUser?.role === 'owner' && !inspectedStaff ? enterSchoolView : undefined}
             onInspectStaff={enterStaffView}
             onRefresh={() => loadWorkspaceData(effectiveUser)}
             onOpenZoom={(url) => setZoomImageUrl(url)}
@@ -925,6 +972,18 @@ export default function App() {
             addOnly={isReadOnlyStaffView}
             onRefresh={() => loadWorkspaceData(effectiveUser)}
             onNotify={notify}
+          />
+        );
+      case 'homework':
+        return (
+          <HomeworkView
+            currentUser={effectiveUser}
+            users={users}
+            classes={classes}
+            subjects={subjects}
+            yearGroups={yearGroups}
+            realtimeTick={realtimeTick}
+            isReadOnlyView={isReadOnlyStaffView}
           />
         );
       case 'attendance':
@@ -1183,7 +1242,7 @@ export default function App() {
               Campfire
             </p>
             <p className="text-[11px] font-medium text-slate-500 truncate">
-              {effectiveUser.school_name || 'School & AI Hub'}
+              {activeOwnerSchool?.name || effectiveUser.school_name || 'School & AI Hub'}
             </p>
           </div>
         </div>
@@ -1219,6 +1278,35 @@ export default function App() {
             );
           })}
         </nav>
+
+        {currentUser.role === 'owner' && !inspectedStaff && schools.length > 0 && (
+          <div className="px-3 py-3 border-t border-slate-200 bg-indigo-50/50 space-y-1.5">
+            <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-indigo-900">
+              <Building2 className="h-3.5 w-3.5" />
+              School System
+            </label>
+            <select
+              value={activeOwnerSchool?.id || ''}
+              onChange={(e) => {
+                const sid = e.target.value;
+                if (!sid) {
+                  void exitSchoolView();
+                } else {
+                  const target = schools.find((s) => s.id === sid);
+                  if (target) void enterSchoolView(target);
+                }
+              }}
+              className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+            >
+              <option value="">All Schools (Platform)</option>
+              {schools.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {supervisedStaff.length > 0 && (
           <div className="px-3 py-3 border-t border-slate-200 bg-teal-50/40 space-y-1.5">
@@ -1340,6 +1428,34 @@ export default function App() {
                 );
               })}
             </nav>
+            {currentUser.role === 'owner' && !inspectedStaff && schools.length > 0 && (
+              <div className="p-3 border-t border-slate-200 bg-indigo-50/50 space-y-1.5">
+                <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-indigo-900">
+                  <Building2 className="h-3.5 w-3.5" />
+                  School System
+                </label>
+                <select
+                  value={activeOwnerSchool?.id || ''}
+                  onChange={(e) => {
+                    const sid = e.target.value;
+                    if (!sid) {
+                      void exitSchoolView();
+                    } else {
+                      const target = schools.find((s) => s.id === sid);
+                      if (target) void enterSchoolView(target);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                >
+                  <option value="">All Schools (Platform)</option>
+                  {schools.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {supervisedStaff.length > 0 && (
               <div className="p-3 border-t border-slate-200 bg-teal-50/40 space-y-1.5">
                 <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-teal-800">
@@ -1593,6 +1709,48 @@ export default function App() {
               >
                 Dismiss
               </button>
+            </div>
+          )}
+
+          {activeOwnerSchool && !inspectedStaff && currentUser.role === 'owner' && (
+            <div className="rounded-2xl border border-indigo-300 bg-indigo-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Building2 className="h-4 w-4 text-indigo-800 mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold text-indigo-950 truncate">
+                    Viewing School System: {activeOwnerSchool.name} — Separate Entity
+                  </p>
+                  <p className="text-xs text-indigo-800">
+                    Students, classes, homework, attendance, marks, quizzes, and staff shown here belong exclusively to {activeOwnerSchool.name}.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {schools.length > 1 && (
+                  <select
+                    value={activeOwnerSchool.id}
+                    onChange={(e) => {
+                      const next = schools.find((s) => s.id === e.target.value);
+                      if (next) void enterSchoolView(next);
+                    }}
+                    className="rounded-xl border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
+                  >
+                    {schools.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void exitSchoolView()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back to All Schools
+                </button>
+              </div>
             </div>
           )}
 

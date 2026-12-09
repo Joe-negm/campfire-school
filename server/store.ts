@@ -10,6 +10,7 @@ import {
 
 export type UserRole = 'owner' | 'admin' | 'teacher' | 'student' | 'parent';
 export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
+export type HomeworkStatus = 'completed' | 'missing_pages' | 'not_done';
 export type MaterialType = 'pdf' | 'ppt' | 'interactive' | 'audio';
 export type VirtualPlatform = 'zoom' | 'teams' | 'google_classroom';
 
@@ -618,6 +619,34 @@ export interface StoredDatabase {
   promo_codes: PromoCodeRecord[];
   subscription_orders: SubscriptionOrderRecord[];
   content_views: ContentViewRecord[];
+  homework_assignments: Array<{
+    id: string;
+    school_id?: string | null;
+    teacher_id: string;
+    class_id?: string | null;
+    target_year_group?: string | null;
+    subject_id?: string | null;
+    title: string;
+    description?: string;
+    assigned_pages?: string;
+    due_date: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+  homework_checks: Array<{
+    id: string;
+    homework_id: string;
+    student_id: string;
+    school_id?: string | null;
+    status: HomeworkStatus;
+    missing_pages?: string;
+    note?: string;
+    notified_parent_ids?: string[];
+    last_notified_at?: string | null;
+    last_notified_signature?: string | null;
+    marked_by: string;
+    updated_at: string;
+  }>;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -1074,6 +1103,8 @@ function createInitialSeed(): StoredDatabase {
     promo_codes: [],
     subscription_orders: [],
     content_views: [],
+    homework_assignments: [],
+    homework_checks: [],
   };
 }
 
@@ -1282,6 +1313,14 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
     db.content_views = [];
     dirty = true;
   }
+  if (!Array.isArray(db.homework_assignments)) {
+    db.homework_assignments = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.homework_checks)) {
+    db.homework_checks = [];
+    dirty = true;
+  }
   return dirty;
 }
 
@@ -1455,8 +1494,38 @@ function parseIntegerWords(tokens: string[]): number | null {
   return seenNumberWord ? total + current : null;
 }
 
+const SUPERSCRIPT_CHAR_MAP: Record<string, string> = {
+  '⁰': '0',
+  '¹': '1',
+  '²': '2',
+  '³': '3',
+  '⁴': '4',
+  '⁵': '5',
+  '⁶': '6',
+  '⁷': '7',
+  '⁸': '8',
+  '⁹': '9',
+  '⁺': '+',
+  '⁻': '-',
+};
+
+function replaceUnicodeSuperscripts(val: string): string {
+  return val.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+/g, (seq) => {
+    const converted = Array.from(seq)
+      .map((ch) => SUPERSCRIPT_CHAR_MAP[ch] ?? ch)
+      .join('');
+    return `^${converted}`;
+  });
+}
+
+function normalizeLatexFractions(val: string): string {
+  return val
+    .replace(/([+-]?\d+)\s*\\(?:d|t)?frac\s*\{\s*([+-]?\d+)\s*\}\s*\{\s*(\d+)\s*\}/gi, '$1 $2/$3')
+    .replace(/\\(?:d|t)?frac\s*\{\s*([+-]?\d+)\s*\}\s*\{\s*(\d+)\s*\}/gi, '$1/$2');
+}
+
 export function parseNumericOrWordValue(raw: string): number | null {
-  let cleaned = normalizeAnswerText(raw)
+  let cleaned = replaceUnicodeSuperscripts(normalizeLatexFractions(normalizeAnswerText(raw)))
     .replace(/^(?:[a-z]\s*=\s*|answer\s*[:=]\s*|ans\s*[:=]\s*)/i, '')
     .replace(/[.,;!?]+$/g, '')
     .trim();
@@ -1471,6 +1540,43 @@ export function parseNumericOrWordValue(raw: string): number | null {
   if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(numericCandidate)) {
     const n = Number(numericCandidate);
     return Number.isFinite(n) ? n : null;
+  }
+
+  // Mixed number e.g. "2 3/4" or "-1 1/2"
+  const mixedMatch = cleaned.match(/^([+-]?\d+)\s+(\d+)\s*\/\s*(\d+)$/);
+  if (mixedMatch) {
+    const whole = Number(mixedMatch[1]);
+    const num = Number(mixedMatch[2]);
+    const den = Number(mixedMatch[3]);
+    if (Number.isFinite(whole) && Number.isFinite(num) && Number.isFinite(den) && den !== 0) {
+      const sign = whole < 0 || mixedMatch[1].startsWith('-') ? -1 : 1;
+      const val = sign * (Math.abs(whole) + num / den);
+      return Number.isFinite(val) ? val : null;
+    }
+  }
+
+  // Simple fraction e.g. "3/4", "-5/2"
+  const fracMatch = cleaned.match(/^([+-]?\d+)\s*\/\s*(\d+)$/);
+  if (fracMatch) {
+    const num = Number(fracMatch[1]);
+    const den = Number(fracMatch[2]);
+    if (Number.isFinite(num) && Number.isFinite(den) && den !== 0) {
+      const val = num / den;
+      return Number.isFinite(val) ? val : null;
+    }
+  }
+
+  // Numeric power / index e.g. "2^5", "(-3)^2", "10 ^ -2"
+  const powerMatch = cleaned.match(
+    /^(?:\(\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*\)|([+-]?(?:\d+\.?\d*|\.\d+)))\s*\^\s*(?:\(\s*([+-]?\d+)\s*\)|([+-]?\d+))$/,
+  );
+  if (powerMatch) {
+    const base = Number(powerMatch[1] ?? powerMatch[2]);
+    const exp = Number(powerMatch[3] ?? powerMatch[4]);
+    if (Number.isFinite(base) && Number.isFinite(exp) && Math.abs(exp) <= 20) {
+      const val = Math.pow(base, exp);
+      return Number.isFinite(val) ? val : null;
+    }
   }
 
   // Handle common fraction words
@@ -1516,10 +1622,12 @@ export function parseNumericOrWordValue(raw: string): number | null {
 }
 
 function canonicalizeExpressionAndUnits(val: string): string {
-  return normalizeAnswerText(val)
+  return replaceUnicodeSuperscripts(normalizeLatexFractions(normalizeAnswerText(val)))
     .replace(/^(?:[a-z]\s*=\s*|answer\s*[:=]\s*|ans\s*[:=]\s*)/i, '')
     .replace(/[.,;!?]+$/g, '')
     .replace(/\s*\/\s*/g, '/')
+    .replace(/\s*\^\s*/g, '^')
+    .replace(/\^\{([^}]+)\}/g, '^$1')
     .replace(/\s*:\s*/g, ':')
     .replace(/\s*°\s*/g, '°')
     .replace(/\b(?:degrees?|degs?)\b/g, '°')

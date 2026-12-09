@@ -1,6 +1,7 @@
 // In-memory Bearer token and read-only staff view target (never persisted in localStorage or sessionStorage)
 let authToken: string | null = null;
 let viewAsUserId: string | null = null;
+let ownerSchoolId: string | null = null;
 let rateLimitUntilMs = 0;
 
 export function setAuthToken(token: string | null): void {
@@ -17,6 +18,14 @@ export function setViewAsUserId(userId: string | null): void {
 
 export function getViewAsUserId(): string | null {
   return viewAsUserId;
+}
+
+export function setOwnerSchoolId(schoolId: string | null): void {
+  ownerSchoolId = schoolId || null;
+}
+
+export function getOwnerSchoolId(): string | null {
+  return ownerSchoolId;
 }
 
 export function getRateLimitWaitMs(): number {
@@ -67,6 +76,9 @@ export async function apiRequest<T = any>(
     }
     if (viewAsUserId) {
       headers.set('X-View-As-User', viewAsUserId);
+    }
+    if (ownerSchoolId) {
+      headers.set('X-Owner-School-Id', ownerSchoolId);
     }
     const isFormData = typeof FormData !== 'undefined' && fetchOptions.body instanceof FormData;
     if (!isFormData && !headers.has('Content-Type')) {

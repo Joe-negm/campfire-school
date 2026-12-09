@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest, uploadFile, uploadFilesBatch } from '../lib/api';
+import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';
 import { UserAvatar } from './UserAvatar';
 import { MatchPairsEditor } from './MatchQuestionPlayer';
 import {
@@ -90,6 +91,8 @@ interface SchoolAdminOwnerViewProps {
   questionAssignments?: QuestionAssignment[];
   readOnly?: boolean;
   addOnly?: boolean;
+  activeOwnerSchool?: School | null;
+  onEnterSchool?: (school: School) => void;
   onInspectStaff?: (staff: UserProfile) => void;
   onRefresh: () => Promise<void>;
   onOpenZoom: (url: string) => void;
@@ -112,6 +115,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   questionAssignments = [],
   readOnly = false,
   addOnly = false,
+  activeOwnerSchool = null,
+  onEnterSchool,
   onInspectStaff,
   onRefresh,
   onOpenZoom,
@@ -120,6 +125,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   onNotify,
 }) => {
   const canAdd = !readOnly || addOnly;
+  const isTopicMath = (topicId?: string) => {
+    const t = topics.find((item) => item.id === topicId);
+    const s = subjects.find((item) => item.id === t?.subject_id);
+    if (!t) return true;
+    return (
+      t.subject_id === 'sub-math' ||
+      /\b(?:math|mathematics|algebra|geometry|fraction|arithmetic|number|index|indices|power|exponent)\b/i.test(
+        `${s?.name || ''} ${t.name || ''}`,
+      )
+    );
+  };
   // School form
   const [schoolName, setSchoolName] = useState('');
   const [schoolDistrict, setSchoolDistrict] = useState('');
@@ -141,7 +157,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [newUsername, setNewUsername] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [newSchoolId, setNewSchoolId] = useState(currentUser.school_id || '');
+  const [newSchoolId, setNewSchoolId] = useState(
+    activeOwnerSchool?.id || currentUser.school_id || '',
+  );
+  useEffect(() => {
+    setNewSchoolId(activeOwnerSchool?.id || currentUser.school_id || '');
+  }, [activeOwnerSchool?.id, currentUser.school_id]);
   const [newClassId, setNewClassId] = useState('');
   const [newYearGroup, setNewYearGroup] = useState('');
   const [newStudentTeacherId, setNewStudentTeacherId] = useState('');
@@ -1752,7 +1773,25 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-3 font-bold text-slate-900">{s.name}</td>
+                    <td className="px-3 py-3 font-bold text-slate-900">
+                      {onEnterSchool && !readOnly ? (
+                        <button
+                          type="button"
+                          onClick={() => onEnterSchool(s)}
+                          className="group inline-flex items-center gap-2 text-left font-bold text-teal-800 hover:text-teal-600 hover:underline cursor-pointer"
+                          title={`Open ${s.name} as a separate school system`}
+                        >
+                          <span>{s.name}</span>
+                          {activeOwnerSchool?.id === s.id && (
+                            <span className="rounded-md bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold text-teal-800">
+                              Active
+                            </span>
+                          )}
+                        </button>
+                      ) : (
+                        s.name
+                      )}
+                    </td>
                     <td className="px-3 py-3 text-xs text-slate-500">{s.district || '—'}</td>
                     <td className="px-3 py-3 font-mono-num">
                       {users.filter((u) => u.school_id === s.id && (u.role === 'teacher' || u.role === 'admin')).length}
@@ -1761,7 +1800,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       {users.filter((u) => u.school_id === s.id && u.role === 'student').length}
                     </td>
                     {!readOnly && (
-                      <td className="px-3 py-3 text-right">
+                      <td className="px-3 py-3 text-right space-x-3 whitespace-nowrap">
+                        {onEnterSchool && (
+                          <button
+                            type="button"
+                            onClick={() => onEnterSchool(s)}
+                            className="rounded-lg bg-teal-50 border border-teal-200 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                          >
+                            {activeOwnerSchool?.id === s.id ? 'Viewing System' : 'Open System →'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={async () => {
@@ -3552,6 +3600,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                     }}
                                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
                                   />
+                                  {isTopicMath(item.topicId) && (
+                                    <FractionMathButtons
+                                      value={slot.answers}
+                                      onChange={(nextAns) => {
+                                        const next = [...item.shortSlots];
+                                        next[sIdx] = { ...slot, answers: nextAns };
+                                        updateItem({ shortSlots: next });
+                                      }}
+                                      commaSeparatedMode
+                                      compact
+                                    />
+                                  )}
                                 </div>
                               ))}
                               <button
@@ -3759,21 +3819,26 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               ))}
             </select>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <input
-                type="text"
-                required
-                placeholder="Question Title"
-                value={qTitle}
-                onChange={(e) => setQTitle(e.target.value)}
-                className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+              <div className="sm:col-span-2 space-y-1">
+                <input
+                  type="text"
+                  required
+                  placeholder="Question Title"
+                  value={qTitle}
+                  onChange={(e) => setQTitle(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                {isTopicMath(qTopicId) && (
+                  <FractionMathButtons value={qTitle} onChange={setQTitle} compact />
+                )}
+              </div>
               <input
                 type="number"
                 min={1}
                 max={500}
                 value={qPoints}
                 onChange={(e) => setQPoints(Number(e.target.value))}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm self-start"
               />
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -4148,6 +4213,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         <Plus className="h-3.5 w-3.5" /> Add Slot
                       </button>
                     </div>
+                    {isTopicMath(qTopicId) && (
+                      <FractionMathButtons
+                        value={newGroupRaw}
+                        onChange={setNewGroupRaw}
+                        commaSeparatedMode
+                        compact
+                      />
+                    )}
                   </div>
                 </div>
               )}
@@ -4596,7 +4669,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           ? ` · Added by ${q.created_by_name}${creatorSchoolName ? ` (${creatorSchoolName})` : ''}`
                           : ''}
                       </p>
-                      <h4 className="mt-1 text-sm font-bold text-slate-900">{q.title}</h4>
+                      <h4 className="mt-1 text-sm font-bold text-slate-900">
+                        <MathFormattedText text={q.title} />
+                      </h4>
                       {q.standards && q.standards.length > 0 && (
                         <p className="mt-1 text-[11px] font-medium text-teal-800">
                           Standards: {q.standards.join(' · ')}
@@ -4665,7 +4740,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                       {grp.prompt.trim()}
                                     </span>
                                     <span className="ml-1.5 text-slate-500">
-                                      → {(grp.values || []).join(', ')}
+                                      → <MathFormattedText text={(grp.values || []).join(', ')} />
                                     </span>
                                   </div>
                                 ) : (
@@ -5042,6 +5117,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     onChange={(e) => setEditQTitle(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
+                  {isTopicMath(editQTopicId) && (
+                    <FractionMathButtons value={editQTitle} onChange={setEditQTitle} compact />
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Topic</label>
@@ -5253,6 +5331,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           }
                           className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                         />
+                        {isTopicMath(editQTopicId) && (
+                          <FractionMathButtons
+                            value={slot.answers}
+                            onChange={(nextAns) =>
+                              setEditQShortSlots((prev) =>
+                                prev.map((row, idx) => (idx === sIdx ? { ...row, answers: nextAns } : row)),
+                              )
+                            }
+                            commaSeparatedMode
+                            compact
+                          />
+                        )}
                       </div>
                     ))}
                     <button

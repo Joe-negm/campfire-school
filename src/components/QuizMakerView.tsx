@@ -27,6 +27,7 @@ import {
   ProtectedWatermarkOverlay,
   useExamFocusMonitor,
 } from './AntiCheatShield';
+import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';
 import {
   isMatchAnswerComplete,
   MatchPairsEditor,
@@ -477,6 +478,14 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
 
       const isProtected = activeTakeQuiz.anti_cheat_enabled !== false;
       const watermarkLabel = `${currentUser.full_name} · ${currentUser.id.slice(-6)}`;
+      const quizTopic = topics.find((t) => t.id === activeTakeQuiz.topic_id);
+      const quizSubject = subjects.find((s) => s.id === quizTopic?.subject_id);
+      const isMathQuiz =
+        !quizTopic?.subject_id ||
+        quizTopic.subject_id === 'sub-math' ||
+        /\b(?:math|mathematics|algebra|geometry|fraction|arithmetic|number|index|indices|power|exponent)\b/i.test(
+          `${quizSubject?.name || ''} ${quizTopic?.name || ''} ${activeTakeQuiz.title || ''}`,
+        );
 
       return (
         <div className="space-y-5">
@@ -567,7 +576,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     </span>
                   </div>
 
-                  <p className="whitespace-pre-line text-base font-bold text-slate-900">{qq.prompt}</p>
+                  <p className="whitespace-pre-line text-base font-bold text-slate-900">
+                    <MathFormattedText text={qq.prompt} />
+                  </p>
 
                   {qq.image_url && (
                     <button
@@ -637,7 +648,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                             >
                               {String.fromCharCode(65 + oIdx)}
                             </span>
-                            <span>{opt}</span>
+                            <span>
+                              <MathFormattedText text={opt} />
+                            </span>
                           </button>
                         );
                       })}
@@ -659,16 +672,31 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       />
                     </div>
                   ) : (
-                    <input
-                      type="text"
-                      disabled={submittingQuiz}
-                      value={currentAns}
-                      onChange={(e) =>
-                        setStudentAnswers((prev) => ({ ...prev, [qq.id]: e.target.value }))
-                      }
-                      placeholder="Type your answer…"
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-                    />
+                    <div>
+                      <input
+                        type="text"
+                        disabled={submittingQuiz}
+                        value={currentAns}
+                        onChange={(e) =>
+                          setStudentAnswers((prev) => ({ ...prev, [qq.id]: e.target.value }))
+                        }
+                        placeholder="Type your answer…"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                      />
+                      {(isMathQuiz ||
+                        /\b(?:fraction|mixed|power|index|indices|simplify|evaluate)\b|[\^\/]/i.test(
+                          qq.prompt || '',
+                        )) && (
+                        <FractionMathButtons
+                          value={currentAns}
+                          onChange={(next) =>
+                            setStudentAnswers((prev) => ({ ...prev, [qq.id]: next }))
+                          }
+                          disabled={submittingQuiz}
+                          compact
+                        />
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -2160,6 +2188,17 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       }
                       className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                     />
+                    {canEditQuiz && (
+                      <FractionMathButtons
+                        value={dq.prompt}
+                        onChange={(next) =>
+                          setDraftQuestions((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, prompt: next } : item)),
+                          )
+                        }
+                        compact
+                      />
+                    )}
 
                     {/* Optional Image & English Listening Audio Attachments */}
                     <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -2385,6 +2424,20 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           }
                           className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
                         />
+                        {canEditQuiz && (
+                          <FractionMathButtons
+                            value={dq.correct_answer}
+                            onChange={(next) =>
+                              setDraftQuestions((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, correct_answer: next } : item,
+                                ),
+                              )
+                            }
+                            commaSeparatedMode
+                            compact
+                          />
+                        )}
                       </div>
                     )}
 
