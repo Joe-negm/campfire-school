@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Award, Download, Film, Image as ImageIcon, Plus, RefreshCw, Search, SmilePlus, Trash2, X } from 'lucide-react';
+import { Award, Download, Film, Image as ImageIcon, Plus, QrCode, RefreshCw, Search, SmilePlus, Trash2, X } from 'lucide-react';
 import { apiRequest, uploadFile } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { assignPlaces, drawCertificatePDF, placeWord } from '../lib/ranking';
 import { UserAvatar } from './UserAvatar';
 import type {
@@ -49,6 +50,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   onOpenZoom,
   onNotify,
 }) => {
+  const { lang } = useI18n();
   const canAdd = !readOnly || addOnly;
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [postContent, setPostContent] = useState('');
@@ -62,6 +64,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   const feedMediaInputRef = useRef<HTMLInputElement>(null);
 
   const [certs, setCerts] = useState<WeeklyCertificate[]>([]);
+  const [downloadingCertId, setDownloadingCertId] = useState<string | null>(null);
   const [leaderboardStudents, setLeaderboardStudents] = useState<LeaderboardStudent[]>([]);
   const [lbLoaded, setLbLoaded] = useState(false);
   const [certYearGroupFilter, setCertYearGroupFilter] = useState('all');
@@ -771,94 +774,132 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
               return (
                 <div
                   key={c.id}
-                  className={`flex flex-col justify-between rounded-xl border bg-white p-5 ${
+                  className={`flex flex-col justify-between overflow-hidden rounded-xl border bg-white ${
                     c.rank === 1 || isCustom ? 'border-amber-300' : 'border-slate-200'
                   }`}
                 >
                   <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-xs font-semibold text-amber-700">
-                        {isCustom
-                          ? c.title || 'Certificate of Achievement'
-                          : `Rank #${c.rank} · ${placeWord(c.rank)} Place`}
-                        {c.year_group ? ` · ${c.year_group}` : ''}
-                      </p>
-                      {canDeleteCert && (
-                        confirmDeleteCertId === c.id ? (
-                          <div className="flex items-center gap-1.5 text-[11px]">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await apiRequest(`/api/certificates/${c.id}`, { method: 'DELETE' });
-                                setConfirmDeleteCertId(null);
-                                onNotify('Certificate removed.', 'info');
-                                await loadCerts();
-                              }}
-                              className="font-bold text-rose-600 hover:underline cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteCertId(null)}
-                              className="text-slate-500 hover:underline cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteCertId(c.id)}
-                            className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                            aria-label="Delete certificate"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )
-                      )}
-                    </div>
-                    <h3 className="mt-1 text-lg font-bold text-slate-900">{c.student_name}</h3>
-                    <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
-                      {c.school_logo_url && (
+                    <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-[#0F2942] via-[#0F5257] to-[#0D9488] px-4 py-2.5 border-b-2 border-amber-400">
+                      <div className="flex items-center gap-2 min-w-0">
                         <img
-                          src={c.school_logo_url}
-                          alt={`${c.school_name} logo`}
-                          referrerPolicy="no-referrer"
-                          className="h-4 w-4 rounded object-contain"
+                          src="/icon.svg"
+                          alt="Campfire Logo"
+                          className="h-6 w-6 rounded-md border border-white/30 bg-white/10 shrink-0"
                         />
-                      )}
-                      <span>{c.school_name}</span>
+                        {c.school_logo_url && (
+                          <img
+                            src={c.school_logo_url}
+                            alt={`${c.school_name} logo`}
+                            referrerPolicy="no-referrer"
+                            className="h-6 w-6 rounded-md bg-white object-contain p-0.5 shrink-0"
+                          />
+                        )}
+                        <span dir="auto" className="truncate text-[11px] font-bold text-teal-50">
+                          {c.school_name || 'Campfire Learning Arena'}
+                        </span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-400/20 border border-amber-300/50 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 shrink-0">
+                        <QrCode className="h-3 w-3" />
+                        QR
+                      </span>
                     </div>
-                    {isCustom ? (
-                      <>
-                        <p className="mt-2 text-xs text-slate-700">
-                          {c.reason || 'For outstanding dedication and academic progress.'}
+
+                    <div className="p-5 pb-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <p dir="auto" className="text-xs font-semibold text-amber-700">
+                          {isCustom
+                            ? c.title || (lang === 'ar' ? 'شهادة تقدير' : 'Certificate of Achievement')
+                            : `Rank #${c.rank} · ${placeWord(c.rank)} Place`}
+                          {c.year_group ? ` · ${c.year_group}` : ''}
                         </p>
-                        <p className="mt-2 text-[11px] text-slate-500">
-                          Awarded by {c.awarded_by_name || 'Teacher'} · {c.week_start}
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        <p className="mt-2 tabular-nums text-sm font-bold text-teal-700">
-                          {c.questions_solved} questions solved
-                          {typeof c.score === 'number' ? ` · ${c.score} pts` : ''}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-400">
-                          Week of {c.week_start} – {c.week_end}
-                        </p>
-                      </>
-                    )}
+                        {canDeleteCert && (
+                          confirmDeleteCertId === c.id ? (
+                            <div className="flex items-center gap-1.5 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await apiRequest(`/api/certificates/${c.id}`, { method: 'DELETE' });
+                                  setConfirmDeleteCertId(null);
+                                  onNotify('Certificate removed.', 'info');
+                                  await loadCerts();
+                                }}
+                                className="font-bold text-rose-600 hover:underline cursor-pointer"
+                              >
+                                {lang === 'ar' ? 'حذف' : 'Delete'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCertId(null)}
+                                className="text-slate-500 hover:underline cursor-pointer"
+                              >
+                                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteCertId(c.id)}
+                              className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                              aria-label="Delete certificate"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )
+                        )}
+                      </div>
+                      <h3 dir="auto" className="mt-1 text-lg font-bold text-slate-900">{c.student_name}</h3>
+                      {isCustom ? (
+                        <>
+                          <p dir="auto" className="mt-2 text-xs text-slate-700">
+                            {c.reason ||
+                              (lang === 'ar'
+                                ? 'تقديراً للالتزام والاجتهاد والتقدم الأكاديمي.'
+                                : 'For outstanding dedication and academic progress.')}
+                          </p>
+                          <p className="mt-2 text-[11px] text-slate-500">
+                            {lang === 'ar' ? 'مُنحت بواسطة' : 'Awarded by'} {c.awarded_by_name || 'Teacher'} · {c.week_start}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="mt-2 tabular-nums text-sm font-bold text-teal-700">
+                            {c.questions_solved} {lang === 'ar' ? 'أسئلة محلولة' : 'questions solved'}
+                            {typeof c.score === 'number' ? ` · ${c.score} ${lang === 'ar' ? 'نقطة' : 'pts'}` : ''}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {lang === 'ar' ? 'أسبوع' : 'Week of'} {c.week_start} – {c.week_end}
+                          </p>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void drawCertificatePDF(c, certs)}
-                    className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download PDF Certificate
-                  </button>
+                  <div className="p-5 pt-4">
+                    <button
+                      type="button"
+                      disabled={downloadingCertId === c.id}
+                      onClick={async () => {
+                        setDownloadingCertId(c.id);
+                        try {
+                          await drawCertificatePDF(c, certs, {
+                            lang,
+                            platformUrl: typeof window !== 'undefined' ? window.location.origin : '',
+                          });
+                        } finally {
+                          setDownloadingCertId(null);
+                        }
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-[#0F2942] to-[#0D9488] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5 text-amber-300" />
+                      {downloadingCertId === c.id
+                        ? lang === 'ar'
+                          ? 'جارٍ إعداد الشهادة…'
+                          : 'Preparing PDF…'
+                        : lang === 'ar'
+                          ? 'تحميل الشهادة PDF (مع الشعار وQR)'
+                          : 'Download PDF Certificate (Logo & QR)'}
+                    </button>
+                  </div>
                 </div>
               );
             })}

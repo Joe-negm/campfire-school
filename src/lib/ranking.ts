@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import QRCode from 'qrcode';
 import * as XLSX from 'xlsx';
 import type { UserProfile, WeeklyCertificate } from '../types';
 
@@ -42,28 +43,29 @@ export function placeWord(n: number): string {
   return `${n}${suf[(v - 20) % 10] || suf[v] || suf[0]}`;
 }
 
-async function fetchImageAsPngDataUrl(url: string): Promise<{ dataUrl: string; width: number; height: number } | null> {
+export interface DrawCertificateOptions {
+  lang?: 'en' | 'ar';
+  platformUrl?: string;
+}
+
+function containsArabicText(text?: string | null): boolean {
+  return Boolean(text && /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text));
+}
+
+async function loadImageElementSafe(url: string): Promise<HTMLImageElement | null> {
+  if (!url) return null;
   try {
     const res = await fetch(url);
     if (!res.ok) return null;
     const blob = await res.blob();
     const objectUrl = URL.createObjectURL(blob);
     try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      return await new Promise<HTMLImageElement>((resolve, reject) => {
         const el = new Image();
         el.onload = () => resolve(el);
         el.onerror = () => reject(new Error('Image load failed'));
         el.src = objectUrl;
       });
-      const canvas = document.createElement('canvas');
-      const w = img.naturalWidth || 200;
-      const h = img.naturalHeight || 200;
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.drawImage(img, 0, 0, w, h);
-      return { dataUrl: canvas.toDataURL('image/png'), width: w, height: h };
     } finally {
       URL.revokeObjectURL(objectUrl);
     }
@@ -72,13 +74,115 @@ async function fetchImageAsPngDataUrl(url: string): Promise<{ dataUrl: string; w
   }
 }
 
+async function loadQrCodeElement(url: string): Promise<HTMLImageElement | null> {
+  try {
+    const dataUrl = await QRCode.toDataURL(url, {
+      width: 340,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#0F2942',
+        light: '#FFFFFF',
+      },
+    });
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('QR load failed'));
+      el.src = dataUrl;
+    });
+  } catch {
+    return null;
+  }
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function fitCenteredText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  weight: number,
+  startSize: number,
+  minSize: number,
+  family: string,
+): { text: string; font: string } {
+  const clean = text.trim() || '—';
+  let size = startSize;
+  while (size > minSize) {
+    ctx.font = `${weight} ${size}px ${family}`;
+    if (ctx.measureText(clean).width <= maxWidth) {
+      return { text: clean, font: ctx.font };
+    }
+    size -= 2;
+  }
+  ctx.font = `${weight} ${minSize}px ${family}`;
+  let trimmed = clean;
+  while (trimmed.length > 1 && ctx.measureText(`${trimmed}…`).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return { text: trimmed === clean ? clean : `${trimmed}…`, font: ctx.font };
+}
+
+function wrapCenteredLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines = 3,
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i += 1) {
+    const candidate = `${current} ${words[i]}`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = words[i];
+      if (lines.length === maxLines - 1) {
+        const rest = [current, ...words.slice(i + 1)].join(' ');
+        let clipped = rest;
+        while (clipped.length > 1 && ctx.measureText(`${clipped}…`).width > maxWidth) {
+          clipped = clipped.slice(0, -1);
+        }
+        lines.push(clipped === rest ? rest : `${clipped}…`);
+        return lines;
+      }
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
 export async function drawCertificatePDF(
   cert: WeeklyCertificate,
   allCerts: WeeklyCertificate[],
+  options: DrawCertificateOptions = {},
 ): Promise<void> {
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const W = doc.internal.pageSize.getWidth();
-  const H = doc.internal.pageSize.getHeight();
+  const W = 2339; // 200 DPI A4 Landscape width
+  const H = 1654; // 200 DPI A4 Landscape height
   const isCustom = cert.certificate_type === 'custom' || cert.rank <= 0;
   const tied =
     !isCustom &&
@@ -90,123 +194,377 @@ export async function drawCertificatePDF(
         (x.year_group || '') === (cert.year_group || ''),
     );
 
-  doc.setDrawColor(15, 41, 66);
-  doc.setLineWidth(3);
-  doc.rect(8, 8, W - 16, H - 16);
+  const lang: 'en' | 'ar' =
+    options.lang ||
+    (containsArabicText(cert.student_name) || containsArabicText(cert.title) || containsArabicText(cert.reason)
+      ? 'ar'
+      : 'en');
+  const platformUrl =
+    (options.platformUrl || (typeof window !== 'undefined' ? window.location.origin : '')).trim() ||
+    'https://campfire.education';
+  const compactUrl = platformUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
 
-  doc.setDrawColor(217, 119, 6);
-  doc.setLineWidth(0.8);
-  doc.rect(11, 11, W - 22, H - 22);
-
-  if (cert.school_logo_url) {
-    const logo = await fetchImageAsPngDataUrl(cert.school_logo_url);
-    if (logo) {
-      const maxH = 22;
-      const maxW = 36;
-      const ratio = Math.min(maxW / logo.width, maxH / logo.height);
-      const drawW = Math.max(8, logo.width * ratio);
-      const drawH = Math.max(8, logo.height * ratio);
-      doc.addImage(logo.dataUrl, 'PNG', 20, 18, drawW, drawH);
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // Proceed even if FontFaceSet check fails
     }
   }
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.setTextColor(100, 116, 139);
-  doc.text((cert.school_name || 'CAMPFIRE').toUpperCase(), W / 2, 28, { align: 'center' });
+  const [platformLogo, schoolLogo, qrImg] = await Promise.all([
+    loadImageElementSafe('/icon.svg').then((img) => img || loadImageElementSafe('/pwa-192x192.png')),
+    cert.school_logo_url ? loadImageElementSafe(cert.school_logo_url) : Promise.resolve(null),
+    loadQrCodeElement(platformUrl),
+  ]);
 
-  doc.setFontSize(26);
-  doc.setTextColor(15, 41, 66);
-  doc.text(isCustom ? cert.title || 'Certificate of Achievement' : 'Certificate of Achievement', W / 2, 46, {
-    align: 'center',
-  });
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas 2D context is not available.');
+  }
 
+  const displayFont = "'Outfit', 'Cairo', 'Noto Sans Arabic', system-ui, sans-serif";
+  const sansFont = "'Plus Jakarta Sans', 'Cairo', 'Noto Sans Arabic', system-ui, sans-serif";
+  const monoFont = "'JetBrains Mono', ui-monospace, monospace";
+
+  // 1. Soft Campfire paper & subtle math-grid background
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(29, 78, 216, 0.035)';
+  ctx.lineWidth = 1.5;
+  for (let gx = 0; gx <= W; gx += 40) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, H);
+    ctx.stroke();
+  }
+  for (let gy = 0; gy <= H; gy += 40) {
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(W, gy);
+    ctx.stroke();
+  }
+
+  // White inner certificate sheet
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRect(ctx, 38, 38, W - 76, H - 76, 28);
+  ctx.fill();
+
+  // Outer Navy frame + Inner Amber Gold border
+  ctx.strokeStyle = '#0F2942';
+  ctx.lineWidth = 16;
+  drawRoundedRect(ctx, 38, 38, W - 76, H - 76, 28);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#F59E0B';
+  ctx.lineWidth = 4;
+  drawRoundedRect(ctx, 60, 60, W - 120, H - 120, 20);
+  ctx.stroke();
+
+  // 2. Top Theme Banner (Campfire Navy -> Teal gradient + Amber stripe)
+  const bannerX = 82;
+  const bannerY = 82;
+  const bannerW = W - 164;
+  const bannerH = 196;
+  ctx.save();
+  drawRoundedRect(ctx, bannerX, bannerY, bannerW, bannerH, 16);
+  ctx.clip();
+  const headerGrad = ctx.createLinearGradient(bannerX, bannerY, bannerX + bannerW, bannerY + bannerH);
+  headerGrad.addColorStop(0, '#0F2942');
+  headerGrad.addColorStop(0.55, '#0F5257');
+  headerGrad.addColorStop(1, '#0D9488');
+  ctx.fillStyle = headerGrad;
+  ctx.fillRect(bannerX, bannerY, bannerW, bannerH);
+
+  // Subtle decorative glow circle on banner
+  const glow = ctx.createRadialGradient(W / 2, bannerY + bannerH / 2, 20, W / 2, bannerY + bannerH / 2, 520);
+  glow.addColorStop(0, 'rgba(245, 158, 11, 0.18)');
+  glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(bannerX, bannerY, bannerW, bannerH);
+
+  // Bottom amber accent bar on banner
+  ctx.fillStyle = '#F59E0B';
+  ctx.fillRect(bannerX, bannerY + bannerH - 8, bannerW, 8);
+  ctx.restore();
+
+  // Left: Campfire Platform Logo (/icon.svg)
+  if (platformLogo) {
+    const lSize = 128;
+    const lx = bannerX + 42;
+    const ly = bannerY + 30;
+    ctx.save();
+    drawRoundedRect(ctx, lx, ly, lSize, lSize, 26);
+    ctx.clip();
+    ctx.drawImage(platformLogo, lx, ly, lSize, lSize);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 3;
+    drawRoundedRect(ctx, lx, ly, lSize, lSize, 26);
+    ctx.stroke();
+  }
+
+  // Right: School Logo badge OR Campfire Gold Crest
+  const rightLogoSize = 124;
+  const rx = bannerX + bannerW - rightLogoSize - 42;
+  const ry = bannerY + 32;
+  if (schoolLogo) {
+    ctx.save();
+    ctx.fillStyle = '#FFFFFF';
+    drawRoundedRect(ctx, rx, ry, rightLogoSize, rightLogoSize, 22);
+    ctx.fill();
+    ctx.clip();
+    ctx.drawImage(schoolLogo, rx + 10, ry + 10, rightLogoSize - 20, rightLogoSize - 20);
+    ctx.restore();
+  } else {
+    // Symmetric Campfire Honor Crest on right
+    ctx.save();
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.2)';
+    drawRoundedRect(ctx, rx, ry, rightLogoSize, rightLogoSize, 24);
+    ctx.fill();
+    ctx.strokeStyle = '#FDE047';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#FEF08A';
+    ctx.font = `800 ${isCustom ? 36 : 44}px ${displayFont}`;
+    ctx.fillText(isCustom ? '★' : `#${cert.rank}`, rx + rightLogoSize / 2, ry + rightLogoSize / 2 + 2);
+    ctx.restore();
+  }
+
+  // Banner Center Title (Brand + School Name)
+  const bannerCenterMaxW = bannerW - 440;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.direction = 'ltr';
+  ctx.fillStyle = '#FDE047';
+  ctx.font = `800 26px ${displayFont}`;
+  ctx.fillText('CAMPFIRE LEARNING ARENA', W / 2, bannerY + 76);
+
+  const schoolLabel = (cert.school_name || 'Campfire School Portal').toUpperCase();
+  ctx.direction = containsArabicText(schoolLabel) ? 'rtl' : 'ltr';
+  const schoolFit = fitCenteredText(ctx, schoolLabel, bannerCenterMaxW, 800, 38, 22, displayFont);
+  ctx.font = schoolFit.font;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(schoolFit.text, W / 2, bannerY + 132);
+  ctx.restore();
+
+  // 3. Certificate Title & Year Group Badge
+  let cursorY = 368;
   if (cert.year_group) {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.setTextColor(13, 148, 136);
-    doc.text(cert.year_group, W / 2, 56, { align: 'center' });
+    const ygText = cert.year_group.trim();
+    ctx.save();
+    ctx.font = `700 24px ${sansFont}`;
+    const ygWidth = Math.min(720, Math.max(260, ctx.measureText(ygText).width + 72));
+    const ygX = W / 2 - ygWidth / 2;
+    ctx.fillStyle = '#F0FDFA';
+    drawRoundedRect(ctx, ygX, cursorY - 38, ygWidth, 54, 14);
+    ctx.fill();
+    ctx.strokeStyle = '#5EEAD4';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.direction = containsArabicText(ygText) ? 'rtl' : 'ltr';
+    ctx.fillStyle = '#0F5257';
+    ctx.fillText(ygText, W / 2, cursorY - 10);
+    ctx.restore();
+    cursorY += 86;
+  } else {
+    cursorY += 20;
   }
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(12);
-  doc.setTextColor(100, 116, 139);
-  doc.text('This certificate is proudly presented to', W / 2, 72, { align: 'center' });
+  const certHeading = isCustom
+    ? cert.title || (lang === 'ar' ? 'شهادة تقدير وتفوق' : 'Certificate of Achievement')
+    : lang === 'ar'
+      ? 'شهادة التفوق الأسبوعي'
+      : 'Certificate of Achievement';
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(28);
-  doc.setTextColor(13, 148, 136);
-  doc.text(cert.student_name, W / 2, 92, { align: 'center' });
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.direction = containsArabicText(certHeading) ? 'rtl' : 'ltr';
+  const titleFit = fitCenteredText(ctx, certHeading, W - 320, 800, 68, 36, displayFont);
+  ctx.font = titleFit.font;
+  ctx.fillStyle = '#0F2942';
+  ctx.fillText(titleFit.text, W / 2, cursorY);
+  ctx.restore();
 
+  cursorY += 74;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
+  ctx.fillStyle = '#64748B';
+  ctx.font = `600 27px ${sansFont}`;
+  ctx.fillText(
+    lang === 'ar' ? 'تُمنح هذه الشهادة بكل فخر واعتزاز إلى الطالب / الطالبة' : 'THIS CERTIFICATE IS PROUDLY PRESENTED TO',
+    W / 2,
+    cursorY,
+  );
+  ctx.restore();
+
+  // 4. Student Name (prominent + amber underline accent)
+  cursorY += 108;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.direction = containsArabicText(cert.student_name) ? 'rtl' : 'ltr';
+  const nameFit = fitCenteredText(ctx, cert.student_name, W - 320, 800, 82, 42, displayFont);
+  ctx.font = nameFit.font;
+  ctx.fillStyle = '#0D9488';
+  ctx.fillText(nameFit.text, W / 2, cursorY);
+
+  const nameLineW = Math.min(920, Math.max(420, ctx.measureText(nameFit.text).width + 80));
+  ctx.strokeStyle = '#F59E0B';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - nameLineW / 2, cursorY + 24);
+  ctx.lineTo(W / 2 + nameLineW / 2, cursorY + 24);
+  ctx.stroke();
+  ctx.restore();
+
+  // 5. Reason / Achievement Details
+  cursorY += 96;
+  ctx.save();
+  ctx.textAlign = 'center';
   if (isCustom) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(13);
-    doc.setTextColor(30, 41, 59);
-    const reasonText = cert.reason || 'For outstanding dedication, effort, and academic progress.';
-    const wrapped = doc.splitTextToSize(reasonText, W - 80);
-    doc.text(wrapped, W / 2, 112, { align: 'center' });
-
-    if (cert.school_name) {
-      doc.setFontSize(11);
-      doc.setTextColor(100, 116, 139);
-      doc.text(cert.school_name, W / 2, 142, { align: 'center' });
-    }
-
-    doc.setFontSize(10);
-    doc.text(`Awarded on ${new Date(cert.week_start).toLocaleDateString()}`, W / 2, 158, {
-      align: 'center',
+    const reasonText =
+      cert.reason?.trim() ||
+      (lang === 'ar'
+        ? 'تقديراً للالتزام والاجتهاد والتقدم الأكاديمي المتميز.'
+        : 'For outstanding dedication, effort, and academic progress.');
+    ctx.direction = containsArabicText(reasonText) ? 'rtl' : 'ltr';
+    ctx.font = `600 32px ${sansFont}`;
+    ctx.fillStyle = '#1E293B';
+    const lines = wrapCenteredLines(ctx, reasonText, W - 440, 3);
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, W / 2, cursorY + idx * 46);
     });
   } else {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(12);
-    doc.setTextColor(30, 41, 59);
-    doc.text(
-      `For earning ${tied ? 'shared ' : ''}${placeWord(cert.rank)} place in the weekly challenge${
-        cert.year_group ? ` (${cert.year_group})` : ''
-      }`,
-      W / 2,
-      112,
-      { align: 'center' },
-    );
+    const rankPhrase =
+      lang === 'ar'
+        ? `لحصوله على المركز ${tied ? 'المشترك ' : ''}رقم #${cert.rank} في التحدي الأسبوعي${cert.year_group ? ` (${cert.year_group})` : ''}`
+        : `For earning ${tied ? 'shared ' : ''}${placeWord(cert.rank)} place in the weekly challenge${cert.year_group ? ` (${cert.year_group})` : ''}`;
+    ctx.direction = containsArabicText(rankPhrase) ? 'rtl' : 'ltr';
+    ctx.font = `600 31px ${sansFont}`;
+    ctx.fillStyle = '#1E293B';
+    ctx.fillText(rankPhrase, W / 2, cursorY);
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(15);
-    doc.setTextColor(217, 119, 6);
-    doc.text(`${cert.questions_solved} questions solved`, W / 2, 128, { align: 'center' });
-
-    if (cert.school_name) {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(11);
-      doc.setTextColor(100, 116, 139);
-      doc.text(cert.school_name, W / 2, 142, { align: 'center' });
-    }
-
-    doc.setFontSize(10);
-    doc.text(
-      `Week of ${new Date(cert.week_start).toLocaleDateString()} – ${new Date(cert.week_end).toLocaleDateString()}`,
-      W / 2,
-      158,
-      { align: 'center' },
-    );
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(48);
-    doc.setTextColor(245, 158, 11);
-    doc.text(`#${cert.rank}`, 32, 128);
+    const statsPhrase =
+      lang === 'ar'
+        ? `إجمالي الأسئلة المحلولة: ${cert.questions_solved}${typeof cert.score === 'number' ? `  ·  ${cert.score} نقطة` : ''}`
+        : `${cert.questions_solved} questions solved${typeof cert.score === 'number' ? `  ·  ${cert.score} pts` : ''}`;
+    ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
+    ctx.font = `800 38px ${displayFont}`;
+    ctx.fillStyle = '#D97706';
+    ctx.fillText(statsPhrase, W / 2, cursorY + 62);
   }
+  ctx.restore();
 
-  doc.setDrawColor(30, 41, 59);
-  doc.setLineWidth(0.3);
-  doc.line(W - 85, H - 32, W - 20, H - 32);
+  // 6. Bottom Ceremonial Footer: QR Code (left), Date Seal (center), Signature (right)
+  const footerY = 1230;
 
-  doc.setFont('helvetica', 'italic');
-  doc.setFontSize(10);
-  doc.setTextColor(100, 116, 139);
-  doc.text(cert.awarded_by_name || 'Platform Owner', W - 52.5, H - 27, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.text(new Date(cert.generated_at).toLocaleDateString(), W - 52.5, H - 22, { align: 'center' });
+  // Bottom-Left: Platform QR Code Card
+  const qrSize = 216;
+  const qrX = 120;
+  const qrY = footerY + 26;
+  ctx.save();
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRect(ctx, qrX, qrY, qrSize, qrSize, 18);
+  ctx.fill();
+  ctx.strokeStyle = '#0D9488';
+  ctx.lineWidth = 4;
+  ctx.stroke();
 
-  const safe = cert.student_name.replace(/[^a-zA-Z0-9]/g, '-');
+  if (qrImg) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(qrImg, qrX + 14, qrY + 14, qrSize - 28, qrSize - 28);
+  }
+  ctx.restore();
+
+  ctx.save();
+  const qrTextX = qrX + qrSize + 24;
+  ctx.textAlign = 'left';
+  ctx.direction = 'ltr';
+  ctx.fillStyle = '#0F2942';
+  ctx.font = `800 22px ${displayFont}`;
+  ctx.fillText(lang === 'ar' ? 'امسح الكود للدخول للمنصة' : 'Scan for Campfire Portal', qrTextX, qrY + 72);
+
+  ctx.fillStyle = '#0F766E';
+  ctx.font = `600 18px ${sansFont}`;
+  ctx.fillText(
+    lang === 'ar' ? 'متابعة ولي الأمر والشهادات' : 'Verify & Follow Student Progress',
+    qrTextX,
+    qrY + 106,
+  );
+
+  const urlFit = fitCenteredText(ctx, compactUrl, 440, 600, 16, 12, monoFont);
+  ctx.font = urlFit.font;
+  ctx.fillStyle = '#64748B';
+  ctx.fillText(urlFit.text, qrTextX, qrY + 142);
+  ctx.restore();
+
+  // Bottom-Center: Date & Award Period
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
+  const dateLabel = isCustom
+    ? lang === 'ar'
+      ? `تاريخ المنح: ${new Date(cert.week_start).toLocaleDateString()}`
+      : `Awarded on ${new Date(cert.week_start).toLocaleDateString()}`
+    : lang === 'ar'
+      ? `أسبوع ${new Date(cert.week_start).toLocaleDateString()} – ${new Date(cert.week_end).toLocaleDateString()}`
+      : `Week of ${new Date(cert.week_start).toLocaleDateString()} – ${new Date(cert.week_end).toLocaleDateString()}`;
+  ctx.fillStyle = '#475569';
+  ctx.font = `700 22px ${sansFont}`;
+  ctx.fillText(dateLabel, W / 2 + 80, qrY + 136);
+  ctx.fillStyle = '#0D9488';
+  ctx.font = `600 18px ${sansFont}`;
+  ctx.fillText('CAMPFIRE VERIFIED', W / 2 + 80, qrY + 172);
+  ctx.restore();
+
+  // Bottom-Right: Signature Line & Awarded By
+  const sigCenterX = W - 340;
+  const sigLineY = qrY + 116;
+  ctx.save();
+  ctx.strokeStyle = '#0F2942';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(sigCenterX - 210, sigLineY);
+  ctx.lineTo(sigCenterX + 210, sigLineY);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  const signerName = cert.awarded_by_name || 'Platform Owner';
+  ctx.direction = containsArabicText(signerName) ? 'rtl' : 'ltr';
+  const sigFit = fitCenteredText(ctx, signerName, 410, 700, 26, 18, displayFont);
+  ctx.font = sigFit.font;
+  ctx.fillStyle = '#0F2942';
+  ctx.fillText(sigFit.text, sigCenterX, sigLineY + 42);
+
+  ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
+  ctx.fillStyle = '#64748B';
+  ctx.font = `600 19px ${sansFont}`;
+  ctx.fillText(
+    `${lang === 'ar' ? 'مُعتمد من' : 'Authorized Signature'} · ${new Date(cert.generated_at).toLocaleDateString()}`,
+    sigCenterX,
+    sigLineY + 76,
+  );
+  ctx.restore();
+
+  // 7. Embed high-DPI A4 landscape image in jsPDF and download
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageDataUrl = canvas.toDataURL('image/jpeg', 0.94);
+  doc.addImage(pageDataUrl, 'JPEG', 0, 0, 297, 210);
+
+  const safe =
+    cert.student_name.replace(/[^a-zA-Z0-9\u0600-\u06FF]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') ||
+    'student';
   doc.save(
     isCustom
       ? `certificate-${safe}-${cert.week_start}.pdf`
