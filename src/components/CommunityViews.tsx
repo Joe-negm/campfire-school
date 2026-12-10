@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Award, Download, Film, Image as ImageIcon, Plus, QrCode, RefreshCw, Search, SmilePlus, Trash2, X } from 'lucide-react';
 import { apiRequest, uploadFile } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { assignPlaces, drawCertificatePDF, placeWord } from '../lib/ranking';
+import { assignPlaces, drawCertificatePDF, formatRankPlaceLabel, placeWord } from '../lib/ranking';
+import { getSchoolPortalUrl, resolveSafeUploadImageUrl, resolveSchoolTheme } from '../lib/schoolPwa';
 import { UserAvatar } from './UserAvatar';
 import type {
   FeedMediaItem,
@@ -79,6 +80,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   const [certTitle, setCertTitle] = useState('Certificate of Achievement');
   const [certReason, setCertReason] = useState('');
   const [certDate, setCertDate] = useState(new Date().toISOString().slice(0, 10));
+  const [certRankInput, setCertRankInput] = useState('');
   const [issuingCert, setIssuingCert] = useState(false);
   const [confirmDeleteCertId, setConfirmDeleteCertId] = useState<string | null>(null);
 
@@ -147,6 +149,26 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   const filteredCertStudents = useMemo(() => {
     return accessibleStudents.filter((s) => certClassFilter === 'all' || s.class_id === certClassFilter);
   }, [accessibleStudents, certClassFilter]);
+
+  const studentLiveRankMap = useMemo(() => {
+    const out = new Map<string, number>();
+    const buckets = new Map<string, UserProfile[]>();
+    for (const st of users) {
+      if (st.role !== 'student') continue;
+      const yg = (st.year_group || classes.find((c) => c.id === st.class_id)?.year_group || '').trim().toLowerCase();
+      const key = `${st.school_id || 'default'}::${yg || 'general'}`;
+      const arr = buckets.get(key) || [];
+      arr.push(st);
+      buckets.set(key, arr);
+    }
+    for (const bucket of buckets.values()) {
+      const ranked = assignPlaces(bucket);
+      for (const r of ranked) {
+        out.set(r.id, r.rank);
+      }
+    }
+    return out;
+  }, [classes, users]);
 
   if (tab === 'feed') {
     const handleFeedFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -536,6 +558,9 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
       }
       setIssuingCert(true);
       try {
+        const parsedRank = Number(certRankInput.trim());
+        const validRank =
+          Number.isInteger(parsedRank) && parsedRank >= 1 && parsedRank <= 999 ? parsedRank : undefined;
         const res = await apiRequest<{ created: number; certificates: WeeklyCertificate[] }>(
           '/api/certificates/issue',
           {
@@ -545,6 +570,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
               title: certTitle.trim() || 'Certificate of Achievement',
               reason: certReason.trim(),
               award_date: certDate,
+              ...(validRank ? { rank: validRank } : {}),
             }),
           },
         );
@@ -554,6 +580,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         );
         setCertStudentIds([]);
         setCertReason('');
+        setCertRankInput('');
         await loadCerts();
       } catch (err: any) {
         onNotify(err.message || 'Could not generate certificate.', 'error');
@@ -647,7 +674,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
               )}
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-4">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">Filter Class</label>
                 <select
@@ -680,6 +707,20 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                 </datalist>
               </div>
               <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {lang === 'ar' ? 'المركز / الترتيب (اختياري)' : 'Place / Rank (Optional)'}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={certRankInput}
+                  onChange={(e) => setCertRankInput(e.target.value)}
+                  placeholder={lang === 'ar' ? 'تلقائي حسب نقاط الطالب' : 'Auto from student rank'}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">Award Date</label>
                 <input
                   type="date"
@@ -703,24 +744,30 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                   {filteredCertStudents.map((st) => {
                     const checked = certStudentIds.includes(st.id);
                     const clsName = classes.find((c) => c.id === st.class_id)?.name;
+                    const liveRank = studentLiveRankMap.get(st.id) || 1;
                     return (
                       <label
                         key={st.id}
-                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs cursor-pointer transition ${
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs cursor-pointer transition ${
                           checked
                             ? 'border-teal-500 bg-teal-50 font-semibold text-teal-950'
                             : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
                         }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleStudentForCert(st.id)}
-                          className="accent-teal-600"
-                        />
-                        <span className="truncate">
-                          {st.full_name}
-                          {clsName ? ` (${clsName})` : ''}
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleStudentForCert(st.id)}
+                            className="accent-teal-600 shrink-0"
+                          />
+                          <span className="truncate">
+                            {st.full_name}
+                            {clsName ? ` (${clsName})` : ''}
+                          </span>
+                        </span>
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 shrink-0 tabular-nums">
+                          #{liveRank}
                         </span>
                       </label>
                     );
@@ -765,7 +812,15 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {visibleCerts.map((c) => {
-              const isCustom = c.certificate_type === 'custom' || c.rank <= 0;
+              const isCustom = c.certificate_type === 'custom';
+              const displayRank = c.rank > 0 ? c.rank : studentLiveRankMap.get(c.student_id) || 1;
+              const certTheme = resolveSchoolTheme({
+                theme_primary: c.school_theme_primary,
+                theme_secondary: c.school_theme_secondary,
+                theme_accent: c.school_theme_accent,
+              });
+              const certBgUrl = resolveSafeUploadImageUrl(c.school_background_url);
+              const rankText = formatRankPlaceLabel(displayRank, lang);
               const canDeleteCert =
                 !readOnly &&
                 (currentUser.role === 'owner' ||
@@ -774,31 +829,54 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
               return (
                 <div
                   key={c.id}
-                  className={`flex flex-col justify-between overflow-hidden rounded-xl border bg-white ${
-                    c.rank === 1 || isCustom ? 'border-amber-300' : 'border-slate-200'
-                  }`}
+                  className="relative flex flex-col justify-between overflow-hidden rounded-xl border bg-white shadow-xs"
+                  style={{ borderColor: displayRank === 1 ? certTheme.accent : '#E2E8F0' }}
                 >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-[#0F2942] via-[#0F5257] to-[#0D9488] px-4 py-2.5 border-b-2 border-amber-400">
-                      <div className="flex items-center gap-2 min-w-0">
+                  {certBgUrl && (
+                    <img
+                      src={certBgUrl}
+                      alt=""
+                      aria-hidden="true"
+                      referrerPolicy="no-referrer"
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-[0.07]"
+                    />
+                  )}
+                  <div className="relative z-10">
+                    <div
+                      className="relative overflow-hidden flex items-center justify-between gap-2 px-4 py-2.5 border-b-2"
+                      style={{
+                        background: `linear-gradient(135deg, ${certTheme.primary} 0%, ${certTheme.secondary} 100%)`,
+                        borderBottomColor: certTheme.accent,
+                      }}
+                    >
+                      {certBgUrl && (
                         <img
-                          src="/icon.svg"
-                          alt="Campfire Logo"
-                          className="h-6 w-6 rounded-md border border-white/30 bg-white/10 shrink-0"
+                          src={certBgUrl}
+                          alt=""
+                          aria-hidden="true"
+                          referrerPolicy="no-referrer"
+                          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20"
                         />
-                        {c.school_logo_url && (
-                          <img
-                            src={c.school_logo_url}
-                            alt={`${c.school_name} logo`}
-                            referrerPolicy="no-referrer"
-                            className="h-6 w-6 rounded-md bg-white object-contain p-0.5 shrink-0"
-                          />
-                        )}
-                        <span dir="auto" className="truncate text-[11px] font-bold text-teal-50">
+                      )}
+                      <div className="relative z-10 flex items-center gap-2 min-w-0">
+                        <img
+                          src={c.school_logo_url || '/icon.svg'}
+                          alt={`${c.school_name || 'School'} logo`}
+                          referrerPolicy="no-referrer"
+                          className="h-7 w-7 rounded-md border border-white/40 bg-white object-contain p-0.5 shrink-0"
+                        />
+                        <span dir="auto" className="truncate text-xs font-bold text-white">
                           {c.school_name || 'Campfire Learning Arena'}
                         </span>
                       </div>
-                      <span className="inline-flex items-center gap-1 rounded bg-amber-400/20 border border-amber-300/50 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 shrink-0">
+                      <span
+                        className="relative z-10 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold shrink-0"
+                        style={{
+                          backgroundColor: `${certTheme.accent}2E`,
+                          border: `1px solid ${certTheme.accent}`,
+                          color: '#FEF08A',
+                        }}
+                      >
                         <QrCode className="h-3 w-3" />
                         QR
                       </span>
@@ -806,12 +884,23 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
 
                     <div className="p-5 pb-0">
                       <div className="flex items-start justify-between gap-2">
-                        <p dir="auto" className="text-xs font-semibold text-amber-700">
-                          {isCustom
-                            ? c.title || (lang === 'ar' ? 'شهادة تقدير' : 'Certificate of Achievement')
-                            : `Rank #${c.rank} · ${placeWord(c.rank)} Place`}
-                          {c.year_group ? ` · ${c.year_group}` : ''}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span
+                            className="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-extrabold"
+                            style={{
+                              backgroundColor: `${certTheme.accent}26`,
+                              color: certTheme.primary,
+                              border: `1px solid ${certTheme.accent}88`,
+                            }}
+                          >
+                            {rankText}
+                          </span>
+                          {c.year_group && (
+                            <span className="text-[11px] font-semibold text-slate-600 truncate">
+                              {c.year_group}
+                            </span>
+                          )}
+                        </div>
                         {canDeleteCert && (
                           confirmDeleteCertId === c.id ? (
                             <div className="flex items-center gap-1.5 text-[11px]">
@@ -847,6 +936,13 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                           )
                         )}
                       </div>
+                      <p dir="auto" className="mt-2 text-xs font-bold" style={{ color: certTheme.secondary }}>
+                        {isCustom
+                          ? c.title || (lang === 'ar' ? 'شهادة تقدير وتفوق' : 'Certificate of Achievement')
+                          : lang === 'ar'
+                            ? 'شهادة التفوق الأسبوعي'
+                            : 'Weekly Challenge Honor'}
+                      </p>
                       <h3 dir="auto" className="mt-1 text-lg font-bold text-slate-900">{c.student_name}</h3>
                       {isCustom ? (
                         <>
@@ -862,7 +958,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                         </>
                       ) : (
                         <>
-                          <p className="mt-2 tabular-nums text-sm font-bold text-teal-700">
+                          <p className="mt-2 tabular-nums text-sm font-bold" style={{ color: certTheme.secondary }}>
                             {c.questions_solved} {lang === 'ar' ? 'أسئلة محلولة' : 'questions solved'}
                             {typeof c.score === 'number' ? ` · ${c.score} ${lang === 'ar' ? 'نقطة' : 'pts'}` : ''}
                           </p>
@@ -873,7 +969,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                       )}
                     </div>
                   </div>
-                  <div className="p-5 pt-4">
+                  <div className="relative z-10 p-5 pt-4">
                     <button
                       type="button"
                       disabled={downloadingCertId === c.id}
@@ -881,24 +977,31 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                         setDownloadingCertId(c.id);
                         try {
                           const origin = typeof window !== 'undefined' ? window.location.origin : '';
-                          await drawCertificatePDF(c, certs, {
-                            lang,
-                            platformUrl: c.school_id && origin ? `${origin}/s/${encodeURIComponent(c.school_id)}` : origin,
-                          });
+                          await drawCertificatePDF(
+                            { ...c, rank: displayRank },
+                            certs,
+                            {
+                              lang,
+                              platformUrl: c.school_id ? getSchoolPortalUrl(c.school_id, origin) : origin,
+                            },
+                          );
                         } finally {
                           setDownloadingCertId(null);
                         }
                       }}
-                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-[#0F2942] to-[#0D9488] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                      style={{
+                        background: `linear-gradient(90deg, ${certTheme.primary} 0%, ${certTheme.secondary} 100%)`,
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50 cursor-pointer"
                     >
-                      <Download className="h-3.5 w-3.5 text-amber-300" />
+                      <Download className="h-3.5 w-3.5" style={{ color: certTheme.accent }} />
                       {downloadingCertId === c.id
                         ? lang === 'ar'
                           ? 'جارٍ إعداد الشهادة…'
                           : 'Preparing PDF…'
                         : lang === 'ar'
-                          ? 'تحميل الشهادة PDF (مع الشعار وQR)'
-                          : 'Download PDF Certificate (Logo & QR)'}
+                          ? 'تحميل الشهادة PDF (بشعار المدرسة والمركز)'
+                          : 'Download PDF Certificate (School Theme & Rank)'}
                     </button>
                   </div>
                 </div>

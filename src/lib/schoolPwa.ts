@@ -1,5 +1,101 @@
 import type { School } from '../types';
 
+export interface ResolvedSchoolTheme {
+  primary: string;
+  secondary: string;
+  accent: string;
+}
+
+export const DEFAULT_SCHOOL_THEME: ResolvedSchoolTheme = {
+  primary: '#0F2942',
+  secondary: '#0D9488',
+  accent: '#F59E0B',
+};
+
+export const SCHOOL_THEME_PRESETS: Array<{
+  id: string;
+  labelEn: string;
+  labelAr: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+}> = [
+  {
+    id: 'campfire-classic',
+    labelEn: 'Ocean Navy & Teal',
+    labelAr: 'أزرق محيطي وفيروزي',
+    primary: '#0F2942',
+    secondary: '#0D9488',
+    accent: '#F59E0B',
+  },
+  {
+    id: 'royal-indigo',
+    labelEn: 'Royal Indigo & Sky',
+    labelAr: 'نيلي ملكي وسماوي',
+    primary: '#1E1B4B',
+    secondary: '#4F46E5',
+    accent: '#F59E0B',
+  },
+  {
+    id: 'emerald-gold',
+    labelEn: 'Emerald Forest & Gold',
+    labelAr: 'أخضر زمردي وذهبي',
+    primary: '#064E3B',
+    secondary: '#059669',
+    accent: '#D97706',
+  },
+  {
+    id: 'crimson-slate',
+    labelEn: 'Crimson Academy',
+    labelAr: 'أحمر قرمزي وأردوازي',
+    primary: '#450A0A',
+    secondary: '#B91C1C',
+    accent: '#F59E0B',
+  },
+  {
+    id: 'plum-amber',
+    labelEn: 'Deep Violet & Amber',
+    labelAr: 'بنفسجي داكن وعنبري',
+    primary: '#3B0764',
+    secondary: '#7C3AED',
+    accent: '#F59E0B',
+  },
+  {
+    id: 'sapphire-coral',
+    labelEn: 'Sapphire & Coral',
+    labelAr: 'ياقوتي ومرجاني',
+    primary: '#172554',
+    secondary: '#0284C7',
+    accent: '#EA580C',
+  },
+];
+
+export function normalizeHexColor(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(trimmed)) return null;
+  return trimmed.toUpperCase();
+}
+
+export function resolveSchoolTheme(
+  school?: Partial<Pick<School, 'theme_primary' | 'theme_secondary' | 'theme_accent'>> | null,
+): ResolvedSchoolTheme {
+  return {
+    primary: normalizeHexColor(school?.theme_primary) || DEFAULT_SCHOOL_THEME.primary,
+    secondary: normalizeHexColor(school?.theme_secondary) || DEFAULT_SCHOOL_THEME.secondary,
+    accent: normalizeHexColor(school?.theme_accent) || DEFAULT_SCHOOL_THEME.accent,
+  };
+}
+
+export function resolveSafeUploadImageUrl(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (/^\/uploads\/[a-zA-Z0-9._-]+\.(png|jpe?g|webp|gif)$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
 export function getRequestedSchoolIdFromLocation(): string | null {
   if (typeof window === 'undefined') return null;
   const pathMatch = /^\/s\/([a-zA-Z0-9_-]{3,80})\/?$/.exec(window.location.pathname || '');
@@ -53,12 +149,15 @@ export function applyDocumentSchoolBranding(school: School | null): void {
 
   const titleText = school ? school.name : 'Campfire';
   const shortTitle = school ? makeShortSchoolTitle(school.name) : 'Campfire';
-  const ver = school ? encodeURIComponent(school.logo_updated_at || school.logo_url || '1') : '';
+  const ver = school
+    ? encodeURIComponent(school.updated_at || school.logo_updated_at || school.logo_url || '1')
+    : '';
   const manifestHref = school
     ? `/api/schools/${encodeURIComponent(school.id)}/manifest.webmanifest?v=${ver}`
     : '/manifest.webmanifest';
   const touchHref = school ? getSchoolPwaIconUrl(school, '180') : '/apple-touch-icon.png';
   const pngIconHref = school ? getSchoolPwaIconUrl(school, '192') : '/pwa-192x192.png';
+  const theme = resolveSchoolTheme(school);
 
   document.title = titleText;
 
@@ -68,6 +167,7 @@ export function applyDocumentSchoolBranding(school: School | null): void {
   };
   setMetaContent('meta[name="apple-mobile-web-app-title"]', shortTitle);
   setMetaContent('meta[property="og:title"]', titleText);
+  setMetaContent('meta[name="theme-color"]', school ? theme.secondary : DEFAULT_SCHOOL_THEME.secondary);
 
   const upsertLink = (selector: string, attrs: Record<string, string>) => {
     let el = document.querySelector<HTMLLinkElement>(selector);

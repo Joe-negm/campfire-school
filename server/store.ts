@@ -164,6 +164,11 @@ export interface StoredDatabase {
     district?: string;
     logo_url?: string | null;
     logo_updated_at?: string | null;
+    background_url?: string | null;
+    theme_primary?: string | null;
+    theme_secondary?: string | null;
+    theme_accent?: string | null;
+    updated_at?: string | null;
     created_at: string;
   }>;
   classes: Array<{

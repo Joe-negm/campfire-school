@@ -17,6 +17,8 @@ import { LanguageSwitcher, useI18n } from '../lib/i18n';
 import {
   getRequestedSchoolIdFromLocation,
   getSchoolPwaIconUrl,
+  resolveSafeUploadImageUrl,
+  resolveSchoolTheme,
 } from '../lib/schoolPwa';
 import type { BillingSettings, PromoAllowedRole, School, UserProfile } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -51,8 +53,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const urlSchoolId = getRequestedSchoolIdFromLocation();
   const portalSchool =
     activeSchool || (urlSchoolId ? schools.find((s) => s.id === urlSchoolId) || null : null);
+  const isSchoolPortal = Boolean(portalSchool);
+  const portalTheme = resolveSchoolTheme(portalSchool);
+  const portalBgUrl = resolveSafeUploadImageUrl(portalSchool?.background_url);
   const [tab, setTab] = useState<AuthTab>('student');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (isSchoolPortal && (tab === 'subscribe' || tab === 'teacher-signup')) {
+      setTab('student');
+    }
+  }, [isSchoolPortal, tab]);
 
   // First-run Owner claim (only displayed when ?owner=1 or #owner-setup is used)
   const showOwnerSetup =
@@ -114,6 +125,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [instapayReference, setInstapayReference] = useState('');
 
   useEffect(() => {
+    if (isSchoolPortal) return;
     let active = true;
     apiRequest<BillingSettings>('/api/billing/public-info', { skipRateLimitRetry: true })
       .then((info) => {
@@ -130,7 +142,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     return () => {
       active = false;
     };
-  }, []);
+  }, [isSchoolPortal]);
 
   const minTeacherStudents = billingInfo.teacher_min_students || 20;
   const teacherUnitFee = billingInfo.teacher_annual_fee_per_student || 500;
@@ -286,6 +298,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           email: parentEmail,
           password: parentPassword,
           student_username: parentChildUsername,
+          ...(portalSchool?.id ? { school_id: portalSchool.id } : {}),
         }),
       });
       setAuthToken(res.token);
@@ -360,18 +373,56 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   return (
-    <div dir={dir} className="math-grid-bg min-h-screen px-4 py-8 lg:px-10 lg:py-12">
-      <div className="mx-auto grid grid-cols-1 max-w-6xl items-stretch gap-8 lg:grid-cols-12">
+    <div dir={dir} className="math-grid-bg relative min-h-screen px-4 py-8 lg:px-10 lg:py-12 overflow-hidden">
+      {portalBgUrl && (
+        <div className="pointer-events-none fixed inset-0 z-0">
+          <img
+            src={portalBgUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover opacity-20"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background: `linear-gradient(135deg, ${portalTheme.primary}1F 0%, rgba(248,250,252,0.86) 60%, ${portalTheme.secondary}1A 100%)`,
+            }}
+          />
+        </div>
+      )}
+      <div className="relative z-10 mx-auto grid grid-cols-1 max-w-6xl items-stretch gap-8 lg:grid-cols-12">
         {/* Left Welcoming Hero */}
-        <section className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm min-w-0 lg:col-span-6">
+        <section className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white/95 backdrop-blur-xs shadow-sm min-w-0 lg:col-span-6">
           <div className="relative h-56 w-full overflow-hidden bg-slate-900 sm:h-64">
             <img
-              src="/src/assets/images/hero_math_classroom_1796152402694.jpg"
-              alt="Cheerful sunlit school classroom with students learning math"
+              src={portalBgUrl || '/src/assets/images/hero_math_classroom_1796152402694.jpg'}
+              alt={
+                portalSchool
+                  ? `${portalSchool.name} portal background`
+                  : 'Cheerful sunlit school classroom with students learning math'
+              }
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0F2942]/90 via-[#0F2942]/45 to-transparent" />
+            <div
+              className="absolute inset-0"
+              style={
+                portalSchool
+                  ? {
+                      background: `linear-gradient(to top, ${portalTheme.primary}EA 0%, ${portalTheme.primary}80 48%, rgba(15,23,42,0.18) 100%)`,
+                    }
+                  : {
+                      background: 'linear-gradient(to top, rgba(15,41,66,0.90) 0%, rgba(15,41,66,0.45) 55%, transparent 100%)',
+                    }
+              }
+            />
+            {portalSchool && (
+              <div
+                className="absolute inset-x-0 bottom-0 h-1.5"
+                style={{ backgroundColor: portalTheme.accent }}
+              />
+            )}
             <div className="absolute top-3 end-3 z-10">
               <LanguageSwitcher />
             </div>
@@ -383,7 +434,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   className="h-12 w-12 rounded-xl border border-white/35 bg-white object-contain p-0.5 shadow-md shrink-0"
                 />
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold tracking-wide text-amber-300 truncate">
+                  <p
+                    className="text-xs font-semibold tracking-wide truncate"
+                    style={{ color: portalSchool ? '#FDE68A' : '#FCD34D' }}
+                  >
                     {portalSchool
                       ? [
                           portalSchool.district || null,
@@ -460,35 +514,37 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
               </div>
 
-              {/* Annual Plans & InstaPay Highlight */}
-              <div className="mt-6 rounded-xl border border-teal-200 bg-teal-50/70 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="flex items-center gap-1.5 text-sm font-bold text-teal-950">
-                      <CreditCard className="h-4 w-4 text-teal-700" />
-                      {lang === 'ar' ? 'الاشتراكات السنوية · إنستاباي وأكواد الهدايا' : 'Annual Subscriptions · InstaPay & Gift Codes'}
-                    </p>
-                    <p className="mt-0.5 text-xs text-teal-800">
-                      {lang === 'ar' ? (
-                        <>
-                          اشتراك ولي الأمر: <span className="font-bold">{parentAnnualFee.toLocaleString()} {currency}/سنة</span> (طالب واحد، حتى لو لم يكن مسجلاً بعد) · اشتراك المعلم: <span className="font-bold">{teacherUnitFee.toLocaleString()} {currency}/طالب/سنة</span> (الحد الأدنى {minTeacherStudents} طالب).
-                        </>
-                      ) : (
-                        <>
-                          Parent Plan: <span className="font-bold">{parentAnnualFee.toLocaleString()} {currency}/year</span> (1 student, even if child is not on the system yet) · Teacher Plan: <span className="font-bold">{teacherUnitFee.toLocaleString()} {currency}/student/year</span> (min {minTeacherStudents} students).
-                        </>
-                      )}
-                    </p>
+              {/* Annual Plans & InstaPay Highlight (Original Platform Only) */}
+              {!isSchoolPortal && (
+                <div className="mt-6 rounded-xl border border-teal-200 bg-teal-50/70 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="flex items-center gap-1.5 text-sm font-bold text-teal-950">
+                        <CreditCard className="h-4 w-4 text-teal-700" />
+                        {lang === 'ar' ? 'الاشتراكات السنوية · إنستاباي وأكواد الهدايا' : 'Annual Subscriptions · InstaPay & Gift Codes'}
+                      </p>
+                      <p className="mt-0.5 text-xs text-teal-800">
+                        {lang === 'ar' ? (
+                          <>
+                            اشتراك ولي الأمر: <span className="font-bold">{parentAnnualFee.toLocaleString()} {currency}/سنة</span> (طالب واحد، حتى لو لم يكن مسجلاً بعد) · اشتراك المعلم: <span className="font-bold">{teacherUnitFee.toLocaleString()} {currency}/طالب/سنة</span> (الحد الأدنى {minTeacherStudents} طالب).
+                          </>
+                        ) : (
+                          <>
+                            Parent Plan: <span className="font-bold">{parentAnnualFee.toLocaleString()} {currency}/year</span> (1 student, even if child is not on the system yet) · Teacher Plan: <span className="font-bold">{teacherUnitFee.toLocaleString()} {currency}/student/year</span> (min {minTeacherStudents} students).
+                          </>
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTab('subscribe')}
+                      className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer whitespace-nowrap"
+                    >
+                      {lang === 'ar' ? 'اشترك الآن' : 'Subscribe Now'}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setTab('subscribe')}
-                    className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer whitespace-nowrap"
-                  >
-                    {lang === 'ar' ? 'اشترك الآن' : 'Subscribe Now'}
-                  </button>
                 </div>
-              </div>
+              )}
             </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 text-xs text-slate-500">
@@ -569,7 +625,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           )}
 
           {/* Segmented Role & Subscription Tabs */}
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1 sm:grid-cols-5">
+          <div
+            className={`grid gap-1.5 rounded-xl bg-slate-100 p-1 ${
+              isSchoolPortal ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-5'
+            }`}
+          >
             <button
               type="button"
               onClick={() => setTab('student')}
@@ -588,26 +648,30 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             >
               {lang === 'ar' ? 'معلم / ولي أمر' : 'Staff / Parent'}
             </button>
-            <button
-              type="button"
-              onClick={() => setTab('subscribe')}
-              className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                tab === 'subscribe' ? 'bg-teal-700 text-white shadow-sm' : 'text-teal-800 hover:bg-teal-50'
-              }`}
-            >
-              {lang === 'ar' ? 'اشتراك جديد' : 'Subscribe'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('teacher-signup')}
-              className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                tab === 'teacher-signup'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {lang === 'ar' ? 'تجربة المعلم' : 'Teacher Trial'}
-            </button>
+            {!isSchoolPortal && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setTab('subscribe')}
+                  className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    tab === 'subscribe' ? 'bg-teal-700 text-white shadow-sm' : 'text-teal-800 hover:bg-teal-50'
+                  }`}
+                >
+                  {lang === 'ar' ? 'اشتراك جديد' : 'Subscribe'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('teacher-signup')}
+                  className={`rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    tab === 'teacher-signup'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {lang === 'ar' ? 'تجربة المعلم' : 'Teacher Trial'}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setTab('parent-signup')}
@@ -724,7 +788,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </form>
           )}
 
-          {tab === 'subscribe' && (
+          {!isSchoolPortal && tab === 'subscribe' && (
             <form onSubmit={handleSubscribeSubmit} className="mt-5 space-y-4">
               <div>
                 <h2 className="text-xl font-bold text-slate-900">
@@ -1140,7 +1204,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </form>
           )}
 
-          {tab === 'teacher-signup' && (
+          {!isSchoolPortal && tab === 'teacher-signup' && (
             <form onSubmit={handleTeacherSignup} className="mt-6 space-y-3.5">
               <div>
                 <h2 className="text-xl font-bold text-slate-900">
@@ -1236,20 +1300,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   {lang === 'ar' ? 'تسجيل حساب ولي الأمر' : 'Parent Portal Sign Up'}
                 </h2>
                 <p className="mt-0.5 text-sm text-slate-500">
-                  {lang === 'ar' ? 'اربط اسم مستخدم طالب حالي، أو ' : 'Link an existing student username, or '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSubPlanType('parent_annual');
-                      setTab('subscribe');
-                    }}
-                    className="font-semibold text-teal-700 underline cursor-pointer"
-                  >
-                    {lang === 'ar'
-                      ? `اشترك هنا إن لم يكن ابنك مسجلاً بعد (${parentAnnualFee.toLocaleString()} ${currency}/سنة)`
-                      : `subscribe here if your child is not on the system yet (${parentAnnualFee.toLocaleString()} ${currency}/yr)`}
-                  </button>
-                  .
+                  {isSchoolPortal ? (
+                    lang === 'ar'
+                      ? `اربط حسابك باسم مستخدم الطالب الخاص بك في ${portalSchool!.name} (أو أضفه لاحقاً).`
+                      : `Link your account using your child's student username at ${portalSchool!.name} (or add it later).`
+                  ) : (
+                    <>
+                      {lang === 'ar' ? 'اربط اسم مستخدم طالب حالي، أو ' : 'Link an existing student username, or '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSubPlanType('parent_annual');
+                          setTab('subscribe');
+                        }}
+                        className="font-semibold text-teal-700 underline cursor-pointer"
+                      >
+                        {lang === 'ar'
+                          ? `اشترك هنا إن لم يكن ابنك مسجلاً بعد (${parentAnnualFee.toLocaleString()} ${currency}/سنة)`
+                          : `subscribe here if your child is not on the system yet (${parentAnnualFee.toLocaleString()} ${currency}/yr)`}
+                      </button>
+                      .
+                    </>
+                  )}
                 </p>
               </div>
               <div>

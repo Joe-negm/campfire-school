@@ -12,7 +12,9 @@ import {
   FileSpreadsheet,
   FileText,
   Headphones,
+  Image as ImageIcon,
   KeyRound,
+  Palette,
   Pencil,
   Plus,
   QrCode,
@@ -28,7 +30,13 @@ import {
 } from 'lucide-react';
 import { apiRequest, uploadFile, uploadFilesBatch } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { getSchoolPortalUrl } from '../lib/schoolPwa';
+import {
+  DEFAULT_SCHOOL_THEME,
+  SCHOOL_THEME_PRESETS,
+  getSchoolPortalUrl,
+  resolveSafeUploadImageUrl,
+  resolveSchoolTheme,
+} from '../lib/schoolPwa';
 import { generateStudentCardsPdf, type StudentLoginCardItem } from '../lib/studentCardsPdf';
 import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';
 import { SchoolPortalModal } from './SchoolPortalModal';
@@ -101,6 +109,7 @@ interface SchoolAdminOwnerViewProps {
   readOnly?: boolean;
   addOnly?: boolean;
   activeOwnerSchool?: School | null;
+  isSchoolPortalApp?: boolean;
   onEnterSchool?: (school: School) => void;
   onInspectStaff?: (staff: UserProfile) => void;
   onRefresh: () => Promise<void>;
@@ -125,6 +134,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   readOnly = false,
   addOnly = false,
   activeOwnerSchool = null,
+  isSchoolPortalApp = false,
   onEnterSchool,
   onInspectStaff,
   onRefresh,
@@ -135,6 +145,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 }) => {
   const { lang } = useI18n();
   const canAdd = !readOnly || addOnly;
+  const hideSubscriptionUi = Boolean(isSchoolPortalApp || activeOwnerSchool);
   const isTopicMath = (topicId?: string) => {
     const t = topics.find((item) => item.id === topicId);
     const s = subjects.find((item) => item.id === t?.subject_id);
@@ -146,10 +157,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       )
     );
   };
-  // School form
+  // School form & customization
   const [schoolName, setSchoolName] = useState('');
   const [schoolDistrict, setSchoolDistrict] = useState('');
   const [uploadingLogoSchoolId, setUploadingLogoSchoolId] = useState<string | null>(null);
+  const [appearanceSchool, setAppearanceSchool] = useState<School | null>(null);
+  const [appearanceBgUrl, setAppearanceBgUrl] = useState<string | null>(null);
+  const [appearancePrimary, setAppearancePrimary] = useState(DEFAULT_SCHOOL_THEME.primary);
+  const [appearanceSecondary, setAppearanceSecondary] = useState(DEFAULT_SCHOOL_THEME.secondary);
+  const [appearanceAccent, setAppearanceAccent] = useState(DEFAULT_SCHOOL_THEME.accent);
+  const [uploadingBgImage, setUploadingBgImage] = useState(false);
+  const [savingAppearance, setSavingAppearance] = useState(false);
 
   // Class & Year Group customization state
   const [className, setClassName] = useState('');
@@ -474,6 +492,75 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       onNotify(err.message || 'Could not update school logo.', 'error');
     } finally {
       setUploadingLogoSchoolId(null);
+    }
+  };
+
+  const openSchoolAppearanceModal = (school: School) => {
+    const theme = resolveSchoolTheme(school);
+    setAppearanceSchool(school);
+    setAppearanceBgUrl(resolveSafeUploadImageUrl(school.background_url));
+    setAppearancePrimary(theme.primary);
+    setAppearanceSecondary(theme.secondary);
+    setAppearanceAccent(theme.accent);
+  };
+
+  const handleUploadSchoolBackground = async (file: File | null) => {
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    const okType =
+      file.type === 'image/png' ||
+      file.type === 'image/jpeg' ||
+      file.type === 'image/webp' ||
+      /\.(png|jpe?g|webp)$/i.test(lower);
+    if (!okType) {
+      onNotify(
+        lang === 'ar'
+          ? 'صورة الخلفية يجب أن تكون PNG أو JPG أو WEBP.'
+          : 'Background image must be a PNG, JPG, or WEBP file.',
+        'error',
+      );
+      return;
+    }
+    setUploadingBgImage(true);
+    try {
+      const uploaded = await uploadFile(file);
+      setAppearanceBgUrl(uploaded.url);
+      onNotify(
+        lang === 'ar' ? 'تم رفع صورة الخلفية. اضغط حفظ لتطبيقها.' : 'Background uploaded! Click Save Appearance to apply.',
+        'success',
+      );
+    } catch (err: any) {
+      onNotify(err.message || 'Could not upload background image.', 'error');
+    } finally {
+      setUploadingBgImage(false);
+    }
+  };
+
+  const handleSaveSchoolAppearance = async () => {
+    if (!appearanceSchool) return;
+    setSavingAppearance(true);
+    try {
+      await apiRequest(`/api/schools/${appearanceSchool.id}/appearance`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          background_url: appearanceBgUrl || null,
+          theme_primary: appearancePrimary,
+          theme_secondary: appearanceSecondary,
+          theme_accent: appearanceAccent,
+        }),
+      });
+      onNotify(
+        lang === 'ar'
+          ? `تم تحديث مظهر وخلفية تطبيق ${appearanceSchool.name}!`
+          : `Saved custom background and theme for ${appearanceSchool.name}!`,
+        'success',
+      );
+      setAppearanceSchool(null);
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not save school customization.', 'error');
+    } finally {
+      setSavingAppearance(false);
     }
   };
 
@@ -2078,6 +2165,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <th className="px-3 py-2.5">Logo (PNG)</th>
                   <th className="px-3 py-2.5">School Name</th>
                   <th className="px-3 py-2.5">District</th>
+                  <th className="px-3 py-2.5">{lang === 'ar' ? 'الثيم والخلفية' : 'App Theme & BG'}</th>
                   <th className="px-3 py-2.5">App Link &amp; QR</th>
                   <th className="px-3 py-2.5">Admins &amp; Teachers</th>
                   <th className="px-3 py-2.5">Students</th>
@@ -2085,7 +2173,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {schools.map((s) => (
+                {schools.map((s) => {
+                  const sTheme = resolveSchoolTheme(s);
+                  const sBg = resolveSafeUploadImageUrl(s.background_url);
+                  return (
                   <tr key={s.id}>
                     <td className="px-3 py-3">
                       <div className="flex items-center gap-2.5">
@@ -2159,6 +2250,46 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     </td>
                     <td className="px-3 py-3 text-xs text-slate-500">{s.district || '—'}</td>
                     <td className="px-3 py-3 whitespace-nowrap">
+                      <div className="flex items-center gap-2">
+                        {sBg ? (
+                          <img
+                            src={sBg}
+                            alt={`${s.name} background`}
+                            referrerPolicy="no-referrer"
+                            className="h-7 w-10 rounded-md border border-slate-200 object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="flex h-7 w-10 items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-50 text-slate-400 shrink-0">
+                            <ImageIcon className="h-3.5 w-3.5" />
+                          </div>
+                        )}
+                        <div className="flex items-center gap-0.5" title="School theme palette">
+                          <span
+                            className="h-4 w-4 rounded-s border border-white shadow-xs"
+                            style={{ backgroundColor: sTheme.primary }}
+                          />
+                          <span
+                            className="h-4 w-4 border border-white shadow-xs"
+                            style={{ backgroundColor: sTheme.secondary }}
+                          />
+                          <span
+                            className="h-4 w-4 rounded-e border border-white shadow-xs"
+                            style={{ backgroundColor: sTheme.accent }}
+                          />
+                        </div>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => openSchoolAppearanceModal(s)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <Palette className="h-3 w-3 text-teal-600" />
+                            {lang === 'ar' ? 'تخصيص' : 'Customize'}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 whitespace-nowrap">
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
@@ -2222,7 +2353,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       </td>
                     )}
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -2232,6 +2364,262 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           onClose={() => setPortalQrSchool(null)}
           onNotify={onNotify}
         />
+
+        {appearanceSchool && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+            role="dialog"
+            aria-modal="true"
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+          >
+            <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto space-y-5">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
+                <div>
+                  <h3 className="text-lg font-extrabold text-slate-900 font-['Outfit']">
+                    {lang === 'ar'
+                      ? `تخصيص تطبيق المدرسة: ${appearanceSchool.name}`
+                      : `Customize School App: ${appearanceSchool.name}`}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    {lang === 'ar'
+                      ? 'ارفع صورة خلفية لتطبيق المدرسة واختر ألوان الثيم الخاصة بها — وتظهر تلقائياً في بوابة المدرسة والشهادات.'
+                      : 'Upload a custom app background image and pick school theme colors — applied across the school portal, workspace, and certificates.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAppearanceSchool(null)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                  aria-label="Close"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Live Preview Card */}
+              <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-900 h-44">
+                {appearanceBgUrl ? (
+                  <img
+                    src={appearanceBgUrl}
+                    alt={`${appearanceSchool.name} background preview`}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <img
+                    src="/src/assets/images/hero_math_classroom_1796152402694.jpg"
+                    alt="Default school preview"
+                    className="h-full w-full object-cover opacity-80"
+                  />
+                )}
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background: `linear-gradient(135deg, ${appearancePrimary}E0 0%, ${appearanceSecondary}B8 100%)`,
+                  }}
+                />
+                <div
+                  className="absolute inset-x-0 bottom-0 h-1.5"
+                  style={{ backgroundColor: appearanceAccent }}
+                />
+                <div className="relative z-10 flex h-full flex-col justify-between p-5 text-white">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="rounded-md bg-white/15 px-2.5 py-1 text-[11px] font-bold backdrop-blur-xs">
+                      {lang === 'ar' ? 'معاينة تطبيق المدرسة والشهادة' : 'School App & Certificate Preview'}
+                    </span>
+                    <span
+                      className="rounded-md px-2 py-0.5 text-[11px] font-bold text-slate-950"
+                      style={{ backgroundColor: appearanceAccent }}
+                    >
+                      #1 · First Place
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {appearanceSchool.logo_url ? (
+                      <img
+                        src={appearanceSchool.logo_url}
+                        alt={`${appearanceSchool.name} logo`}
+                        referrerPolicy="no-referrer"
+                        className="h-12 w-12 rounded-xl border border-white/40 bg-white object-contain p-1 shrink-0"
+                      />
+                    ) : (
+                      <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/30 bg-white/15 shrink-0">
+                        <Building2 className="h-6 w-6 text-white" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-lg font-extrabold truncate">{appearanceSchool.name}</p>
+                      <p className="text-xs text-white/85 truncate">
+                        {appearanceSchool.district || (lang === 'ar' ? 'تطبيق المدرسة الرسمي' : 'Dedicated School Portal App')}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Background Image Upload */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">
+                      {lang === 'ar' ? 'صورة خلفية تطبيق المدرسة' : 'School App Background Image'}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      {lang === 'ar'
+                        ? 'تظهر في صفحة تسجيل الدخول المخصصة وخلفية التطبيق وفي شهادات الطلاب (PNG / JPG / WEBP).'
+                        : 'Shown on the school portal screen, workspace backdrop, and printed student certificates (PNG / JPG / WEBP).'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer">
+                      <Upload className="h-3.5 w-3.5" />
+                      {uploadingBgImage
+                        ? lang === 'ar'
+                          ? 'جاري الرفع…'
+                          : 'Uploading…'
+                        : appearanceBgUrl
+                          ? lang === 'ar'
+                            ? 'تغيير الخلفية'
+                            : 'Change Background'
+                          : lang === 'ar'
+                            ? 'رفع صورة خلفية'
+                            : 'Upload Background'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                        className="hidden"
+                        disabled={uploadingBgImage}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] || null;
+                          e.target.value = '';
+                          void handleUploadSchoolBackground(file);
+                        }}
+                      />
+                    </label>
+                    {appearanceBgUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setAppearanceBgUrl(null)}
+                        className="rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        {lang === 'ar' ? 'إزالة الخلفية' : 'Remove'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Theme Presets & Color Pickers */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-bold text-slate-900">
+                    {lang === 'ar' ? 'ألوان ثيم تطبيق المدرسة' : 'School Theme Colors'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAppearancePrimary(DEFAULT_SCHOOL_THEME.primary);
+                      setAppearanceSecondary(DEFAULT_SCHOOL_THEME.secondary);
+                      setAppearanceAccent(DEFAULT_SCHOOL_THEME.accent);
+                    }}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'استعادة الافتراضي' : 'Reset Default'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {SCHOOL_THEME_PRESETS.map((preset) => {
+                    const selected =
+                      appearancePrimary === preset.primary &&
+                      appearanceSecondary === preset.secondary &&
+                      appearanceAccent === preset.accent;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setAppearancePrimary(preset.primary);
+                          setAppearanceSecondary(preset.secondary);
+                          setAppearanceAccent(preset.accent);
+                        }}
+                        className={`flex items-center gap-2 rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                          selected
+                            ? 'border-slate-900 bg-slate-50 ring-1 ring-slate-900'
+                            : 'border-slate-200 bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="flex shrink-0 overflow-hidden rounded-md border border-slate-200">
+                          <span className="h-5 w-3" style={{ backgroundColor: preset.primary }} />
+                          <span className="h-5 w-3" style={{ backgroundColor: preset.secondary }} />
+                          <span className="h-5 w-3" style={{ backgroundColor: preset.accent }} />
+                        </span>
+                        <span className="truncate text-xs font-semibold text-slate-800">
+                          {lang === 'ar' ? preset.labelAr : preset.labelEn}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 pt-1">
+                  <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700">
+                    <span>{lang === 'ar' ? 'الرئيسي' : 'Primary'}</span>
+                    <input
+                      type="color"
+                      value={appearancePrimary}
+                      onChange={(e) => setAppearancePrimary(e.target.value.toUpperCase())}
+                      className="h-7 w-10 cursor-pointer rounded border border-slate-200 bg-transparent p-0"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700">
+                    <span>{lang === 'ar' ? 'الثانوي' : 'Secondary'}</span>
+                    <input
+                      type="color"
+                      value={appearanceSecondary}
+                      onChange={(e) => setAppearanceSecondary(e.target.value.toUpperCase())}
+                      className="h-7 w-10 cursor-pointer rounded border border-slate-200 bg-transparent p-0"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700">
+                    <span>{lang === 'ar' ? 'التمييز' : 'Accent'}</span>
+                    <input
+                      type="color"
+                      value={appearanceAccent}
+                      onChange={(e) => setAppearanceAccent(e.target.value.toUpperCase())}
+                      className="h-7 w-10 cursor-pointer rounded border border-slate-200 bg-transparent p-0"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setAppearanceSchool(null)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingAppearance || uploadingBgImage}
+                  onClick={() => void handleSaveSchoolAppearance()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-5 py-2 text-xs font-bold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <Check className="h-4 w-4" />
+                  {savingAppearance
+                    ? lang === 'ar'
+                      ? 'جارٍ الحفظ…'
+                      : 'Saving…'
+                    : lang === 'ar'
+                      ? 'حفظ مظهر المدرسة'
+                      : 'Save School Appearance'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -2416,10 +2804,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <p className="text-xs text-slate-500">
-              {isOwner ? 'Fee-Waived Accounts' : 'Managed Subjects'}
+              {!hideSubscriptionUi && isOwner ? 'Fee-Waived Accounts' : 'Managed Subjects'}
             </p>
             <p className="mt-1 font-mono-num text-2xl font-bold text-emerald-600">
-              {isOwner
+              {!hideSubscriptionUi && isOwner
                 ? users.filter(
                     (u) =>
                       u.subscription_waived &&
@@ -2971,7 +3359,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <th className="px-3 py-2.5">Hierarchy &amp; Title</th>
                   <th className="px-3 py-2.5">Department</th>
                   <th className="px-3 py-2.5">Assigned Subjects</th>
-                  <th className="px-3 py-2.5">Status</th>
+                  {!hideSubscriptionUi && <th className="px-3 py-2.5">Status</th>}
                   <th className="px-3 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
@@ -3143,21 +3531,23 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           <span className="text-slate-400">—</span>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-xs">
-                        {u.role === 'teacher' || u.role === 'parent'
-                          ? u.subscription_waived
-                            ? u.waiver_expires_at
-                              ? `Waived until ${new Date(u.waiver_expires_at).toLocaleDateString()}`
-                              : 'Fee Waived (Lifetime)'
-                            : u.subscription_status === 'pending_payment'
-                              ? 'Pending InstaPay'
-                              : u.subscription_status === 'active' && u.subscription_expires_at
-                                ? `Active until ${new Date(u.subscription_expires_at).toLocaleDateString()}`
-                                : u.trial_ends_at
-                                  ? `Trial ends ${new Date(u.trial_ends_at).toLocaleDateString()}`
-                                  : 'Active'
-                          : 'Active'}
-                      </td>
+                      {!hideSubscriptionUi && (
+                        <td className="px-3 py-3 text-xs">
+                          {u.role === 'teacher' || u.role === 'parent'
+                            ? u.subscription_waived
+                              ? u.waiver_expires_at
+                                ? `Waived until ${new Date(u.waiver_expires_at).toLocaleDateString()}`
+                                : 'Fee Waived (Lifetime)'
+                              : u.subscription_status === 'pending_payment'
+                                ? 'Pending InstaPay'
+                                : u.subscription_status === 'active' && u.subscription_expires_at
+                                  ? `Active until ${new Date(u.subscription_expires_at).toLocaleDateString()}`
+                                  : u.trial_ends_at
+                                    ? `Trial ends ${new Date(u.trial_ends_at).toLocaleDateString()}`
+                                    : 'Active'
+                            : 'Active'}
+                        </td>
+                      )}
                       <td className="px-3 py-3 text-right">
                         <div className="flex flex-wrap justify-end gap-2">
                           {canInspectRow && onInspectStaff && (
@@ -3179,7 +3569,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               Message
                             </button>
                           )}
-                          {!readOnly && isOwner && (u.role === 'teacher' || u.role === 'parent') && (
+                          {!hideSubscriptionUi && !readOnly && isOwner && (u.role === 'teacher' || u.role === 'parent') && (
                             <button
                               type="button"
                               onClick={async () => {
@@ -7197,11 +7587,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             ) : (
                               <span className="block text-xs text-slate-400">
                                 {s.username}
-                                {s.subscription_waived ? (
+                                {!hideSubscriptionUi && s.subscription_waived ? (
                                   <span className="ml-1.5 text-[10px] font-semibold text-emerald-700">
                                     · {s.waiver_expires_at ? `Waived to ${new Date(s.waiver_expires_at).toLocaleDateString()}` : 'Fee Waived'}
                                   </span>
-                                ) : s.redeemed_promo_code ? (
+                                ) : !hideSubscriptionUi && s.redeemed_promo_code ? (
                                   <span className="ml-1.5 text-[10px] font-semibold text-teal-700">
                                     · Gift: {s.redeemed_promo_code}
                                   </span>
@@ -7361,7 +7751,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           >
                             {readOnly ? 'View Messages' : 'Message'}
                           </button>
-                          {isOwner && !readOnly && (
+                          {!hideSubscriptionUi && isOwner && !readOnly && (
                             <button
                               type="button"
                               onClick={async () => {

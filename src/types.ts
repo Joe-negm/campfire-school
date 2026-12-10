@@ -50,6 +50,11 @@ export interface School {
   district?: string;
   logo_url?: string | null;
   logo_updated_at?: string | null;
+  background_url?: string | null;
+  theme_primary?: string | null;
+  theme_secondary?: string | null;
+  theme_accent?: string | null;
+  updated_at?: string | null;
   created_at: string;
 }
 
@@ -480,6 +485,10 @@ export interface WeeklyCertificate {
   school_id?: string | null;
   school_name: string;
   school_logo_url?: string | null;
+  school_background_url?: string | null;
+  school_theme_primary?: string | null;
+  school_theme_secondary?: string | null;
+  school_theme_accent?: string | null;
   year_group?: string | null;
   rank: number;
   score?: number;

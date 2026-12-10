@@ -12,7 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
-import { getSchoolPortalUrl, getSchoolPwaIconUrl } from '../lib/schoolPwa';
+import {
+  getSchoolPortalUrl,
+  getSchoolPwaIconUrl,
+  resolveSafeUploadImageUrl,
+  resolveSchoolTheme,
+} from '../lib/schoolPwa';
 import type { School } from '../types';
 
 interface SchoolPortalModalProps {
@@ -55,16 +60,20 @@ export async function exportSchoolAppPosterPdf(opts: {
     await document.fonts.ready;
   }
 
+  const theme = resolveSchoolTheme(opts.school);
+  const bgUrl = resolveSafeUploadImageUrl(opts.school.background_url);
+
   const qrDataUrl = await QRCode.toDataURL(portalUrl, {
     width: 640,
     margin: 2,
     errorCorrectionLevel: 'H',
-    color: { dark: '#0F2942', light: '#FFFFFF' },
+    color: { dark: theme.primary, light: '#FFFFFF' },
   });
 
-  const [schoolIconImg, campfireLogoImg, qrImg] = await Promise.all([
+  const [schoolIconImg, campfireLogoImg, schoolBgImg, qrImg] = await Promise.all([
     loadCanvasImg(iconUrl),
     loadCanvasImg('/pwa-192x192.png'),
+    bgUrl ? loadCanvasImg(bgUrl) : Promise.resolve(null),
     loadCanvasImg(qrDataUrl),
   ]);
 
@@ -83,16 +92,37 @@ export async function exportSchoolAppPosterPdf(opts: {
   // Background
   ctx.fillStyle = '#F8FAFC';
   ctx.fillRect(0, 0, W, H);
+  if (schoolBgImg) {
+    ctx.save();
+    ctx.globalAlpha = 0.08;
+    const scale = Math.max(W / schoolBgImg.width, H / schoolBgImg.height);
+    const dw = schoolBgImg.width * scale;
+    const dh = schoolBgImg.height * scale;
+    ctx.drawImage(schoolBgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    ctx.restore();
+  }
 
   // Header Banner
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, W, 520);
+  ctx.clip();
   const grad = ctx.createLinearGradient(0, 0, W, 520);
-  grad.addColorStop(0, '#0F2942');
-  grad.addColorStop(0.6, '#0F5257');
-  grad.addColorStop(1, '#0D9488');
+  grad.addColorStop(0, theme.primary);
+  grad.addColorStop(1, theme.secondary);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, 520);
+  if (schoolBgImg) {
+    ctx.globalAlpha = 0.16;
+    const scale = Math.max(W / schoolBgImg.width, 520 / schoolBgImg.height);
+    const dw = schoolBgImg.width * scale;
+    const dh = schoolBgImg.height * scale;
+    ctx.drawImage(schoolBgImg, (W - dw) / 2, (520 - dh) / 2, dw, dh);
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
 
-  ctx.fillStyle = '#F59E0B';
+  ctx.fillStyle = theme.accent;
   ctx.fillRect(0, 506, W, 14);
 
   // School Icon Badge centered in header
@@ -105,7 +135,7 @@ export async function exportSchoolAppPosterPdf(opts: {
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
   ctx.lineWidth = 6;
-  ctx.strokeStyle = '#99F6E4';
+  ctx.strokeStyle = theme.accent;
   ctx.stroke();
   ctx.clip();
   if (schoolIconImg) {
@@ -123,7 +153,7 @@ export async function exportSchoolAppPosterPdf(opts: {
   ctx.font = `800 64px ${fontFamily}`;
   ctx.fillText(opts.school.name, W / 2, 405, W - 180);
 
-  ctx.fillStyle = '#CCFBF1';
+  ctx.fillStyle = '#F8FAFC';
   ctx.font = `600 32px ${fontFamily}`;
   ctx.fillText(
     isAr ? 'البوابة والتطبيق الرسمي للمدرسة' : 'Official School App & Portal System',
@@ -144,7 +174,7 @@ export async function exportSchoolAppPosterPdf(opts: {
   ctx.strokeStyle = '#CBD5E1';
   ctx.stroke();
 
-  ctx.fillStyle = '#0F2942';
+  ctx.fillStyle = theme.primary;
   ctx.font = `800 44px ${fontFamily}`;
   ctx.fillText(
     isAr ? 'امسح الرمز لتثبيت تطبيق المدرسة' : 'Scan QR Code to Open & Install School App',
@@ -159,8 +189,8 @@ export async function exportSchoolAppPosterPdf(opts: {
   ctx.roundRect(qrX - 20, qrY - 20, qrSize + 40, qrSize + 40, 28);
   ctx.fillStyle = '#F8FAFC';
   ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = '#0D9488';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = theme.secondary;
   ctx.stroke();
   if (qrImg) {
     ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
@@ -168,7 +198,7 @@ export async function exportSchoolAppPosterPdf(opts: {
 
   // Dedicated link box
   ctx.direction = 'ltr';
-  ctx.fillStyle = '#0F766E';
+  ctx.fillStyle = theme.secondary;
   ctx.font = `700 28px "JetBrains Mono", monospace`;
   ctx.fillText(portalUrl, W / 2, qrY + qrSize + 95, cardW - 100);
 
@@ -232,6 +262,7 @@ export const SchoolPortalModal: React.FC<SchoolPortalModalProps> = ({
 
   const portalUrl = school ? getSchoolPortalUrl(school.id) : '';
   const icon192Url = school ? getSchoolPwaIconUrl(school, '192') : '';
+  const schoolTheme = resolveSchoolTheme(school);
 
   useEffect(() => {
     if (!school || !portalUrl) return;
@@ -240,7 +271,7 @@ export const SchoolPortalModal: React.FC<SchoolPortalModalProps> = ({
       width: 420,
       margin: 2,
       errorCorrectionLevel: 'H',
-      color: { dark: '#0F2942', light: '#FFFFFF' },
+      color: { dark: schoolTheme.primary, light: '#FFFFFF' },
     })
       .then((url) => {
         if (active) setQrDataUrl(url);
@@ -249,7 +280,7 @@ export const SchoolPortalModal: React.FC<SchoolPortalModalProps> = ({
     return () => {
       active = false;
     };
-  }, [portalUrl, school]);
+  }, [portalUrl, school, schoolTheme.primary]);
 
   if (!school) return null;
 

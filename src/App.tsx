@@ -58,6 +58,8 @@ import { WeeklyPlansView } from './components/WeeklyPlansView';
 import {
   applyDocumentSchoolBranding,
   getRequestedSchoolIdFromLocation,
+  resolveSafeUploadImageUrl,
+  resolveSchoolTheme,
 } from './lib/schoolPwa';
 import {
   apiRequest,
@@ -826,10 +828,20 @@ export default function App() {
     }
   };
 
-  const navItems = useMemo(
-    () => (effectiveUser ? getTabsForRole(effectiveUser, departments, subjects, t) : []),
-    [effectiveUser, departments, subjects, lang],
+  const urlSchoolId = useMemo(() => getRequestedSchoolIdFromLocation(), []);
+
+  const urlPortalSchool = useMemo(
+    () => (urlSchoolId ? schools.find((s) => s.id === urlSchoolId) || null : null),
+    [schools, urlSchoolId],
   );
+
+  const isSchoolAppContext = Boolean(urlSchoolId || urlPortalSchool || activeOwnerSchool);
+
+  const navItems = useMemo(() => {
+    if (!effectiveUser) return [];
+    const items = getTabsForRole(effectiveUser, departments, subjects, t);
+    return isSchoolAppContext ? items.filter((item) => item.id !== 'billing') : items;
+  }, [effectiveUser, departments, subjects, lang, isSchoolAppContext]);
 
   const currentHierarchyLabel = useMemo(
     () => (effectiveUser ? getHierarchyLabel(effectiveUser, departments, subjects) : ''),
@@ -849,13 +861,6 @@ export default function App() {
     [onlineUsers],
   );
 
-  const urlSchoolId = useMemo(() => getRequestedSchoolIdFromLocation(), []);
-
-  const urlPortalSchool = useMemo(
-    () => (urlSchoolId ? schools.find((s) => s.id === urlSchoolId) || null : null),
-    [schools, urlSchoolId],
-  );
-
   const activeSchool = useMemo(
     () =>
       activeOwnerSchool ||
@@ -864,6 +869,14 @@ export default function App() {
   );
 
   const brandedPwaSchool = activeSchool || urlPortalSchool || null;
+  const activeSchoolTheme = useMemo(
+    () => resolveSchoolTheme(brandedPwaSchool),
+    [brandedPwaSchool],
+  );
+  const activeSchoolBgUrl = useMemo(
+    () => resolveSafeUploadImageUrl(brandedPwaSchool?.background_url),
+    [brandedPwaSchool],
+  );
 
   useEffect(() => {
     applyDocumentSchoolBranding(brandedPwaSchool);
@@ -923,6 +936,7 @@ export default function App() {
             readOnly={isReadOnlyStaffView}
             addOnly={isReadOnlyStaffView}
             activeOwnerSchool={activeOwnerSchool}
+            isSchoolPortalApp={isSchoolAppContext}
             onEnterSchool={currentUser?.role === 'owner' && !inspectedStaff ? enterSchoolView : undefined}
             onInspectStaff={enterStaffView}
             onRefresh={() => loadWorkspaceData(effectiveUser)}
@@ -936,7 +950,7 @@ export default function App() {
           />
         );
       case 'billing':
-        return effectiveUser.role === 'owner' ? (
+        return !isSchoolAppContext && effectiveUser.role === 'owner' ? (
           <BillingManagementView
             users={users}
             realtimeTick={realtimeTick}
@@ -1245,9 +1259,35 @@ export default function App() {
   };
 
   return (
-    <div dir={dir} className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
+    <div dir={dir} className="relative min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
+      {activeSchoolBgUrl && (
+        <div className="pointer-events-none fixed inset-0 z-0">
+          <img
+            src={activeSchoolBgUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover opacity-[0.13]"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background: `linear-gradient(160deg, ${activeSchoolTheme.primary}12 0%, rgba(248,250,252,0.82) 55%, ${activeSchoolTheme.secondary}14 100%)`,
+            }}
+          />
+        </div>
+      )}
+
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 lg:start-0 bg-white border-e border-slate-200 z-30">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 lg:start-0 bg-white/95 backdrop-blur-xs border-e border-slate-200 z-30">
+        {brandedPwaSchool && (
+          <div
+            className="h-1.5 w-full shrink-0"
+            style={{
+              background: `linear-gradient(90deg, ${activeSchoolTheme.primary} 0%, ${activeSchoolTheme.secondary} 75%, ${activeSchoolTheme.accent} 100%)`,
+            }}
+          />
+        )}
         <div className="px-5 py-5 border-b border-slate-200 flex items-center gap-3">
           {activeSchool?.logo_url ? (
             <img
@@ -1265,10 +1305,12 @@ export default function App() {
           )}
           <div className="min-w-0">
             <p className="text-sm font-extrabold text-slate-900 truncate font-['Outfit']">
-              {t('brand_name', 'Campfire')}
+              {activeSchool ? activeSchool.name : t('brand_name', 'Campfire')}
             </p>
             <p className="text-[11px] font-medium text-slate-500 truncate">
-              {activeOwnerSchool?.name || effectiveUser.school_name || t('school_ai_hub', 'School & AI Hub')}
+              {activeSchool
+                ? activeSchool.district || t('school_ai_hub', 'School & AI Hub')
+                : activeOwnerSchool?.name || effectiveUser.school_name || t('school_ai_hub', 'School & AI Hub')}
             </p>
           </div>
         </div>
@@ -1281,6 +1323,7 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
+                style={active && brandedPwaSchool ? { backgroundColor: activeSchoolTheme.secondary } : undefined}
                 className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
                   active
                     ? 'bg-teal-600 text-white shadow-sm'
@@ -1442,6 +1485,7 @@ export default function App() {
                       setActiveTab(item.id);
                       setMobileNavOpen(false);
                     }}
+                    style={active && brandedPwaSchool ? { backgroundColor: activeSchoolTheme.secondary } : undefined}
                     className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
                       active
                         ? 'bg-teal-600 text-white'
@@ -1518,9 +1562,16 @@ export default function App() {
       )}
 
       {/* Main Column */}
-      <div className="flex-1 min-w-0 max-w-full lg:ps-64 flex flex-col min-h-screen">
+      <div className="relative z-10 flex-1 min-w-0 max-w-full lg:ps-64 flex flex-col min-h-screen">
         {/* 3-Zone Top Bar */}
-        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
+        <header
+          className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3"
+          style={
+            brandedPwaSchool
+              ? { borderBottomColor: `${activeSchoolTheme.secondary}55`, borderTop: `3px solid ${activeSchoolTheme.primary}` }
+              : undefined
+          }
+        >
           {/* Zone 1: Menu + Active Section */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
@@ -1691,7 +1742,8 @@ export default function App() {
               )}
             </button>
 
-            {!isReadOnlyStaffView &&
+            {!isSchoolAppContext &&
+              !isReadOnlyStaffView &&
               (effectiveUser.role === 'teacher' ||
                 effectiveUser.role === 'parent' ||
                 effectiveUser.role === 'student') && (
@@ -1843,7 +1895,8 @@ export default function App() {
               </div>
             </div>
           )}
-          {!isReadOnlyStaffView &&
+          {!isSchoolAppContext &&
+            !isReadOnlyStaffView &&
             effectiveUser.subscription_status === 'pending_payment' &&
             (effectiveUser.role === 'teacher' ||
               effectiveUser.role === 'parent' ||
@@ -2031,8 +2084,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Gift Promo Code Redemption Modal (Teachers, Parents, Students) */}
-      {promoModalOpen && !isReadOnlyStaffView && (
+      {/* Gift Promo Code Redemption Modal (Original Platform Only) */}
+      {!isSchoolAppContext && promoModalOpen && !isReadOnlyStaffView && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
           onClick={() => setPromoModalOpen(false)}

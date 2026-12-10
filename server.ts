@@ -3301,17 +3301,25 @@ async function startServer(): Promise<void> {
     }
 
     const childIds: string[] = [];
-    let schoolId: string | null = null;
-    let schoolName = '';
+    const requestedSchoolId = req.body?.school_id ? String(req.body.school_id).trim() : '';
+    const portalSchoolObj = requestedSchoolId
+      ? db.schools.find((s) => s.id === requestedSchoolId) || null
+      : null;
+    let schoolId: string | null = portalSchoolObj?.id ?? null;
+    let schoolName = portalSchoolObj?.name ?? '';
     if (studentUsername) {
       const child = db.users.find((u) => u.role === 'student' && u.username?.toLowerCase() === studentUsername);
       if (!child) {
         res.status(404).json({ error: `No student found with username "${studentUsername}".` });
         return;
       }
+      if (portalSchoolObj && child.school_id && child.school_id !== portalSchoolObj.id) {
+        res.status(403).json({ error: `Student "${studentUsername}" does not belong to ${portalSchoolObj.name}.` });
+        return;
+      }
       childIds.push(child.id);
-      schoolId = child.school_id ?? null;
-      schoolName = child.school_name ?? '';
+      schoolId = child.school_id ?? schoolId;
+      schoolName = child.school_name ?? schoolName;
     }
 
     const { salt, hash } = hashPassword(password);
@@ -3518,6 +3526,20 @@ async function startServer(): Promise<void> {
       .replace(/'/g, '&#39;');
   }
 
+  function normalizeSchoolHexColor(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!/^#[0-9a-fA-F]{6}$/.test(trimmed)) return null;
+    return trimmed.toUpperCase();
+  }
+
+  function sanitizeSchoolBackgroundUrl(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!/^\/uploads\/[a-zA-Z0-9._-]+\.(png|jpe?g|webp|gif)$/i.test(trimmed)) return null;
+    return trimmed;
+  }
+
   async function readSchoolLogoBuffer(logoUrl?: string | null): Promise<Buffer | null> {
     if (!logoUrl) return null;
     const m = /^\/uploads\/([a-zA-Z0-9._-]+\.png)$/i.exec(logoUrl.trim());
@@ -3555,6 +3577,11 @@ async function startServer(): Promise<void> {
         district: school.district || undefined,
         logo_url: school.logo_url || null,
         logo_updated_at: school.logo_updated_at || null,
+        background_url: school.background_url || null,
+        theme_primary: normalizeSchoolHexColor(school.theme_primary) || null,
+        theme_secondary: normalizeSchoolHexColor(school.theme_secondary) || null,
+        theme_accent: normalizeSchoolHexColor(school.theme_accent) || null,
+        updated_at: school.updated_at || school.logo_updated_at || null,
       },
     });
   });
@@ -3570,9 +3597,13 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'School not found.' });
       return;
     }
-    const ver = encodeURIComponent(school.logo_updated_at || school.logo_url || '1');
+    const ver = encodeURIComponent(school.updated_at || school.logo_updated_at || school.logo_url || '1');
     const shortName = makeSchoolShortName(school.name);
     const startUrl = `/s/${school.id}`;
+    const themeColor =
+      normalizeSchoolHexColor(school.theme_secondary) ||
+      normalizeSchoolHexColor(school.theme_primary) ||
+      '#0D9488';
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
     res.json({
@@ -3580,7 +3611,7 @@ async function startServer(): Promise<void> {
       name: school.name,
       short_name: shortName,
       description: `${school.name} — Dedicated School & Classroom Application`,
-      theme_color: '#0D9488',
+      theme_color: themeColor,
       background_color: '#F8FAFC',
       display: 'standalone',
       orientation: 'any',
@@ -3668,9 +3699,11 @@ async function startServer(): Promise<void> {
       return;
     }
     const rawLogo = req.body?.logo_url;
+    const nowIso = new Date().toISOString();
     if (rawLogo === null || rawLogo === '') {
       school.logo_url = null;
-      school.logo_updated_at = new Date().toISOString();
+      school.logo_updated_at = nowIso;
+      school.updated_at = nowIso;
       clearSchoolIconCache(school.id);
       saveDb();
       broadcastEvent('schools:updated', { school });
@@ -3682,8 +3715,62 @@ async function startServer(): Promise<void> {
       return;
     }
     school.logo_url = rawLogo.trim();
-    school.logo_updated_at = new Date().toISOString();
+    school.logo_updated_at = nowIso;
+    school.updated_at = nowIso;
     clearSchoolIconCache(school.id);
+    saveDb();
+    broadcastEvent('schools:updated', { school });
+    res.json({ school });
+  });
+
+  app.patch('/api/schools/:id/appearance', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const school = db.schools.find((s) => s.id === req.params.id);
+    if (!school) {
+      res.status(404).json({ error: 'School not found.' });
+      return;
+    }
+
+    const body = req.body || {};
+
+    if ('background_url' in body) {
+      if (body.background_url === null || body.background_url === '') {
+        school.background_url = null;
+      } else {
+        const cleanBg = sanitizeSchoolBackgroundUrl(body.background_url);
+        if (!cleanBg) {
+          res.status(400).json({
+            error: 'Background image must be an uploaded PNG, JPG, or WEBP image.',
+          });
+          return;
+        }
+        school.background_url = cleanBg;
+      }
+    }
+
+    for (const colorField of ['theme_primary', 'theme_secondary', 'theme_accent'] as const) {
+      if (colorField in body) {
+        const raw = body[colorField];
+        if (raw === null || raw === '') {
+          school[colorField] = null;
+        } else {
+          const hex = normalizeSchoolHexColor(raw);
+          if (!hex) {
+            res.status(400).json({
+              error: `Invalid hex color for ${colorField}. Expected #RRGGBB format.`,
+            });
+            return;
+          }
+          school[colorField] = hex;
+        }
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    school.updated_at = nowIso;
+    if (!school.logo_updated_at) {
+      school.logo_updated_at = nowIso;
+    }
     saveDb();
     broadcastEvent('schools:updated', { school });
     res.json({ school });
@@ -4322,8 +4409,14 @@ async function startServer(): Promise<void> {
       child_ids: childIds,
       score: 0,
       questions_solved: 0,
-      trial_ends_at: role === 'teacher' ? new Date(Date.now() + 30 * 86400000).toISOString() : null,
-      subscription_waived: role === 'admin' || role === 'owner',
+      trial_ends_at:
+        role === 'teacher' && actor.role === 'teacher' && !actor.subscription_waived
+          ? new Date(Date.now() + 30 * 86400000).toISOString()
+          : null,
+      subscription_waived:
+        role === 'admin' ||
+        role === 'owner' ||
+        (role === 'teacher' && (actor.role === 'owner' || actor.role === 'admin' || Boolean(actor.subscription_waived))),
       created_at: new Date().toISOString(),
     };
     db.users.push(created);
@@ -10476,7 +10569,7 @@ async function startServer(): Promise<void> {
     res.json({ is_correct: isCorrect });
   });
 
-  // --- CERTIFICATES (YEAR-GROUP TOP-3 WITH SHARED TIES) ---
+  // --- CERTIFICATES (YEAR-GROUP TOP-3 WITH SHARED TIES & CUSTOM AWARDS) ---
   function getCertificateSchoolId(c: { school_id?: string | null; student_id: string; school_name: string }): string | null {
     if (c.school_id) return c.school_id;
     const db = getDb();
@@ -10484,6 +10577,63 @@ async function startServer(): Promise<void> {
     if (st?.school_id) return st.school_id;
     const sch = db.schools.find((s) => s.name === c.school_name);
     return sch?.id ?? null;
+  }
+
+  function computeStudentRankInScope(student: StoredUser, allUsers: StoredUser[]): number {
+    const yg = (resolveUserYearGroup(student) || '').trim().toLowerCase();
+    const sameSchoolStudents = allUsers.filter(
+      (u) => u.role === 'student' && isSameSchool(student.school_id, u.school_id),
+    );
+    const sameYearGroup = yg
+      ? sameSchoolStudents.filter((u) => (resolveUserYearGroup(u) || '').trim().toLowerCase() === yg)
+      : sameSchoolStudents;
+    const pool = sameYearGroup.length > 0 ? sameYearGroup : sameSchoolStudents;
+    if (pool.length === 0) return 1;
+    const sorted = [...pool].sort(
+      (a, b) => (b.score || 0) - (a.score || 0) || (b.questions_solved || 0) - (a.questions_solved || 0),
+    );
+    let place = 0;
+    let prevScore: number | undefined;
+    let prevSolved: number | undefined;
+    for (const st of sorted) {
+      if (st.score !== prevScore || st.questions_solved !== prevSolved) {
+        place += 1;
+        prevScore = st.score;
+        prevSolved = st.questions_solved;
+      }
+      if (st.id === student.id) return place;
+    }
+    return 1;
+  }
+
+  function enrichCertificateRecord(
+    c: StoredDatabase['certificates'][number],
+    db: StoredDatabase,
+  ) {
+    const student = db.users.find((u) => u.id === c.student_id);
+    const school =
+      db.schools.find((s) => s.id === (c.school_id ?? student?.school_id)) ||
+      db.schools.find((s) => s.name === c.school_name) ||
+      null;
+    const resolvedRank =
+      typeof c.rank === 'number' && c.rank > 0
+        ? c.rank
+        : student
+          ? computeStudentRankInScope(student, db.users)
+          : 1;
+    return {
+      ...c,
+      school_id: c.school_id ?? student?.school_id ?? school?.id ?? null,
+      school_name: school?.name || c.school_name || student?.school_name || 'Campfire',
+      year_group: c.year_group || (student ? resolveUserYearGroup(student) : null),
+      score: c.score ?? student?.score ?? 0,
+      rank: resolvedRank,
+      school_logo_url: school?.logo_url ?? null,
+      school_background_url: school?.background_url ?? null,
+      school_theme_primary: normalizeSchoolHexColor(school?.theme_primary) ?? null,
+      school_theme_secondary: normalizeSchoolHexColor(school?.theme_secondary) ?? null,
+      school_theme_accent: normalizeSchoolHexColor(school?.theme_accent) ?? null,
+    };
   }
 
   app.get('/api/certificates', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -10511,19 +10661,7 @@ async function startServer(): Promise<void> {
         return true;
       });
     }
-    const enriched = list.map((c) => {
-      const student = db.users.find((u) => u.id === c.student_id);
-      const school =
-        db.schools.find((s) => s.id === (c.school_id ?? student?.school_id)) ||
-        db.schools.find((s) => s.name === c.school_name);
-      return {
-        ...c,
-        school_id: c.school_id ?? student?.school_id ?? school?.id ?? null,
-        year_group: c.year_group || (student ? resolveUserYearGroup(student) : null),
-        score: c.score ?? student?.score ?? 0,
-        school_logo_url: school?.logo_url ?? null,
-      };
-    });
+    const enriched = list.map((c) => enrichCertificateRecord(c, db));
     res.json({ certificates: enriched });
   });
 
@@ -10579,6 +10717,7 @@ async function startServer(): Promise<void> {
           (c) => c.certificate_type !== 'custom' && c.week_start === weekStart && c.student_id === st.id,
         );
         if (!exists) {
+          const sch = db.schools.find((s) => s.id === (st.school_id ?? bucket.schoolId));
           db.certificates.unshift({
             id: `cert-${crypto.randomUUID()}`,
             certificate_type: 'weekly',
@@ -10587,7 +10726,7 @@ async function startServer(): Promise<void> {
             student_id: st.id,
             student_name: st.full_name,
             school_id: st.school_id ?? bucket.schoolId ?? null,
-            school_name: st.school_name || 'Campfire',
+            school_name: sch?.name || st.school_name || 'Campfire',
             year_group: bucket.ygName,
             rank,
             score: st.score || 0,
@@ -10607,7 +10746,7 @@ async function startServer(): Promise<void> {
           ? db.certificates.filter((c) => isSameSchool(activeOwnerSchoolId, getCertificateSchoolId(c)))
           : db.certificates
         : db.certificates.filter((c) => isSameSchool(actor.school_id, getCertificateSchoolId(c)));
-    res.json({ created, certificates: visibleAfter });
+    res.json({ created, certificates: visibleAfter.map((c) => enrichCertificateRecord(c, db)) });
   });
 
   app.post('/api/certificates/issue', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -10629,6 +10768,11 @@ async function startServer(): Promise<void> {
     const awardDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.award_date || ''))
       ? String(req.body.award_date)
       : new Date().toISOString().slice(0, 10);
+    const parsedExplicitRank = Number(req.body?.rank);
+    const explicitRank =
+      Number.isInteger(parsedExplicitRank) && parsedExplicitRank >= 1 && parsedExplicitRank <= 999
+        ? parsedExplicitRank
+        : null;
 
     const createdCerts = [];
     const nowIso = new Date().toISOString();
@@ -10643,6 +10787,8 @@ async function startServer(): Promise<void> {
         res.status(403).json({ error: `You do not have access to issue a certificate to ${student.full_name}.` });
         return;
       }
+      const studentSchool = db.schools.find((s) => s.id === (student.school_id ?? actor.school_id));
+      const assignedRank = explicitRank ?? computeStudentRankInScope(student, db.users);
       const cert = {
         id: `cert-${crypto.randomUUID()}`,
         certificate_type: 'custom' as const,
@@ -10655,15 +10801,15 @@ async function startServer(): Promise<void> {
         student_id: student.id,
         student_name: student.full_name,
         school_id: student.school_id ?? actor.school_id ?? null,
-        school_name: student.school_name || 'Campfire',
+        school_name: studentSchool?.name || student.school_name || 'Campfire',
         year_group: resolveUserYearGroup(student),
-        rank: 0,
+        rank: assignedRank,
         score: student.score || 0,
         questions_solved: student.questions_solved || 0,
         generated_at: nowIso,
       };
       db.certificates.unshift(cert);
-      createdCerts.push(cert);
+      createdCerts.push(enrichCertificateRecord(cert, db));
     }
 
     saveDb();
@@ -12057,13 +12203,22 @@ async function startServer(): Promise<void> {
     const safeId = escapeHtmlAttr(school.id);
     const safeTitle = escapeHtmlAttr(school.name);
     const safeShort = escapeHtmlAttr(makeSchoolShortName(school.name));
-    const ver = encodeURIComponent(school.logo_updated_at || school.logo_url || '1');
+    const ver = encodeURIComponent(school.updated_at || school.logo_updated_at || school.logo_url || '1');
     const manifestHref = `/api/schools/${safeId}/manifest.webmanifest?v=${ver}`;
     const touchHref = `/api/schools/${safeId}/pwa-icon/180.png?v=${ver}`;
     const icon192Href = `/api/schools/${safeId}/pwa-icon/192.png?v=${ver}`;
+    const themeColor = escapeHtmlAttr(
+      normalizeSchoolHexColor(school.theme_secondary) ||
+        normalizeSchoolHexColor(school.theme_primary) ||
+        '#0D9488',
+    );
 
     let out = html
       .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+      .replace(
+        /<meta\s+name="theme-color"\s+content="[^"]*"\s*\/?>/i,
+        `<meta name="theme-color" content="${themeColor}" />`,
+      )
       .replace(
         /<meta\s+name="apple-mobile-web-app-title"\s+content="[^"]*"\s*\/?>/i,
         `<meta name="apple-mobile-web-app-title" content="${safeShort}" />`,

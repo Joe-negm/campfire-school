@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import * as XLSX from 'xlsx';
+import { resolveSafeUploadImageUrl, resolveSchoolTheme } from './schoolPwa';
 import type { UserProfile, WeeklyCertificate } from '../types';
 
 export interface RankedStudent extends UserProfile {
@@ -43,6 +44,20 @@ export function placeWord(n: number): string {
   return `${n}${suf[(v - 20) % 10] || suf[v] || suf[0]}`;
 }
 
+export function formatRankPlaceLabel(rank: number, lang: 'en' | 'ar' = 'en', tied = false): string {
+  const safeRank = rank > 0 ? Math.floor(rank) : 1;
+  if (lang === 'ar') {
+    const ordinals: Record<number, string> = {
+      1: 'المركز الأول',
+      2: 'المركز الثاني',
+      3: 'المركز الثالث',
+    };
+    const base = ordinals[safeRank] || `المركز ${safeRank}`;
+    return tied ? `${base} (مشترك) · #${safeRank}` : `${base} · #${safeRank}`;
+  }
+  return `${tied ? 'Shared ' : ''}#${safeRank} · ${placeWord(safeRank)} Place`;
+}
+
 export interface DrawCertificateOptions {
   lang?: 'en' | 'ar';
   platformUrl?: string;
@@ -74,14 +89,14 @@ async function loadImageElementSafe(url: string): Promise<HTMLImageElement | nul
   }
 }
 
-async function loadQrCodeElement(url: string): Promise<HTMLImageElement | null> {
+async function loadQrCodeElement(url: string, darkColor = '#0F2942'): Promise<HTMLImageElement | null> {
   try {
     const dataUrl = await QRCode.toDataURL(url, {
       width: 340,
       margin: 1,
       errorCorrectionLevel: 'M',
       color: {
-        dark: '#0F2942',
+        dark: darkColor,
         light: '#FFFFFF',
       },
     });
@@ -183,20 +198,31 @@ export async function drawCertificatePDF(
 ): Promise<void> {
   const W = 2339; // 200 DPI A4 Landscape width
   const H = 1654; // 200 DPI A4 Landscape height
-  const isCustom = cert.certificate_type === 'custom' || cert.rank <= 0;
+  const isCustom = cert.certificate_type === 'custom';
+  const effectiveRank = typeof cert.rank === 'number' && cert.rank > 0 ? Math.floor(cert.rank) : 1;
   const tied =
     !isCustom &&
     allCerts.some(
       (x) =>
         x.id !== cert.id &&
         x.week_start === cert.week_start &&
-        x.rank === cert.rank &&
+        x.rank === effectiveRank &&
         (x.year_group || '') === (cert.year_group || ''),
     );
 
+  const theme = resolveSchoolTheme({
+    theme_primary: cert.school_theme_primary,
+    theme_secondary: cert.school_theme_secondary,
+    theme_accent: cert.school_theme_accent,
+  });
+  const schoolBgUrl = resolveSafeUploadImageUrl(cert.school_background_url);
+
   const lang: 'en' | 'ar' =
     options.lang ||
-    (containsArabicText(cert.student_name) || containsArabicText(cert.title) || containsArabicText(cert.reason)
+    (containsArabicText(cert.student_name) ||
+    containsArabicText(cert.title) ||
+    containsArabicText(cert.reason) ||
+    containsArabicText(cert.school_name)
       ? 'ar'
       : 'en');
   const platformUrl =
@@ -212,10 +238,11 @@ export async function drawCertificatePDF(
     }
   }
 
-  const [platformLogo, schoolLogo, qrImg] = await Promise.all([
+  const [platformLogo, schoolLogo, schoolBgImg, qrImg] = await Promise.all([
     loadImageElementSafe('/icon.svg').then((img) => img || loadImageElementSafe('/pwa-192x192.png')),
     cert.school_logo_url ? loadImageElementSafe(cert.school_logo_url) : Promise.resolve(null),
-    loadQrCodeElement(platformUrl),
+    schoolBgUrl ? loadImageElementSafe(schoolBgUrl) : Promise.resolve(null),
+    loadQrCodeElement(platformUrl, theme.primary),
   ]);
 
   const canvas = document.createElement('canvas');
@@ -230,10 +257,10 @@ export async function drawCertificatePDF(
   const sansFont = "'Plus Jakarta Sans', 'Cairo', 'Noto Sans Arabic', system-ui, sans-serif";
   const monoFont = "'JetBrains Mono', ui-monospace, monospace";
 
-  // 1. Soft Campfire paper & subtle math-grid background
+  // 1. Soft themed outer margin & subtle grid
   ctx.fillStyle = '#F8FAFC';
   ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = 'rgba(29, 78, 216, 0.035)';
+  ctx.strokeStyle = `${theme.primary}0B`;
   ctx.lineWidth = 1.5;
   for (let gx = 0; gx <= W; gx += 40) {
     ctx.beginPath();
@@ -248,137 +275,178 @@ export async function drawCertificatePDF(
     ctx.stroke();
   }
 
-  // White inner certificate sheet
+  // White inner certificate sheet (with optional translucent school background image)
   ctx.fillStyle = '#FFFFFF';
   drawRoundedRect(ctx, 38, 38, W - 76, H - 76, 28);
   ctx.fill();
 
-  // Outer Navy frame + Inner Amber Gold border
-  ctx.strokeStyle = '#0F2942';
+  if (schoolBgImg) {
+    ctx.save();
+    drawRoundedRect(ctx, 38, 38, W - 76, H - 76, 28);
+    ctx.clip();
+    ctx.globalAlpha = 0.13;
+    const scale = Math.max((W - 76) / schoolBgImg.width, (H - 76) / schoolBgImg.height);
+    const dw = schoolBgImg.width * scale;
+    const dh = schoolBgImg.height * scale;
+    ctx.drawImage(schoolBgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.fillRect(38, 38, W - 76, H - 76);
+    ctx.restore();
+  }
+
+  // Outer Primary frame + Inner Accent border
+  ctx.strokeStyle = theme.primary;
   ctx.lineWidth = 16;
   drawRoundedRect(ctx, 38, 38, W - 76, H - 76, 28);
   ctx.stroke();
 
-  ctx.strokeStyle = '#F59E0B';
+  ctx.strokeStyle = theme.accent;
   ctx.lineWidth = 4;
   drawRoundedRect(ctx, 60, 60, W - 120, H - 120, 20);
   ctx.stroke();
 
-  // 2. Top Theme Banner (Campfire Navy -> Teal gradient + Amber stripe)
+  // 2. Top School App Theme Banner
   const bannerX = 82;
   const bannerY = 82;
   const bannerW = W - 164;
-  const bannerH = 196;
+  const bannerH = 204;
   ctx.save();
   drawRoundedRect(ctx, bannerX, bannerY, bannerW, bannerH, 16);
   ctx.clip();
   const headerGrad = ctx.createLinearGradient(bannerX, bannerY, bannerX + bannerW, bannerY + bannerH);
-  headerGrad.addColorStop(0, '#0F2942');
-  headerGrad.addColorStop(0.55, '#0F5257');
-  headerGrad.addColorStop(1, '#0D9488');
+  headerGrad.addColorStop(0, theme.primary);
+  headerGrad.addColorStop(1, theme.secondary);
   ctx.fillStyle = headerGrad;
   ctx.fillRect(bannerX, bannerY, bannerW, bannerH);
 
+  if (schoolBgImg) {
+    ctx.globalAlpha = 0.18;
+    const scale = Math.max(bannerW / schoolBgImg.width, bannerH / schoolBgImg.height);
+    const dw = schoolBgImg.width * scale;
+    const dh = schoolBgImg.height * scale;
+    ctx.drawImage(schoolBgImg, bannerX + (bannerW - dw) / 2, bannerY + (bannerH - dh) / 2, dw, dh);
+    ctx.globalAlpha = 1;
+  }
+
   // Subtle decorative glow circle on banner
   const glow = ctx.createRadialGradient(W / 2, bannerY + bannerH / 2, 20, W / 2, bannerY + bannerH / 2, 520);
-  glow.addColorStop(0, 'rgba(245, 158, 11, 0.18)');
-  glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+  glow.addColorStop(0, `${theme.accent}33`);
+  glow.addColorStop(1, `${theme.accent}00`);
   ctx.fillStyle = glow;
   ctx.fillRect(bannerX, bannerY, bannerW, bannerH);
 
-  // Bottom amber accent bar on banner
-  ctx.fillStyle = '#F59E0B';
-  ctx.fillRect(bannerX, bannerY + bannerH - 8, bannerW, 8);
+  // Bottom accent bar on banner
+  ctx.fillStyle = theme.accent;
+  ctx.fillRect(bannerX, bannerY + bannerH - 10, bannerW, 10);
   ctx.restore();
 
-  // Left: Campfire Platform Logo (/icon.svg)
-  if (platformLogo) {
-    const lSize = 128;
-    const lx = bannerX + 42;
-    const ly = bannerY + 30;
-    ctx.save();
-    drawRoundedRect(ctx, lx, ly, lSize, lSize, 26);
-    ctx.clip();
-    ctx.drawImage(platformLogo, lx, ly, lSize, lSize);
-    ctx.restore();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-    ctx.lineWidth = 3;
-    drawRoundedRect(ctx, lx, ly, lSize, lSize, 26);
-    ctx.stroke();
-  }
-
-  // Right: School Logo badge OR Campfire Gold Crest
-  const rightLogoSize = 124;
-  const rx = bannerX + bannerW - rightLogoSize - 42;
-  const ry = bannerY + 32;
-  if (schoolLogo) {
+  // Left: Prominent School Logo (fallback to Platform Logo if school has no custom logo)
+  const leftLogoSize = 132;
+  const lx = bannerX + 42;
+  const ly = bannerY + 32;
+  const primaryBannerLogo = schoolLogo || platformLogo;
+  if (primaryBannerLogo) {
     ctx.save();
     ctx.fillStyle = '#FFFFFF';
-    drawRoundedRect(ctx, rx, ry, rightLogoSize, rightLogoSize, 22);
+    drawRoundedRect(ctx, lx, ly, leftLogoSize, leftLogoSize, 26);
     ctx.fill();
     ctx.clip();
-    ctx.drawImage(schoolLogo, rx + 10, ry + 10, rightLogoSize - 20, rightLogoSize - 20);
+    const pad = schoolLogo ? 10 : 6;
+    ctx.drawImage(primaryBannerLogo, lx + pad, ly + pad, leftLogoSize - pad * 2, leftLogoSize - pad * 2);
     ctx.restore();
-  } else {
-    // Symmetric Campfire Honor Crest on right
-    ctx.save();
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.2)';
-    drawRoundedRect(ctx, rx, ry, rightLogoSize, rightLogoSize, 24);
-    ctx.fill();
-    ctx.strokeStyle = '#FDE047';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = 3.5;
+    drawRoundedRect(ctx, lx, ly, leftLogoSize, leftLogoSize, 26);
     ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#FEF08A';
-    ctx.font = `800 ${isCustom ? 36 : 44}px ${displayFont}`;
-    ctx.fillText(isCustom ? '★' : `#${cert.rank}`, rx + rightLogoSize / 2, ry + rightLogoSize / 2 + 2);
-    ctx.restore();
   }
 
-  // Banner Center Title (Brand + School Name)
-  const bannerCenterMaxW = bannerW - 440;
+  // Right: Official Place / Rank Crest (#1, #2, ...)
+  const crestSize = 132;
+  const rx = bannerX + bannerW - crestSize - 42;
+  const ry = bannerY + 32;
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  drawRoundedRect(ctx, rx, ry, crestSize, crestSize, 24);
+  ctx.fill();
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FEF08A';
+  ctx.font = `800 44px ${displayFont}`;
+  ctx.fillText(`#${effectiveRank}`, rx + crestSize / 2, ry + crestSize / 2 - 12);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `700 18px ${sansFont}`;
+  ctx.fillText(lang === 'ar' ? 'المركز' : 'PLACE', rx + crestSize / 2, ry + crestSize / 2 + 30);
+  ctx.restore();
+
+  // Banner Center Title (School Name prominent + Official School App subtitle)
+  const bannerCenterMaxW = bannerW - 460;
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.direction = 'ltr';
-  ctx.fillStyle = '#FDE047';
-  ctx.font = `800 26px ${displayFont}`;
-  ctx.fillText('CAMPFIRE LEARNING ARENA', W / 2, bannerY + 76);
-
-  const schoolLabel = (cert.school_name || 'Campfire School Portal').toUpperCase();
+  const schoolLabel = (cert.school_name || 'Campfire School Portal').trim();
   ctx.direction = containsArabicText(schoolLabel) ? 'rtl' : 'ltr';
-  const schoolFit = fitCenteredText(ctx, schoolLabel, bannerCenterMaxW, 800, 38, 22, displayFont);
+  const schoolFit = fitCenteredText(ctx, schoolLabel, bannerCenterMaxW, 800, 44, 24, displayFont);
   ctx.font = schoolFit.font;
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillText(schoolFit.text, W / 2, bannerY + 132);
+  ctx.fillText(schoolFit.text, W / 2, bannerY + 96);
+
+  ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
+  ctx.fillStyle = '#FEF08A';
+  ctx.font = `700 22px ${sansFont}`;
+  ctx.fillText(
+    lang === 'ar' ? 'تطبيق المدرسة الرسمي · شهادة تميّز وتفوق' : 'OFFICIAL SCHOOL APP · CERTIFICATE OF EXCELLENCE',
+    W / 2,
+    bannerY + 146,
+  );
   ctx.restore();
 
-  // 3. Certificate Title & Year Group Badge
-  let cursorY = 368;
-  if (cert.year_group) {
-    const ygText = cert.year_group.trim();
-    ctx.save();
-    ctx.font = `700 24px ${sansFont}`;
-    const ygWidth = Math.min(720, Math.max(260, ctx.measureText(ygText).width + 72));
-    const ygX = W / 2 - ygWidth / 2;
-    ctx.fillStyle = '#F0FDFA';
-    drawRoundedRect(ctx, ygX, cursorY - 38, ygWidth, 54, 14);
+  // 3. Year Group & Student Place Ribbon Badges
+  let cursorY = 362;
+  const placeBadgeText = formatRankPlaceLabel(effectiveRank, lang, tied);
+  const ygText = cert.year_group ? cert.year_group.trim() : '';
+
+  ctx.save();
+  ctx.font = `800 25px ${sansFont}`;
+  const placePillW = Math.min(540, Math.max(260, ctx.measureText(placeBadgeText).width + 72));
+  const ygPillW = ygText ? Math.min(540, Math.max(220, ctx.measureText(ygText).width + 64)) : 0;
+  const gap = ygText ? 24 : 0;
+  const totalRowW = placePillW + ygPillW + gap;
+  let pillX = W / 2 - totalRowW / 2;
+
+  // Draw Place / Rank Badge
+  ctx.fillStyle = `${theme.accent}26`;
+  drawRoundedRect(ctx, pillX, cursorY - 38, placePillW, 56, 14);
+  ctx.fill();
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.direction = containsArabicText(placeBadgeText) ? 'rtl' : 'ltr';
+  ctx.fillStyle = theme.primary;
+  ctx.fillText(placeBadgeText, pillX + placePillW / 2, cursorY - 9);
+
+  // Draw Year Group Badge beside it if available
+  if (ygText) {
+    pillX += placePillW + gap;
+    ctx.fillStyle = `${theme.secondary}18`;
+    drawRoundedRect(ctx, pillX, cursorY - 38, ygPillW, 56, 14);
     ctx.fill();
-    ctx.strokeStyle = '#5EEAD4';
+    ctx.strokeStyle = theme.secondary;
     ctx.lineWidth = 2.5;
     ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
     ctx.direction = containsArabicText(ygText) ? 'rtl' : 'ltr';
-    ctx.fillStyle = '#0F5257';
-    ctx.fillText(ygText, W / 2, cursorY - 10);
-    ctx.restore();
-    cursorY += 86;
-  } else {
-    cursorY += 20;
+    ctx.fillStyle = theme.primary;
+    ctx.font = `700 24px ${sansFont}`;
+    ctx.fillText(ygText, pillX + ygPillW / 2, cursorY - 9);
   }
+  ctx.restore();
+
+  cursorY += 92;
 
   const certHeading = isCustom
     ? cert.title || (lang === 'ar' ? 'شهادة تقدير وتفوق' : 'Certificate of Achievement')
@@ -392,15 +460,15 @@ export async function drawCertificatePDF(
   ctx.direction = containsArabicText(certHeading) ? 'rtl' : 'ltr';
   const titleFit = fitCenteredText(ctx, certHeading, W - 320, 800, 68, 36, displayFont);
   ctx.font = titleFit.font;
-  ctx.fillStyle = '#0F2942';
+  ctx.fillStyle = theme.primary;
   ctx.fillText(titleFit.text, W / 2, cursorY);
   ctx.restore();
 
-  cursorY += 74;
+  cursorY += 72;
   ctx.save();
   ctx.textAlign = 'center';
   ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
-  ctx.fillStyle = '#64748B';
+  ctx.fillStyle = '#475569';
   ctx.font = `600 27px ${sansFont}`;
   ctx.fillText(
     lang === 'ar' ? 'تُمنح هذه الشهادة بكل فخر واعتزاز إلى الطالب / الطالبة' : 'THIS CERTIFICATE IS PROUDLY PRESENTED TO',
@@ -409,27 +477,27 @@ export async function drawCertificatePDF(
   );
   ctx.restore();
 
-  // 4. Student Name (prominent + amber underline accent)
+  // 4. Student Name (prominent in school secondary theme + accent underline)
   cursorY += 108;
   ctx.save();
   ctx.textAlign = 'center';
   ctx.direction = containsArabicText(cert.student_name) ? 'rtl' : 'ltr';
   const nameFit = fitCenteredText(ctx, cert.student_name, W - 320, 800, 82, 42, displayFont);
   ctx.font = nameFit.font;
-  ctx.fillStyle = '#0D9488';
+  ctx.fillStyle = theme.secondary;
   ctx.fillText(nameFit.text, W / 2, cursorY);
 
   const nameLineW = Math.min(920, Math.max(420, ctx.measureText(nameFit.text).width + 80));
-  ctx.strokeStyle = '#F59E0B';
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 4.5;
   ctx.beginPath();
   ctx.moveTo(W / 2 - nameLineW / 2, cursorY + 24);
   ctx.lineTo(W / 2 + nameLineW / 2, cursorY + 24);
   ctx.stroke();
   ctx.restore();
 
-  // 5. Reason / Achievement Details
-  cursorY += 96;
+  // 5. Achievement Reason & Rank Standing
+  cursorY += 94;
   ctx.save();
   ctx.textAlign = 'center';
   if (isCustom) {
@@ -439,17 +507,26 @@ export async function drawCertificatePDF(
         ? 'تقديراً للالتزام والاجتهاد والتقدم الأكاديمي المتميز.'
         : 'For outstanding dedication, effort, and academic progress.');
     ctx.direction = containsArabicText(reasonText) ? 'rtl' : 'ltr';
-    ctx.font = `600 32px ${sansFont}`;
+    ctx.font = `600 31px ${sansFont}`;
     ctx.fillStyle = '#1E293B';
-    const lines = wrapCenteredLines(ctx, reasonText, W - 440, 3);
+    const lines = wrapCenteredLines(ctx, reasonText, W - 440, 2);
     lines.forEach((line, idx) => {
-      ctx.fillText(line, W / 2, cursorY + idx * 46);
+      ctx.fillText(line, W / 2, cursorY + idx * 44);
     });
+
+    const standingPhrase =
+      lang === 'ar'
+        ? `${formatRankPlaceLabel(effectiveRank, 'ar', tied)} · ${cert.questions_solved} أسئلة محلولة${typeof cert.score === 'number' ? ` · ${cert.score} نقطة` : ''}`
+        : `${formatRankPlaceLabel(effectiveRank, 'en', tied)}  ·  ${cert.questions_solved} solved${typeof cert.score === 'number' ? `  ·  ${cert.score} pts` : ''}`;
+    ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
+    ctx.font = `800 30px ${displayFont}`;
+    ctx.fillStyle = theme.primary;
+    ctx.fillText(standingPhrase, W / 2, cursorY + Math.max(1, lines.length) * 44 + 26);
   } else {
     const rankPhrase =
       lang === 'ar'
-        ? `لحصوله على المركز ${tied ? 'المشترك ' : ''}رقم #${cert.rank} في التحدي الأسبوعي${cert.year_group ? ` (${cert.year_group})` : ''}`
-        : `For earning ${tied ? 'shared ' : ''}${placeWord(cert.rank)} place in the weekly challenge${cert.year_group ? ` (${cert.year_group})` : ''}`;
+        ? `لحصوله على ${formatRankPlaceLabel(effectiveRank, 'ar', tied)} في التحدي الأسبوعي${cert.year_group ? ` (${cert.year_group})` : ''}`
+        : `For earning ${tied ? 'shared ' : ''}${placeWord(effectiveRank)} place (#${effectiveRank}) in the weekly challenge${cert.year_group ? ` (${cert.year_group})` : ''}`;
     ctx.direction = containsArabicText(rankPhrase) ? 'rtl' : 'ltr';
     ctx.font = `600 31px ${sansFont}`;
     ctx.fillStyle = '#1E293B';
@@ -461,15 +538,15 @@ export async function drawCertificatePDF(
         : `${cert.questions_solved} questions solved${typeof cert.score === 'number' ? `  ·  ${cert.score} pts` : ''}`;
     ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
     ctx.font = `800 38px ${displayFont}`;
-    ctx.fillStyle = '#D97706';
+    ctx.fillStyle = theme.primary;
     ctx.fillText(statsPhrase, W / 2, cursorY + 62);
   }
   ctx.restore();
 
-  // 6. Bottom Ceremonial Footer: QR Code (left), Date Seal (center), Signature (right)
+  // 6. Bottom Ceremonial Footer: QR Code (left), Date & School Seal (center), Signature (right)
   const footerY = 1230;
 
-  // Bottom-Left: Platform QR Code Card
+  // Bottom-Left: School App QR Code Card
   const qrSize = 216;
   const qrX = 120;
   const qrY = footerY + 26;
@@ -477,7 +554,7 @@ export async function drawCertificatePDF(
   ctx.fillStyle = '#FFFFFF';
   drawRoundedRect(ctx, qrX, qrY, qrSize, qrSize, 18);
   ctx.fill();
-  ctx.strokeStyle = '#0D9488';
+  ctx.strokeStyle = theme.secondary;
   ctx.lineWidth = 4;
   ctx.stroke();
 
@@ -491,11 +568,11 @@ export async function drawCertificatePDF(
   const qrTextX = qrX + qrSize + 24;
   ctx.textAlign = 'left';
   ctx.direction = 'ltr';
-  ctx.fillStyle = '#0F2942';
+  ctx.fillStyle = theme.primary;
   ctx.font = `800 22px ${displayFont}`;
-  ctx.fillText(lang === 'ar' ? 'امسح الكود للدخول للمنصة' : 'Scan for Campfire Portal', qrTextX, qrY + 72);
+  ctx.fillText(lang === 'ar' ? 'امسح الكود لتطبيق المدرسة' : 'Scan for School App', qrTextX, qrY + 72);
 
-  ctx.fillStyle = '#0F766E';
+  ctx.fillStyle = theme.secondary;
   ctx.font = `600 18px ${sansFont}`;
   ctx.fillText(
     lang === 'ar' ? 'متابعة ولي الأمر والشهادات' : 'Verify & Follow Student Progress',
@@ -505,11 +582,11 @@ export async function drawCertificatePDF(
 
   const urlFit = fitCenteredText(ctx, compactUrl, 440, 600, 16, 12, monoFont);
   ctx.font = urlFit.font;
-  ctx.fillStyle = '#64748B';
+  ctx.fillStyle = '#475569';
   ctx.fillText(urlFit.text, qrTextX, qrY + 142);
   ctx.restore();
 
-  // Bottom-Center: Date & Award Period
+  // Bottom-Center: Date, School Name & Campfire badge
   ctx.save();
   ctx.textAlign = 'center';
   ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
@@ -520,19 +597,30 @@ export async function drawCertificatePDF(
     : lang === 'ar'
       ? `أسبوع ${new Date(cert.week_start).toLocaleDateString()} – ${new Date(cert.week_end).toLocaleDateString()}`
       : `Week of ${new Date(cert.week_start).toLocaleDateString()} – ${new Date(cert.week_end).toLocaleDateString()}`;
-  ctx.fillStyle = '#475569';
+  ctx.fillStyle = '#334155';
   ctx.font = `700 22px ${sansFont}`;
-  ctx.fillText(dateLabel, W / 2 + 80, qrY + 136);
-  ctx.fillStyle = '#0D9488';
-  ctx.font = `600 18px ${sansFont}`;
-  ctx.fillText('CAMPFIRE VERIFIED', W / 2 + 80, qrY + 172);
+  ctx.fillText(dateLabel, W / 2 + 80, qrY + 128);
+
+  ctx.fillStyle = theme.secondary;
+  ctx.font = `700 18px ${sansFont}`;
+  const verifiedFit = fitCenteredText(
+    ctx,
+    `${(cert.school_name || 'Campfire').toUpperCase()} · VERIFIED`,
+    440,
+    700,
+    18,
+    13,
+    sansFont,
+  );
+  ctx.font = verifiedFit.font;
+  ctx.fillText(verifiedFit.text, W / 2 + 80, qrY + 168);
   ctx.restore();
 
   // Bottom-Right: Signature Line & Awarded By
   const sigCenterX = W - 340;
   const sigLineY = qrY + 116;
   ctx.save();
-  ctx.strokeStyle = '#0F2942';
+  ctx.strokeStyle = theme.primary;
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.moveTo(sigCenterX - 210, sigLineY);
@@ -540,15 +628,15 @@ export async function drawCertificatePDF(
   ctx.stroke();
 
   ctx.textAlign = 'center';
-  const signerName = cert.awarded_by_name || 'Platform Owner';
+  const signerName = cert.awarded_by_name || 'School Principal / Owner';
   ctx.direction = containsArabicText(signerName) ? 'rtl' : 'ltr';
   const sigFit = fitCenteredText(ctx, signerName, 410, 700, 26, 18, displayFont);
   ctx.font = sigFit.font;
-  ctx.fillStyle = '#0F2942';
+  ctx.fillStyle = theme.primary;
   ctx.fillText(sigFit.text, sigCenterX, sigLineY + 42);
 
   ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
-  ctx.fillStyle = '#64748B';
+  ctx.fillStyle = '#475569';
   ctx.font = `600 19px ${sansFont}`;
   ctx.fillText(
     `${lang === 'ar' ? 'مُعتمد من' : 'Authorized Signature'} · ${new Date(cert.generated_at).toLocaleDateString()}`,
@@ -565,11 +653,7 @@ export async function drawCertificatePDF(
   const safe =
     cert.student_name.replace(/[^a-zA-Z0-9\u0600-\u06FF]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') ||
     'student';
-  doc.save(
-    isCustom
-      ? `certificate-${safe}-${cert.week_start}.pdf`
-      : `certificate-${safe}-rank${cert.rank}-${cert.week_start}.pdf`,
-  );
+  doc.save(`certificate-${safe}-place${effectiveRank}-${cert.week_start}.pdf`);
 }
 
 export function exportClassDashboardExcel(students: UserProfile[], schoolName?: string): void {
