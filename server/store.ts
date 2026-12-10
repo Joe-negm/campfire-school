@@ -218,8 +218,10 @@ export interface StoredDatabase {
     entry_type?: 'lesson' | 'duty';
     recurrence?: 'fixed' | 'one_time';
     one_time_date?: string | null;
+    tz_offset_min?: number;
     class_id?: string | null;
     subject_id?: string | null;
+    subject_label?: string;
     teacher_id?: string | null;
     day_of_week: DayOfWeek;
     start_time: string;

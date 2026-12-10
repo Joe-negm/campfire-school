@@ -191,6 +191,7 @@ async function generateJsonWithNvidia(
   systemInstruction: string,
   jsonSchemaInstruction: string,
   lang: 'ar' | 'en' = 'en',
+  maxTokens = 900,
 ): Promise<string> {
   const nvidiaKeys = getNvidiaKeys();
   if (nvidiaKeys.length === 0) {
@@ -219,7 +220,7 @@ async function generateJsonWithNvidia(
             model,
             temperature: 0.2,
             top_p: 0.9,
-            max_tokens: 900,
+            max_tokens: maxTokens,
             messages: [
               {
                 role: 'system',
@@ -279,6 +280,8 @@ async function generateJsonMultiProvider(opts: {
   nvidiaSchemaDescription: string;
   preferFastFlashFirst?: boolean;
   language?: 'ar' | 'en';
+  maxTokens?: number;
+  timeoutMs?: number;
 }): Promise<string> {
   const lang = opts.language || 'en';
   const geminiKeys = getGeminiKeys();
@@ -322,7 +325,7 @@ async function generateJsonMultiProvider(opts: {
               config: attemptConfig,
             }),
             new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error('AI request timed out')), attempt.timeoutMs),
+              setTimeout(() => reject(new Error('AI request timed out')), opts.timeoutMs || attempt.timeoutMs),
             ),
           ]);
           const text = (response.text ?? '{}').trim();
@@ -351,6 +354,7 @@ async function generateJsonMultiProvider(opts: {
         opts.systemInstruction,
         opts.nvidiaSchemaDescription,
         lang,
+        opts.maxTokens || 900,
       );
     } catch (nvidiaErr) {
       lastErr = nvidiaErr;
@@ -837,3 +841,155 @@ export async function checkSemanticAnswerWithAi(req: {
     return { equivalent: false, feedback: '', unavailable: true };
   }
 }
+
+export interface AiExtractedScheduleSlot {
+  day_of_week: string;
+  start_time: string;
+  end_time: string;
+  subject: string;
+  teacher?: string;
+  room?: string;
+  notes?: string;
+}
+
+export interface ScheduleExtractionRequest {
+  pdfBase64?: string;
+  tableText?: string;
+  className: string;
+  availableSubjects: Array<{ id: string; name: string }>;
+  availableTeachers: Array<{ id: string; full_name: string }>;
+  language?: 'ar' | 'en';
+}
+
+export async function extractScheduleSlotsWithAi(
+  req: ScheduleExtractionRequest,
+): Promise<AiExtractedScheduleSlot[]> {
+  const lang = resolveAiLanguage(req.language, req.className, req.tableText);
+  const subjectList = req.availableSubjects.map((s) => s.name).join(', ') || 'Mathematics, Science, English, Arabic';
+  const teacherList = req.availableTeachers.map((t) => t.full_name).join(', ') || 'None specified';
+
+  const systemInstruction = [
+    'You are a school timetable extraction assistant.',
+    'Extract EVERY class lesson slot from the provided timetable (table, grid, or PDF) in English or Arabic.',
+    'Rules:',
+    '1. day_of_week MUST be one of: Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday. Translate Arabic days (الأحد=Sunday, الإثنين/الاثنين=Monday, الثلاثاء=Tuesday, الأربعاء=Wednesday, الخميس=Thursday, الجمعة=Friday, السبت=Saturday).',
+    '2. start_time and end_time MUST be 24-hour HH:MM strings (e.g. "08:00", "13:15"). Convert 12-hour school afternoon hours (e.g. 01:00 PM or 1:00 after 12:00) to 24-hour ("13:00"). If only start_time is shown, estimate end_time as +45 minutes or up to the next period start.',
+    '3. Skip empty cells and pure Break/Recess/Lunch rows unless they are a real lesson.',
+    '4. Match subject names cleanly to the closest known school subject when clear, otherwise keep the concise subject name found in the file.',
+    '5. Extract teacher name and room/lab if mentioned inside a cell, header, or note.',
+  ].join('\n');
+
+  const prompt = [
+    `Class: ${req.className}`,
+    `Known school subjects: ${subjectList}`,
+    `Known school teachers: ${teacherList}`,
+    req.tableText ? `Timetable content:\n${req.tableText.slice(0, 14000)}` : 'Extract the complete weekly class timetable from the attached PDF.',
+  ].join('\n\n');
+
+  const geminiSchema = {
+    type: Type.OBJECT,
+    properties: {
+      slots: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            day_of_week: { type: Type.STRING },
+            start_time: { type: Type.STRING },
+            end_time: { type: Type.STRING },
+            subject: { type: Type.STRING },
+            teacher: { type: Type.STRING },
+            room: { type: Type.STRING },
+            notes: { type: Type.STRING },
+          },
+          required: ['day_of_week', 'start_time', 'end_time', 'subject'],
+        },
+      },
+    },
+    required: ['slots'],
+  };
+
+  let lastErr: unknown = null;
+
+  if (req.pdfBase64) {
+    const geminiKeys = getGeminiKeys();
+    const modelOrder = [
+      { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 32000 },
+      { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 28000 },
+    ];
+    for (let keyIdx = 0; keyIdx < geminiKeys.length; keyIdx++) {
+      const geminiTag = `gemini:${keyIdx}`;
+      if (isCoolingDown(geminiTag)) continue;
+      const ai = createGeminiClient(geminiKeys[keyIdx]);
+      for (const attempt of modelOrder) {
+        try {
+          const config: Record<string, unknown> = {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: geminiSchema,
+            ...(attempt.useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+          };
+          const response = await Promise.race([
+            ai.models.generateContent({
+              model: attempt.model,
+              contents: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: 'application/pdf',
+                      data: req.pdfBase64,
+                    },
+                  },
+                  { text: prompt },
+                ],
+              },
+              config,
+            }),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('AI PDF schedule extraction timed out')), attempt.timeoutMs),
+            ),
+          ]);
+          const parsed = safeParseAiJson<{ slots?: AiExtractedScheduleSlot[] }>(response.text ?? '{}');
+          if (Array.isArray(parsed.slots)) {
+            return parsed.slots;
+          }
+        } catch (err) {
+          lastErr = err;
+          if (isQuotaOrRateLimitError(err)) {
+            markCooldown(geminiTag, 45_000);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  if (req.tableText && req.tableText.trim().length > 0 && hasAnyAiProviderConfigured()) {
+    const rawText = await generateJsonMultiProvider({
+      prompt,
+      systemInstruction,
+      language: lang,
+      maxTokens: 3500,
+      timeoutMs: 25000,
+      geminiConfig: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: geminiSchema,
+      },
+      nvidiaSchemaDescription:
+        '{ "slots": [{ "day_of_week": "Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday", "start_time": "HH:MM", "end_time": "HH:MM", "subject": string, "teacher": string, "room": string, "notes": string }] }',
+    });
+    const parsed = safeParseAiJson<{ slots?: AiExtractedScheduleSlot[] }>(rawText);
+    return Array.isArray(parsed.slots) ? parsed.slots : [];
+  }
+
+  if (lastErr) {
+    throw formatAiError(lastErr, lang);
+  }
+  throw new Error(
+    lang === 'ar'
+      ? 'لاستيراد جدول بصيغة PDF، يرجى التأكد من ضبط مفتاح الذكاء الاصطناعي في Settings > Secrets أو استخدام ملف Excel.'
+      : 'To extract a PDF timetable automatically, configure an AI key in Settings > Secrets or upload an Excel/CSV timetable.',
+  );
+}
+

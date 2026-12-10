@@ -940,6 +940,8 @@ export default function App() {
         return (
           <ScheduleView
             currentUser={effectiveUser}
+            schools={schools}
+            activeOwnerSchool={activeOwnerSchool}
             classes={classes}
             departments={departments}
             subjects={subjects}

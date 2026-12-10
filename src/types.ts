@@ -196,6 +196,7 @@ export interface ScheduleEntry {
   class_id?: string | null;
   class_name?: string;
   subject_id?: string | null;
+  subject_label?: string;
   subject_name?: string;
   teacher_id?: string | null;
   teacher_name?: string;

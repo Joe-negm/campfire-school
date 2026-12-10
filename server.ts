@@ -15,6 +15,7 @@ import {
   hasAnyAiProviderConfigured,
 } from './server/ai.ts';
 import { deleteCloudAsset, downloadCloudAsset, uploadCloudAsset } from './server/cloudSync.ts';
+import { parseClassScheduleUpload } from './server/scheduleImport.ts';
 import {
   checkAnswerGroups,
   checkMatchAnswer,
@@ -182,6 +183,20 @@ const gameUpload = multer({
       return;
     }
     cb(new Error('Unexpected upload field.'));
+  },
+});
+
+const ALLOWED_SCHEDULE_IMPORT_EXTS = new Set(['.pdf', '.xlsx', '.xls', '.csv']);
+const scheduleFileUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 12 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (!ALLOWED_SCHEDULE_IMPORT_EXTS.has(ext)) {
+      cb(new Error('Schedule file must be a PDF (.pdf) or Excel/CSV (.xlsx, .xls, .csv) file.'));
+      return;
+    }
+    cb(null, true);
   },
 });
 
@@ -1967,10 +1982,8 @@ async function startServer(): Promise<void> {
                 ? 'Duty'
                 : 'All Classes',
             subject_name: entry.subject_id
-              ? db.subjects.find((s) => s.id === entry.subject_id)?.name || 'General'
-              : entry.entry_type === 'duty'
-                ? 'Teacher Duty'
-                : 'General',
+              ? db.subjects.find((s) => s.id === entry.subject_id)?.name || entry.subject_label || 'General'
+              : entry.subject_label || (entry.entry_type === 'duty' ? 'Teacher Duty' : 'General'),
             teacher_name: db.users.find((u) => u.id === entry.teacher_id)?.full_name || 'Teacher',
           };
           broadcastEvent(
@@ -6377,6 +6390,12 @@ async function startServer(): Promise<void> {
     const studentTeacherIds = actor.role === 'student' ? getStudentTeacherIds(actor) : null;
     const accessibleTeachers = actor.role === 'teacher' ? getAccessibleTeacherIds(actor) : null;
     const teacherClassIds = actor.role === 'teacher' ? getTeacherClassIds(actor) : null;
+    const parentChildren =
+      actor.role === 'parent'
+        ? db.users.filter(
+            (u) => u.role === 'student' && Array.isArray(actor.child_ids) && actor.child_ids.includes(u.id),
+          )
+        : [];
     const validEntries = db.schedule
       .filter((entry) => {
         if ((actor.role === 'student' || actor.role === 'parent') && entry.entry_type === 'duty') {
@@ -6386,11 +6405,23 @@ async function startServer(): Promise<void> {
           const activeSchoolId = getActiveOwnerSchoolId();
           return !activeSchoolId || isSameSchool(activeSchoolId, entry.school_id);
         }
-        if (actor.role === 'student' && studentTeacherIds) {
+        if (actor.role === 'student') {
           if (entry.school_id && !isSameSchool(actor.school_id, entry.school_id)) return false;
-          if (!entry.teacher_id || !studentTeacherIds.has(entry.teacher_id)) return false;
-          if (actor.class_id && entry.class_id !== actor.class_id) return false;
-          return true;
+          if (actor.class_id) {
+            if (entry.class_id !== actor.class_id) return false;
+            if (entry.subject_id && !isSubjectAllowedForStudent(actor, entry.subject_id)) return false;
+            return true;
+          }
+          if (entry.class_id) return false;
+          return Boolean(entry.teacher_id && studentTeacherIds?.has(entry.teacher_id));
+        }
+        if (actor.role === 'parent') {
+          return parentChildren.some((ch) => {
+            if (!ch.class_id || entry.class_id !== ch.class_id) return false;
+            if (entry.school_id && !isSameSchool(ch.school_id, entry.school_id)) return false;
+            if (entry.subject_id && !isSubjectAllowedForStudent(ch, entry.subject_id)) return false;
+            return true;
+          });
         }
         if (actor.role === 'teacher' && accessibleTeachers && teacherClassIds) {
           if (!isSameSchool(actor.school_id, entry.school_id)) return false;
@@ -6411,13 +6442,182 @@ async function startServer(): Promise<void> {
             ? 'Duty (No Class)'
             : 'All Classes',
         subject_name: entry.subject_id
-          ? db.subjects.find((s) => s.id === entry.subject_id)?.name || 'General'
-          : entry.entry_type === 'duty'
-            ? 'Duty'
-            : 'General',
+          ? db.subjects.find((s) => s.id === entry.subject_id)?.name || entry.subject_label || 'General'
+          : entry.subject_label || (entry.entry_type === 'duty' ? 'Duty' : 'General'),
         teacher_name: db.users.find((u) => u.id === entry.teacher_id)?.full_name || 'TBA',
       }));
     res.json({ schedule: validEntries });
+  });
+
+  app.post('/api/schedule/import/parse', requireAuth, requireRole('owner', 'admin'), (req: AuthedRequest, res: Response) => {
+    scheduleFileUpload.single('file')(req, res, async (err) => {
+      if (err) {
+        res.status(400).json({ error: err.message || 'Could not process uploaded schedule file.' });
+        return;
+      }
+      try {
+        const db = getDb();
+        const actor = req.authUser!;
+        if (!req.file) {
+          res.status(400).json({ error: 'Please select a PDF or Excel/CSV file.' });
+          return;
+        }
+        const classId = String(req.body?.class_id || '').trim();
+        const cls = db.classes.find((c) => c.id === classId);
+        if (!cls) {
+          res.status(404).json({ error: 'Select a valid class for this schedule.' });
+          return;
+        }
+        if (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id)) {
+          res.status(403).json({ error: 'Selected class does not belong to your school.' });
+          return;
+        }
+        const schoolTeachers = db.users
+          .filter(
+            (u) =>
+              (u.role === 'teacher' || u.role === 'admin') &&
+              (!cls.school_id || isSameSchool(cls.school_id, u.school_id)),
+          )
+          .map((u) => ({ id: u.id, full_name: u.full_name }));
+        const language = req.body?.language === 'ar' ? 'ar' : 'en';
+        const parsed = await parseClassScheduleUpload({
+          buffer: req.file.buffer,
+          originalName: req.file.originalname || 'schedule.xlsx',
+          mimeType: req.file.mimetype || '',
+          ctx: {
+            className: cls.name,
+            subjects: db.subjects.map((s) => ({ id: s.id, name: s.name })),
+            teachers: schoolTeachers,
+            language,
+          },
+        });
+        res.json({
+          class_id: cls.id,
+          class_name: cls.name,
+          source_kind: parsed.source_kind,
+          used_ai: parsed.used_ai,
+          slots: parsed.slots,
+        });
+      } catch (parseErr: any) {
+        res.status(400).json({
+          error: parseErr?.message || 'Could not extract timetable slots from this file.',
+        });
+      }
+    });
+  });
+
+  app.post('/api/schedule/import/commit', requireAuth, requireRole('owner', 'admin'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const classId = String(req.body?.class_id || '').trim();
+    const mode: 'replace' | 'append' = req.body?.mode === 'replace' ? 'replace' : 'append';
+    if (req.isAddOnlyStaffView && mode === 'replace') {
+      res.status(403).json({ error: 'Read-only inspection mode cannot replace existing class timetables.' });
+      return;
+    }
+    const cls = db.classes.find((c) => c.id === classId);
+    if (!cls) {
+      res.status(404).json({ error: 'Class not found.' });
+      return;
+    }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id)) {
+      res.status(403).json({ error: 'You can only manage schedules for your school.' });
+      return;
+    }
+    const rawSlots = Array.isArray(req.body?.slots) ? req.body.slots : [];
+    if (rawSlots.length === 0 || rawSlots.length > 150) {
+      res.status(400).json({ error: 'Provide between 1 and 150 valid timetable slots.' });
+      return;
+    }
+
+    const validSubjectIds = new Set(db.subjects.map((s) => s.id));
+    const schoolId = cls.school_id ?? resolveCreateSchoolId(actor, req.body?.school_id, cls.school_id);
+    const createdAt = new Date().toISOString();
+    const toInsert: StoredDatabase['schedule'] = [];
+
+    for (let idx = 0; idx < rawSlots.length; idx++) {
+      const s = rawSlots[idx] || {};
+      const dayOfWeek = String(s.day_of_week || '').trim() as DayOfWeek;
+      const startTime = String(s.start_time || '').trim();
+      const endTime = String(s.end_time || '').trim();
+      if (
+        !VALID_DAYS_OF_WEEK.has(dayOfWeek) ||
+        !/^\d{2}:\d{2}$/.test(startTime) ||
+        !/^\d{2}:\d{2}$/.test(endTime) ||
+        startTime >= endTime
+      ) {
+        res.status(400).json({
+          error: `Row ${idx + 1}: valid day and HH:MM start/end time (start before end) are required.`,
+        });
+        return;
+      }
+
+      const rawSubId = s.subject_id ? String(s.subject_id).trim() : null;
+      const subjectId = rawSubId && validSubjectIds.has(rawSubId) ? rawSubId : null;
+      const subjectLabel = String(s.subject_label || '').trim().slice(0, 80);
+
+      let teacherId: string | null = null;
+      if (s.teacher_id) {
+        const tId = String(s.teacher_id).trim();
+        const tUser = db.users.find(
+          (u) => u.id === tId && (u.role === 'teacher' || u.role === 'admin' || u.role === 'owner'),
+        );
+        if (!tUser) {
+          res.status(400).json({ error: `Row ${idx + 1}: selected teacher was not found.` });
+          return;
+        }
+        if (cls.school_id && tUser.role !== 'owner' && !isSameSchool(cls.school_id, tUser.school_id)) {
+          res.status(403).json({ error: `Row ${idx + 1}: teacher does not belong to this class's school.` });
+          return;
+        }
+        teacherId = tUser.id;
+      }
+
+      const room = String(s.room || '').trim().slice(0, 60);
+      const notes = String(s.notes || '').trim().slice(0, 160);
+
+      toInsert.push({
+        id: `schd-${crypto.randomUUID()}`,
+        school_id: schoolId,
+        entry_type: 'lesson',
+        recurrence: 'fixed',
+        one_time_date: null,
+        class_id: cls.id,
+        subject_id: subjectId,
+        ...(subjectLabel ? { subject_label: subjectLabel } : {}),
+        teacher_id: teacherId,
+        day_of_week: dayOfWeek,
+        start_time: startTime,
+        end_time: endTime,
+        room,
+        notes,
+        created_at: createdAt,
+      });
+    }
+
+    let replacedCount = 0;
+    if (mode === 'replace') {
+      const before = db.schedule.length;
+      db.schedule = db.schedule.filter(
+        (e) =>
+          !(
+            e.class_id === cls.id &&
+            (e.entry_type || 'lesson') === 'lesson' &&
+            (e.recurrence || 'fixed') === 'fixed'
+          ),
+      );
+      replacedCount = before - db.schedule.length;
+    }
+
+    db.schedule.push(...toInsert);
+    saveDb();
+    broadcastEvent('schedule:updated', { imported_class_id: cls.id, created_count: toInsert.length });
+    res.json({
+      ok: true,
+      class_id: cls.id,
+      created_count: toInsert.length,
+      replaced_count: replacedCount,
+    });
   });
 
   const VALID_DAYS_OF_WEEK = new Set<DayOfWeek>([
@@ -6509,7 +6709,11 @@ async function startServer(): Promise<void> {
       ? Number(req.body.tz_offset_min)
       : 0;
 
-    const entry = {
+    const subjectLabel = req.body?.subject_label
+      ? String(req.body.subject_label).trim().slice(0, 80)
+      : undefined;
+
+    const entry: StoredDatabase['schedule'][number] = {
       id: `schd-${crypto.randomUUID()}`,
       school_id: resolveCreateSchoolId(actor, req.body?.school_id, cls?.school_id),
       entry_type: entryType,
@@ -6518,6 +6722,7 @@ async function startServer(): Promise<void> {
       tz_offset_min: tzOffsetMin,
       class_id: classId,
       subject_id: entryType === 'duty' && !requestedSubjectId ? null : requestedSubjectId,
+      ...(subjectLabel ? { subject_label: subjectLabel } : {}),
       teacher_id:
         actor.role === 'teacher'
           ? req.body?.teacher_id && accessibleTeachers!.has(String(req.body.teacher_id))
@@ -6540,10 +6745,8 @@ async function startServer(): Promise<void> {
       ...entry,
       class_name: cls?.name || (entryType === 'duty' ? 'Duty (No Class)' : 'All Classes'),
       subject_name: entry.subject_id
-        ? db.subjects.find((s) => s.id === entry.subject_id)?.name || 'General'
-        : entryType === 'duty'
-          ? 'Duty'
-          : 'General',
+        ? db.subjects.find((s) => s.id === entry.subject_id)?.name || entry.subject_label || 'General'
+        : entry.subject_label || (entryType === 'duty' ? 'Duty' : 'General'),
       teacher_name: db.users.find((u) => u.id === entry.teacher_id)?.full_name || 'TBA',
     };
     broadcastEvent('schedule:updated', { entry: enriched });
@@ -6666,10 +6869,8 @@ async function startServer(): Promise<void> {
       ...item,
       class_name: cls?.name || (entryType === 'duty' ? 'Duty (No Class)' : 'All Classes'),
       subject_name: item.subject_id
-        ? db.subjects.find((s) => s.id === item.subject_id)?.name || 'General'
-        : entryType === 'duty'
-          ? 'Duty'
-          : 'General',
+        ? db.subjects.find((s) => s.id === item.subject_id)?.name || item.subject_label || 'General'
+        : item.subject_label || (entryType === 'duty' ? 'Duty' : 'General'),
       teacher_name: db.users.find((u) => u.id === item.teacher_id)?.full_name || 'TBA',
     };
     broadcastEvent('schedule:updated', { entry: enriched });
