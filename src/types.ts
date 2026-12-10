@@ -49,6 +49,7 @@ export interface School {
   name: string;
   district?: string;
   logo_url?: string | null;
+  logo_updated_at?: string | null;
   created_at: string;
 }
 

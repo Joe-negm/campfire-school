@@ -28,8 +28,10 @@ import {
 } from 'lucide-react';
 import { apiRequest, uploadFile, uploadFilesBatch } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { getSchoolPortalUrl } from '../lib/schoolPwa';
 import { generateStudentCardsPdf, type StudentLoginCardItem } from '../lib/studentCardsPdf';
 import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';
+import { SchoolPortalModal } from './SchoolPortalModal';
 import { UserAvatar } from './UserAvatar';
 import { MatchPairsEditor } from './MatchQuestionPlayer';
 import {
@@ -244,9 +246,21 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [sessionStudentPasswords, setSessionStudentPasswords] = useState<Record<string, string>>({});
   const [generatingCardsPdf, setGeneratingCardsPdf] = useState(false);
   const [cardsPdfModalOpen, setCardsPdfModalOpen] = useState(false);
-  const [cardsPdfPlatformUrl, setCardsPdfPlatformUrl] = useState(() =>
-    typeof window !== 'undefined' ? window.location.origin : '',
-  );
+  const [portalQrSchool, setPortalQrSchool] = useState<School | null>(null);
+  const resolvedScopedSchool =
+    activeOwnerSchool || schools.find((s) => s.id === currentUser.school_id) || null;
+  const [cardsPdfPlatformUrl, setCardsPdfPlatformUrl] = useState(() => {
+    const initialSchoolId = activeOwnerSchool?.id || currentUser.school_id;
+    if (initialSchoolId && typeof window !== 'undefined') {
+      return getSchoolPortalUrl(initialSchoolId);
+    }
+    return typeof window !== 'undefined' ? window.location.origin : '';
+  });
+  useEffect(() => {
+    if (resolvedScopedSchool?.id && typeof window !== 'undefined') {
+      setCardsPdfPlatformUrl(getSchoolPortalUrl(resolvedScopedSchool.id));
+    }
+  }, [resolvedScopedSchool?.id]);
   const [cardsPdfResetMissingPasswords, setCardsPdfResetMissingPasswords] = useState(false);
 
   // Set / Update student username & password modal state
@@ -2064,6 +2078,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <th className="px-3 py-2.5">Logo (PNG)</th>
                   <th className="px-3 py-2.5">School Name</th>
                   <th className="px-3 py-2.5">District</th>
+                  <th className="px-3 py-2.5">App Link &amp; QR</th>
                   <th className="px-3 py-2.5">Admins &amp; Teachers</th>
                   <th className="px-3 py-2.5">Students</th>
                   {!readOnly && <th className="px-3 py-2.5 text-right">Actions</th>}
@@ -2143,6 +2158,39 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       )}
                     </td>
                     <td className="px-3 py-3 text-xs text-slate-500">{s.district || '—'}</td>
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setPortalQrSchool(s)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-900 hover:bg-teal-100 cursor-pointer"
+                          title={`Open dedicated app link and QR code for ${s.name}`}
+                        >
+                          <QrCode className="h-3.5 w-3.5 text-teal-700" />
+                          {lang === 'ar' ? 'الرابط و QR' : 'App Link & QR'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(getSchoolPortalUrl(s.id));
+                              onNotify(
+                                lang === 'ar'
+                                  ? `تم نسخ رابط تطبيق ${s.name}`
+                                  : `Copied dedicated app link for ${s.name}`,
+                                'success',
+                              );
+                            } catch {
+                              onNotify('Could not copy link.', 'error');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          title={getSchoolPortalUrl(s.id)}
+                        >
+                          <Copy className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </td>
                     <td className="px-3 py-3 font-mono-num">
                       {users.filter((u) => u.school_id === s.id && (u.role === 'teacher' || u.role === 'admin')).length}
                     </td>
@@ -2179,6 +2227,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </table>
           </div>
         </div>
+        <SchoolPortalModal
+          school={portalQrSchool}
+          onClose={() => setPortalQrSchool(null)}
+          onNotify={onNotify}
+        />
       </div>
     );
   }
@@ -6105,6 +6158,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {resolvedScopedSchool && (
+            <button
+              type="button"
+              onClick={() => setPortalQrSchool(resolvedScopedSchool)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100 cursor-pointer"
+            >
+              <QrCode className="h-4 w-4 text-teal-700" />
+              {lang === 'ar' ? 'رابط و QR المدرسة' : 'School App Link & QR'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => exportClassDashboardExcel(classroomFilteredBase, currentUser.school_name)}
@@ -8274,6 +8337,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </form>
         </div>
       )}
+      <SchoolPortalModal
+        school={portalQrSchool}
+        onClose={() => setPortalQrSchool(null)}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

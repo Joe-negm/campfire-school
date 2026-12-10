@@ -55,9 +55,40 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//, /^\/s\//, /[?&]school=/],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
+            {
+              urlPattern: ({request, url}) =>
+                request.mode === 'navigate' && url.pathname.startsWith('/s/'),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'school-portal-pages',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 25,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/api\/schools\/[^/]+\/(?:manifest\.webmanifest|pwa-icon\/)/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'school-pwa-assets',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

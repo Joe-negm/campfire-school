@@ -14,11 +14,17 @@ import {
 } from 'lucide-react';
 import { apiRequest, setAuthToken } from '../lib/api';
 import { LanguageSwitcher, useI18n } from '../lib/i18n';
-import type { BillingSettings, PromoAllowedRole, UserProfile } from '../types';
+import {
+  getRequestedSchoolIdFromLocation,
+  getSchoolPwaIconUrl,
+} from '../lib/schoolPwa';
+import type { BillingSettings, PromoAllowedRole, School, UserProfile } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthScreenProps {
   needsOwnerSetup: boolean;
+  schools?: School[];
+  activeSchool?: School | null;
   onAuthenticated: (user: UserProfile) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
@@ -36,10 +42,15 @@ interface ValidatedPromoInfo {
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   needsOwnerSetup,
+  schools = [],
+  activeSchool = null,
   onAuthenticated,
   onNotify,
 }) => {
   const { lang, dir, t } = useI18n();
+  const urlSchoolId = getRequestedSchoolIdFromLocation();
+  const portalSchool =
+    activeSchool || (urlSchoolId ? schools.find((s) => s.id === urlSchoolId) || null : null);
   const [tab, setTab] = useState<AuthTab>('student');
   const [busy, setBusy] = useState(false);
 
@@ -367,16 +378,23 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <div className="absolute bottom-5 inset-x-6 flex items-end justify-between gap-3 text-white">
               <div className="flex items-center gap-3 min-w-0">
                 <img
-                  src="/icon.svg"
-                  alt="Campfire app icon"
-                  className="h-11 w-11 rounded-xl border border-white/25 bg-white/10 shadow-md shrink-0"
+                  src={portalSchool ? getSchoolPwaIconUrl(portalSchool, '192') : '/icon.svg'}
+                  alt={portalSchool ? `${portalSchool.name} logo` : 'Campfire app icon'}
+                  className="h-12 w-12 rounded-xl border border-white/35 bg-white object-contain p-0.5 shadow-md shrink-0"
                 />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold tracking-wide text-amber-300 truncate">
-                    {t('auth_hero_subtitle', 'Primary & Lower Secondary · Multi-Subject School Hub')}
+                    {portalSchool
+                      ? [
+                          portalSchool.district || null,
+                          lang === 'ar' ? 'بوابة وتطبيق المدرسة المخصص' : 'Dedicated School Portal App',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : t('auth_hero_subtitle', 'Primary & Lower Secondary · Multi-Subject School Hub')}
                   </p>
-                  <h1 className="mt-0.5 text-balance text-2xl font-bold tracking-tight sm:text-3xl">
-                    {t('auth_hero_title', 'Campfire')}
+                  <h1 className="mt-0.5 text-balance text-2xl font-bold tracking-tight sm:text-3xl truncate">
+                    {portalSchool ? portalSchool.name : t('auth_hero_title', 'Campfire')}
                   </h1>
                 </div>
               </div>
@@ -474,8 +492,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 text-xs text-slate-500">
-              <span>{lang === 'ar' ? 'يعمل كتطبيق على أندرويد وآيفون وماك وويندوز' : 'Installable on Android, iOS, Mac & Windows'}</span>
-              <PWAInstallButton />
+              <span>
+                {portalSchool
+                  ? lang === 'ar'
+                    ? `ثبّت تطبيق ${portalSchool.name} بشعاره الخاص على أندرويد وآيفون وماك وويندوز`
+                    : `Install ${portalSchool.name} with its school logo on Android, iOS, Mac & Windows`
+                  : lang === 'ar'
+                    ? 'يعمل كتطبيق على أندرويد وآيفون وماك وويندوز'
+                    : 'Installable on Android, iOS, Mac & Windows'}
+              </span>
+              <PWAInstallButton school={portalSchool} />
             </div>
           </div>
         </section>

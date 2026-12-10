@@ -158,7 +158,14 @@ export type DayOfWeek =
   | 'Sunday';
 
 export interface StoredDatabase {
-  schools: Array<{ id: string; name: string; district?: string; logo_url?: string | null; created_at: string }>;
+  schools: Array<{
+    id: string;
+    name: string;
+    district?: string;
+    logo_url?: string | null;
+    logo_updated_at?: string | null;
+    created_at: string;
+  }>;
   classes: Array<{
     id: string;
     name: string;

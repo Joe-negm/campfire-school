@@ -56,6 +56,10 @@ import { TasksView } from './components/TasksView';
 import { UserAvatar } from './components/UserAvatar';
 import { WeeklyPlansView } from './components/WeeklyPlansView';
 import {
+  applyDocumentSchoolBranding,
+  getRequestedSchoolIdFromLocation,
+} from './lib/schoolPwa';
+import {
   apiRequest,
   connectRealtimeSocket,
   getAuthToken,
@@ -845,12 +849,25 @@ export default function App() {
     [onlineUsers],
   );
 
+  const urlSchoolId = useMemo(() => getRequestedSchoolIdFromLocation(), []);
+
+  const urlPortalSchool = useMemo(
+    () => (urlSchoolId ? schools.find((s) => s.id === urlSchoolId) || null : null),
+    [schools, urlSchoolId],
+  );
+
   const activeSchool = useMemo(
     () =>
       activeOwnerSchool ||
       (effectiveUser?.school_id ? schools.find((s) => s.id === effectiveUser.school_id) : null),
     [activeOwnerSchool, effectiveUser, schools],
   );
+
+  const brandedPwaSchool = activeSchool || urlPortalSchool || null;
+
+  useEffect(() => {
+    applyDocumentSchoolBranding(brandedPwaSchool);
+  }, [brandedPwaSchool]);
 
   const activeNavMeta = navItems.find((n) => n.id === activeTab) || navItems[0];
   const resolvedActiveTab = activeNavMeta?.id || activeTab;
@@ -873,6 +890,8 @@ export default function App() {
       <>
         <AuthScreen
           needsOwnerSetup={needsOwnerSetup}
+          schools={schools}
+          activeSchool={urlPortalSchool}
           onAuthenticated={handleAuthenticated}
           onNotify={notify}
         />
@@ -1492,7 +1511,7 @@ export default function App() {
               </div>
             )}
             <div className="p-3 border-t border-slate-200 bg-slate-50/70">
-              <PWAInstallButton fullWidth variant="subtle" />
+              <PWAInstallButton fullWidth variant="subtle" school={brandedPwaSchool} />
             </div>
           </aside>
         </div>
@@ -1698,7 +1717,7 @@ export default function App() {
               </button>
             )}
 
-            <PWAInstallButton compactOnMobile />
+            <PWAInstallButton compactOnMobile school={brandedPwaSchool} />
 
             <button
               type="button"

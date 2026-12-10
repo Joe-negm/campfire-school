@@ -880,9 +880,10 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                       onClick={async () => {
                         setDownloadingCertId(c.id);
                         try {
+                          const origin = typeof window !== 'undefined' ? window.location.origin : '';
                           await drawCertificatePDF(c, certs, {
                             lang,
-                            platformUrl: typeof window !== 'undefined' ? window.location.origin : '',
+                            platformUrl: c.school_id && origin ? `${origin}/s/${encodeURIComponent(c.school_id)}` : origin,
                           });
                         } finally {
                           setDownloadingCertId(null);

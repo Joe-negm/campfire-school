@@ -16,6 +16,7 @@ import {
 } from './server/ai.ts';
 import { deleteCloudAsset, downloadCloudAsset, uploadCloudAsset } from './server/cloudSync.ts';
 import { parseClassScheduleUpload } from './server/scheduleImport.ts';
+import { buildSchoolPwaIconPng, type SchoolIconVariant } from './server/schoolIcons.ts';
 import {
   checkAnswerGroups,
   checkMatchAnswer,
@@ -3479,6 +3480,186 @@ async function startServer(): Promise<void> {
     res.json({ school });
   });
 
+  const schoolIconCache = new Map<string, Buffer>();
+
+  function clearSchoolIconCache(schoolId: string): void {
+    for (const key of schoolIconCache.keys()) {
+      if (key.startsWith(`${schoolId}:`)) {
+        schoolIconCache.delete(key);
+      }
+    }
+  }
+
+  function makeSchoolShortName(name: string): string {
+    const clean = name.trim();
+    if (!clean) return 'Campfire';
+    if (clean.length <= 12) return clean;
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (words.length > 1) {
+      let acc = words[0];
+      for (let i = 1; i < words.length; i++) {
+        if (`${acc} ${words[i]}`.length <= 12) {
+          acc = `${acc} ${words[i]}`;
+        } else {
+          break;
+        }
+      }
+      if (acc.length <= 12) return acc;
+    }
+    return clean.slice(0, 12).trim();
+  }
+
+  function escapeHtmlAttr(raw: string): string {
+    return raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  async function readSchoolLogoBuffer(logoUrl?: string | null): Promise<Buffer | null> {
+    if (!logoUrl) return null;
+    const m = /^\/uploads\/([a-zA-Z0-9._-]+\.png)$/i.exec(logoUrl.trim());
+    if (!m) return null;
+    const rawName = path.basename(m[1]);
+    const resolved = path.resolve(UPLOADS_DIR, rawName);
+    if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
+    if (fs.existsSync(resolved)) {
+      return fs.readFileSync(resolved);
+    }
+    const cloudBuf = await downloadCloudAsset(`uploads/${rawName}`);
+    if (cloudBuf) {
+      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+      fs.writeFileSync(resolved, cloudBuf);
+      return cloudBuf;
+    }
+    return null;
+  }
+
+  app.get('/api/schools/:id/public', (req, res) => {
+    const schoolId = String(req.params.id || '').trim();
+    if (!/^[a-zA-Z0-9_-]{3,80}$/.test(schoolId)) {
+      res.status(400).json({ error: 'Invalid school ID.' });
+      return;
+    }
+    const school = getDb().schools.find((s) => s.id === schoolId);
+    if (!school) {
+      res.status(404).json({ error: 'School not found.' });
+      return;
+    }
+    res.json({
+      school: {
+        id: school.id,
+        name: school.name,
+        district: school.district || undefined,
+        logo_url: school.logo_url || null,
+        logo_updated_at: school.logo_updated_at || null,
+      },
+    });
+  });
+
+  app.get('/api/schools/:id/manifest.webmanifest', (req, res) => {
+    const schoolId = String(req.params.id || '').trim();
+    if (!/^[a-zA-Z0-9_-]{3,80}$/.test(schoolId)) {
+      res.status(400).json({ error: 'Invalid school ID.' });
+      return;
+    }
+    const school = getDb().schools.find((s) => s.id === schoolId);
+    if (!school) {
+      res.status(404).json({ error: 'School not found.' });
+      return;
+    }
+    const ver = encodeURIComponent(school.logo_updated_at || school.logo_url || '1');
+    const shortName = makeSchoolShortName(school.name);
+    const startUrl = `/s/${school.id}`;
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({
+      id: startUrl,
+      name: school.name,
+      short_name: shortName,
+      description: `${school.name} — Dedicated School & Classroom Application`,
+      theme_color: '#0D9488',
+      background_color: '#F8FAFC',
+      display: 'standalone',
+      orientation: 'any',
+      start_url: startUrl,
+      scope: '/',
+      icons: [
+        {
+          src: `/api/schools/${school.id}/pwa-icon/192.png?v=${ver}`,
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any',
+        },
+        {
+          src: `/api/schools/${school.id}/pwa-icon/512.png?v=${ver}`,
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any',
+        },
+        {
+          src: `/api/schools/${school.id}/pwa-icon/maskable-512.png?v=${ver}`,
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'maskable',
+        },
+      ],
+    });
+  });
+
+  app.get('/api/schools/:id/pwa-icon/:variantFile', async (req, res) => {
+    const schoolId = String(req.params.id || '').trim();
+    if (!/^[a-zA-Z0-9_-]{3,80}$/.test(schoolId)) {
+      res.status(400).json({ error: 'Invalid school ID.' });
+      return;
+    }
+    const variantFile = String(req.params.variantFile || '').trim();
+    const variantMap: Record<string, SchoolIconVariant> = {
+      '180.png': '180',
+      '192.png': '192',
+      '512.png': '512',
+      'maskable-512.png': 'maskable-512',
+    };
+    const variant = variantMap[variantFile];
+    if (!variant) {
+      res.status(404).json({ error: 'Icon variant not found.' });
+      return;
+    }
+    const school = getDb().schools.find((s) => s.id === schoolId);
+    if (!school) {
+      res.status(404).json({ error: 'School not found.' });
+      return;
+    }
+
+    const cacheKey = `${school.id}:${school.logo_url || 'default'}:${school.logo_updated_at || ''}:${variant}`;
+    let outPng = schoolIconCache.get(cacheKey) || null;
+    if (!outPng) {
+      const logoBuffer = await readSchoolLogoBuffer(school.logo_url);
+      outPng = buildSchoolPwaIconPng({
+        logoBuffer,
+        fallbackPublicDir: path.resolve(process.cwd(), 'public'),
+        variant,
+      });
+      if (outPng) {
+        if (schoolIconCache.size >= 200) {
+          const oldest = schoolIconCache.keys().next().value;
+          if (oldest) schoolIconCache.delete(oldest);
+        }
+        schoolIconCache.set(cacheKey, outPng);
+      }
+    }
+
+    if (!outPng) {
+      res.status(404).json({ error: 'Could not generate icon.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(outPng);
+  });
+
   app.patch('/api/schools/:id/logo', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const school = db.schools.find((s) => s.id === req.params.id);
@@ -3489,6 +3670,8 @@ async function startServer(): Promise<void> {
     const rawLogo = req.body?.logo_url;
     if (rawLogo === null || rawLogo === '') {
       school.logo_url = null;
+      school.logo_updated_at = new Date().toISOString();
+      clearSchoolIconCache(school.id);
       saveDb();
       broadcastEvent('schools:updated', { school });
       res.json({ school });
@@ -3499,6 +3682,8 @@ async function startServer(): Promise<void> {
       return;
     }
     school.logo_url = rawLogo.trim();
+    school.logo_updated_at = new Date().toISOString();
+    clearSchoolIconCache(school.id);
     saveDb();
     broadcastEvent('schools:updated', { school });
     res.json({ school });
@@ -3507,6 +3692,7 @@ async function startServer(): Promise<void> {
   app.delete('/api/schools/:id', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
     db.schools = db.schools.filter((s) => s.id !== req.params.id);
+    clearSchoolIconCache(String(req.params.id || ''));
     for (const u of db.users) {
       if (u.school_id === req.params.id) {
         u.school_id = null;
@@ -11841,6 +12027,76 @@ async function startServer(): Promise<void> {
     });
   });
 
+  function resolveRequestedSchoolForHtml(req: Request) {
+    if (req.method !== 'GET') return null;
+    if (
+      req.path.startsWith('/api/') ||
+      req.path.startsWith('/uploads/') ||
+      req.path.startsWith('/games/') ||
+      req.path.startsWith('/@') ||
+      req.path.startsWith('/src/') ||
+      req.path.includes('.')
+    ) {
+      return null;
+    }
+    let schoolId = '';
+    const pathMatch = /^\/s\/([a-zA-Z0-9_-]{3,80})\/?$/.exec(req.path);
+    if (pathMatch) {
+      schoolId = pathMatch[1];
+    } else if (typeof req.query?.school === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(req.query.school)) {
+      schoolId = req.query.school;
+    }
+    if (!schoolId) return null;
+    return getDb().schools.find((s) => s.id === schoolId) || null;
+  }
+
+  function applySchoolPwaMetaToHtml(
+    html: string,
+    school: StoredDatabase['schools'][number],
+  ): string {
+    const safeId = escapeHtmlAttr(school.id);
+    const safeTitle = escapeHtmlAttr(school.name);
+    const safeShort = escapeHtmlAttr(makeSchoolShortName(school.name));
+    const ver = encodeURIComponent(school.logo_updated_at || school.logo_url || '1');
+    const manifestHref = `/api/schools/${safeId}/manifest.webmanifest?v=${ver}`;
+    const touchHref = `/api/schools/${safeId}/pwa-icon/180.png?v=${ver}`;
+    const icon192Href = `/api/schools/${safeId}/pwa-icon/192.png?v=${ver}`;
+
+    let out = html
+      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+      .replace(
+        /<meta\s+name="apple-mobile-web-app-title"\s+content="[^"]*"\s*\/?>/i,
+        `<meta name="apple-mobile-web-app-title" content="${safeShort}" />`,
+      )
+      .replace(
+        /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+        `<meta property="og:title" content="${safeTitle}" />`,
+      )
+      .replace(
+        /<link\s+rel="apple-touch-icon"[^>]*\/?>/i,
+        `<link rel="apple-touch-icon" sizes="180x180" href="${touchHref}" />`,
+      )
+      .replace(
+        /<link\s+rel="icon"\s+type="image\/png"[^>]*\/?>/i,
+        `<link rel="icon" type="image/png" sizes="192x192" href="${icon192Href}" />`,
+      )
+      .replace(/<link\s+rel="icon"\s+type="image\/svg\+xml"[^>]*\/?>\s*/i, '')
+      .replace(/<link\s+rel="alternate icon"[^>]*\/?>\s*/i, '');
+
+    if (/<link\s+rel="manifest"[^>]*\/?>/i.test(out)) {
+      out = out.replace(
+        /<link\s+rel="manifest"[^>]*\/?>/i,
+        `<link rel="manifest" href="${manifestHref}" />`,
+      );
+    } else {
+      out = out.replace(
+        /<\/head>/i,
+        `    <link rel="manifest" href="${manifestHref}" />\n  </head>`,
+      );
+    }
+    return out;
+  }
+
   // Vite dev / static production serving
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -11851,12 +12107,38 @@ async function startServer(): Promise<void> {
       },
       appType: 'spa',
     });
+    app.use(async (req, res, next) => {
+      const school = resolveRequestedSchoolForHtml(req);
+      if (!school) {
+        next();
+        return;
+      }
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const rawHtml = fs.readFileSync(indexPath, 'utf8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const brandedHtml = applySchoolPwaMetaToHtml(transformed, school);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').end(brandedHtml);
+      } catch (e) {
+        next(e);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.get('*', (req, res) => {
+      const indexPath = path.join(distDir, 'index.html');
+      const school = resolveRequestedSchoolForHtml(req);
+      if (!school || !fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+        return;
+      }
+      const rawHtml = fs.readFileSync(indexPath, 'utf8');
+      res
+        .status(200)
+        .setHeader('Content-Type', 'text/html; charset=utf-8')
+        .end(applySchoolPwaMetaToHtml(rawHtml, school));
     });
   }
 
