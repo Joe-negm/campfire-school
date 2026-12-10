@@ -159,7 +159,17 @@ export type DayOfWeek =
 
 export interface StoredDatabase {
   schools: Array<{ id: string; name: string; district?: string; logo_url?: string | null; created_at: string }>;
-  classes: Array<{ id: string; name: string; stage?: string; year_group?: string | null; teacher_id: string; school_id?: string | null; created_at: string }>;
+  classes: Array<{
+    id: string;
+    name: string;
+    stage?: string;
+    year_group?: string | null;
+    teacher_id: string;
+    teacher_ids?: string[];
+    subject_ids?: string[];
+    school_id?: string | null;
+    created_at: string;
+  }>;
   year_groups: Array<{ id: string; school_id?: string | null; name: string; created_by?: string | null; created_at: string }>;
   departments: Array<{
     id: string;
@@ -1363,6 +1373,16 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   if (!Array.isArray(db.homework_checks)) {
     db.homework_checks = [];
     dirty = true;
+  }
+  for (const c of db.classes) {
+    if (!Array.isArray(c.teacher_ids)) {
+      c.teacher_ids = c.teacher_id ? [c.teacher_id] : [];
+      dirty = true;
+    }
+    if (!Array.isArray(c.subject_ids)) {
+      c.subject_ids = [];
+      dirty = true;
+    }
   }
   return dirty;
 }

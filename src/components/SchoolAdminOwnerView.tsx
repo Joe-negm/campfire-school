@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  BookOpen,
   Building2,
   Check,
   Compass,
@@ -152,9 +153,29 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [className, setClassName] = useState('');
   const [classStage, setClassStage] = useState('Primary Stage 5');
   const [classYearGroup, setClassYearGroup] = useState('');
+  const [classTeacherIds, setClassTeacherIds] = useState<string[]>([]);
+  const [classSubjectIds, setClassSubjectIds] = useState<string[]>([]);
   const [customYgName, setCustomYgName] = useState('');
   const [editingYgId, setEditingYgId] = useState<string | null>(null);
   const [editingYgName, setEditingYgName] = useState('');
+
+  // Manage Class (Teachers, Subjects & Batch Students) Modal state
+  const [managingClass, setManagingClass] = useState<SchoolClass | null>(null);
+  const [manageClassName, setManageClassName] = useState('');
+  const [manageClassStage, setManageClassStage] = useState('');
+  const [manageClassYearGroup, setManageClassYearGroup] = useState('');
+  const [manageClassTeacherIds, setManageClassTeacherIds] = useState<string[]>([]);
+  const [manageClassSubjectIds, setManageClassSubjectIds] = useState<string[]>([]);
+  const [manageClassStudentIds, setManageClassStudentIds] = useState<string[]>([]);
+  const [manageClassStudentSearch, setManageClassStudentSearch] = useState('');
+  const [manageClassStudentFilter, setManageClassStudentFilter] = useState<'all' | 'unassigned' | 'in_class'>('all');
+  const [savingManageClass, setSavingManageClass] = useState(false);
+
+  // Per-student custom subject assignment modal state
+  const [subjectStudent, setSubjectStudent] = useState<UserProfile | null>(null);
+  const [subjectStudentMode, setSubjectStudentMode] = useState<'inherit' | 'custom'>('inherit');
+  const [subjectStudentIds, setSubjectStudentIds] = useState<string[]>([]);
+  const [savingStudentSubjects, setSavingStudentSubjects] = useState(false);
 
   // Register user form (Student / Parent / Teacher / Admin)
   const [newRole, setNewRole] = useState<UserRole>('teacher');
@@ -451,14 +472,117 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           name: className,
           stage: classStage,
           year_group: classYearGroup || classStage,
+          ...(isOwnerOrAdmin
+            ? {
+                school_id: newSchoolId || undefined,
+                teacher_ids: classTeacherIds,
+                subject_ids: classSubjectIds,
+              }
+            : {}),
         }),
       });
       setClassName('');
       setClassYearGroup('');
-      onNotify('Class created!', 'success');
+      setClassTeacherIds([]);
+      setClassSubjectIds([]);
+      onNotify(lang === 'ar' ? 'تم إنشاء الفصل بنجاح!' : 'Class created!', 'success');
       await onRefresh();
     } catch (err: any) {
       onNotify(err.message, 'error');
+    }
+  };
+
+  const openManageClassModal = (c: SchoolClass) => {
+    setManagingClass(c);
+    setManageClassName(c.name);
+    setManageClassStage(c.stage || '');
+    setManageClassYearGroup(c.year_group || '');
+    const teacherIdSet = new Set(teachers.map((t) => t.id));
+    const initialTeachers =
+      Array.isArray(c.teacher_ids) && c.teacher_ids.length > 0
+        ? c.teacher_ids.filter((id) => teacherIdSet.has(id))
+        : c.teacher_id && teacherIdSet.has(c.teacher_id)
+          ? [c.teacher_id]
+          : [];
+    setManageClassTeacherIds(initialTeachers);
+    setManageClassSubjectIds(Array.isArray(c.subject_ids) ? c.subject_ids : []);
+    setManageClassStudentIds(students.filter((s) => s.class_id === c.id).map((s) => s.id));
+    setManageClassStudentSearch('');
+    setManageClassStudentFilter('all');
+  };
+
+  const handleSaveManageClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!managingClass) return;
+    setSavingManageClass(true);
+    try {
+      await apiRequest(`/api/classes/${managingClass.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: manageClassName.trim(),
+          stage: manageClassStage.trim(),
+          year_group: manageClassYearGroup.trim() || null,
+          teacher_ids: manageClassTeacherIds,
+          subject_ids: manageClassSubjectIds,
+          student_ids: manageClassStudentIds,
+        }),
+      });
+      setManagingClass(null);
+      onNotify(
+        lang === 'ar' ? 'تم تحديث بيانات ومعلمي ومواد وطلاب الفصل.' : 'Updated class teachers, subjects, and students.',
+        'success',
+      );
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not update class.', 'error');
+    } finally {
+      setSavingManageClass(false);
+    }
+  };
+
+  const openStudentSubjectsModal = (s: UserProfile) => {
+    const customIds = Array.isArray(s.subject_ids) ? s.subject_ids : [];
+    const cls = classes.find((c) => c.id === s.class_id);
+    setSubjectStudent(s);
+    if (customIds.length > 0) {
+      setSubjectStudentMode('custom');
+      setSubjectStudentIds(customIds);
+    } else {
+      setSubjectStudentMode('inherit');
+      setSubjectStudentIds(Array.isArray(cls?.subject_ids) ? cls!.subject_ids! : []);
+    }
+  };
+
+  const handleSaveStudentSubjects = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!subjectStudent) return;
+    if (subjectStudentMode === 'custom' && subjectStudentIds.length === 0) {
+      onNotify(
+        lang === 'ar'
+          ? 'اختر مادة واحدة على الأقل أو اختر اتباع مواد الفصل.'
+          : 'Select at least one subject, or choose Follow Class Subjects.',
+        'error',
+      );
+      return;
+    }
+    setSavingStudentSubjects(true);
+    try {
+      await apiRequest(`/api/users/${subjectStudent.id}/student-subjects`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          subject_ids: subjectStudentMode === 'inherit' ? [] : subjectStudentIds,
+        }),
+      });
+      setSubjectStudent(null);
+      onNotify(
+        lang === 'ar' ? 'تم حفظ مواد الطالب بنجاح.' : 'Updated student subject assignment.',
+        'success',
+      );
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not update student subjects.', 'error');
+    } finally {
+      setSavingStudentSubjects(false);
     }
   };
 
@@ -6134,11 +6258,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </div>
 
           <form onSubmit={handleCreateClass} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-            <h3 className="text-base font-bold text-slate-900">Create Class</h3>
+            <h3 className="text-base font-bold text-slate-900">
+              {lang === 'ar' ? 'إنشاء وإدارة الفصول' : 'Create & Manage Classes'}
+            </h3>
             <input
               type="text"
               required
-              placeholder="Class Name (e.g. Stage 5 Maths)"
+              placeholder={lang === 'ar' ? 'اسم الفصل (مثال: الصف الخامس أ)' : 'Class Name (e.g. Stage 5 Maths)'}
               value={className}
               onChange={(e) => setClassName(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -6148,7 +6274,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               onChange={(e) => setClassYearGroup(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
-              <option value="">Select Year Group (or use stage below)</option>
+              <option value="">{lang === 'ar' ? 'اختر الصف الدراسي (أو استخدم المرحلة أدناه)' : 'Select Year Group (or use stage below)'}</option>
               {yearGroupOptions.map((yg) => (
                 <option key={yg} value={yg}>
                   {yg}
@@ -6157,38 +6283,179 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </select>
             <input
               type="text"
-              placeholder="Stage"
+              placeholder={lang === 'ar' ? 'المرحلة' : 'Stage'}
               value={classStage}
               onChange={(e) => setClassStage(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
+            {isOwnerOrAdmin && !readOnly && (
+              <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                {subjects.length > 0 && (
+                  <div>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-700">
+                        {lang === 'ar' ? `المواد الدراسية (${classSubjectIds.length})` : `Class Subjects (${classSubjectIds.length})`}
+                      </span>
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setClassSubjectIds(subjects.map((s) => s.id))}
+                          className="font-semibold text-teal-700 hover:underline cursor-pointer"
+                        >
+                          {lang === 'ar' ? 'الكل' : 'All'}
+                        </button>
+                        {classSubjectIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setClassSubjectIds([])}
+                            className="font-semibold text-slate-500 hover:underline cursor-pointer"
+                          >
+                            {lang === 'ar' ? 'مسح' : 'Clear'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {subjects.map((sub) => {
+                        const checked = classSubjectIds.includes(sub.id);
+                        return (
+                          <label
+                            key={sub.id}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] cursor-pointer transition ${
+                              checked
+                                ? 'border-teal-500 bg-teal-50 text-teal-900 font-semibold'
+                                : 'border-slate-200 bg-white text-slate-700'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setClassSubjectIds((prev) =>
+                                  checked ? prev.filter((id) => id !== sub.id) : [...prev, sub.id],
+                                )
+                              }
+                            />
+                            <span>
+                              {sub.icon} {sub.name}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {(() => {
+                  const scopedTeachers = teachers.filter((t) => !newSchoolId || t.school_id === newSchoolId);
+                  if (scopedTeachers.length === 0) return null;
+                  return (
+                    <div>
+                      <span className="mb-1 block text-xs font-semibold text-slate-700">
+                        {lang === 'ar' ? `المعلمون المعيّنون (${classTeacherIds.length})` : `Assigned Teachers (${classTeacherIds.length})`}
+                      </span>
+                      <div className="max-h-28 overflow-y-auto flex flex-wrap gap-1.5">
+                        {scopedTeachers.map((t) => {
+                          const checked = classTeacherIds.includes(t.id);
+                          return (
+                            <label
+                              key={t.id}
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] cursor-pointer transition ${
+                                checked
+                                  ? 'border-blue-500 bg-blue-50 text-blue-900 font-semibold'
+                                  : 'border-slate-200 bg-white text-slate-700'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setClassTeacherIds((prev) =>
+                                    checked ? prev.filter((id) => id !== t.id) : [...prev, t.id],
+                                  )
+                                }
+                              />
+                              <span>{t.full_name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
             <button
               type="submit"
               className="w-full rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
             >
-              Add Class
+              {lang === 'ar' ? 'إضافة فصل' : 'Add Class'}
             </button>
-            <div className="space-y-1.5 pt-2">
-              {classes.map((c) => (
-                <div key={c.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5 text-xs">
-                  <span className="font-semibold text-slate-800 truncate">
-                    {c.name}
-                    {(c.year_group || c.stage) ? ` · ${c.year_group || c.stage}` : ''}
-                  </span>
-                  {!readOnly && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await apiRequest(`/api/classes/${c.id}`, { method: 'DELETE' });
-                        await onRefresh();
-                      }}
-                      className="text-rose-600 hover:underline shrink-0 cursor-pointer"
-                    >
-                      Delete
-                    </button>
-                  )}
-                </div>
-              ))}
+            <div className="space-y-2 pt-2">
+              {classes.map((c) => {
+                const classTeacherSet = new Set(
+                  Array.isArray(c.teacher_ids) && c.teacher_ids.length > 0
+                    ? c.teacher_ids
+                    : c.teacher_id
+                      ? [c.teacher_id]
+                      : [],
+                );
+                const assignedTeachers = teachers.filter((t) => classTeacherSet.has(t.id));
+                const assignedSubjects = subjects.filter((sub) => (c.subject_ids || []).includes(sub.id));
+                const classStudentCount = students.filter((st) => st.class_id === c.id).length;
+
+                return (
+                  <div key={c.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-800 truncate">
+                        {c.name}
+                        {(c.year_group || c.stage) ? ` · ${c.year_group || c.stage}` : ''}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 tabular-nums">
+                          {lang === 'ar' ? `${classStudentCount} طالب` : `${classStudentCount} students`}
+                        </span>
+                        {isOwnerOrAdmin && !readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => openManageClassModal(c)}
+                            className="inline-flex items-center gap-1 rounded border border-teal-300 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                          >
+                            <Users className="h-3 w-3" />
+                            {lang === 'ar' ? 'إدارة' : 'Manage'}
+                          </button>
+                        )}
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiRequest(`/api/classes/${c.id}`, { method: 'DELETE' });
+                              await onRefresh();
+                            }}
+                            className="text-rose-600 hover:underline cursor-pointer"
+                          >
+                            {lang === 'ar' ? 'حذف' : 'Delete'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {(assignedTeachers.length > 0 || assignedSubjects.length > 0) && (
+                      <div className="flex flex-wrap gap-1.5 text-[10px]">
+                        {assignedTeachers.map((t) => (
+                          <span key={t.id} className="rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 font-medium text-blue-800">
+                            {t.full_name}
+                          </span>
+                        ))}
+                        {assignedSubjects.map((sub) => (
+                          <span key={sub.id} className="rounded bg-teal-50 border border-teal-200 px-1.5 py-0.5 font-medium text-teal-800">
+                            {sub.icon} {sub.name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </form>
 
@@ -6824,6 +7091,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <th className="px-3 py-2">Class</th>
                   <th className="px-3 py-2">Year Group</th>
                   <th className="px-3 py-2">Teacher</th>
+                  <th className="px-3 py-2">{lang === 'ar' ? 'المواد' : 'Subjects'}</th>
                   <th className="px-3 py-2">Solved</th>
                   <th className="px-3 py-2">Score</th>
                   <th className="px-3 py-2 text-right">Actions</th>
@@ -6832,13 +7100,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {rankedStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-3 py-8 text-center text-sm text-slate-500">
+                    <td colSpan={9} className="px-3 py-8 text-center text-sm text-slate-500">
                       No students match this view yet.
                     </td>
                   </tr>
                 ) : (
                   rankedStudents.map((s) => {
                     const isCredPending = Boolean(s.credentials_pending || !s.username);
+                    const studentCls = classes.find((c) => c.id === s.class_id);
+                    const customSubjectIds = Array.isArray(s.subject_ids) ? s.subject_ids : [];
+                    const hasCustomSubjects = customSubjectIds.length > 0;
+                    const effectiveSubjectIds = hasCustomSubjects
+                      ? customSubjectIds
+                      : Array.isArray(studentCls?.subject_ids)
+                        ? studentCls!.subject_ids!
+                        : [];
+                    const effectiveSubjects = subjects.filter((sub) => effectiveSubjectIds.includes(sub.id));
                     return (
                     <tr key={s.id} className="hover:bg-slate-50">
                       <td className="px-3 py-2.5 font-mono-num font-bold">
@@ -6949,6 +7226,46 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             {users.find((u) => u.id === s.teacher_id)?.full_name || 'Assigned'}
                           </span>
                         )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5 max-w-[200px]">
+                          {effectiveSubjects.length > 0 ? (
+                            <span
+                              title={effectiveSubjects.map((sub) => sub.name).join(', ')}
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                                hasCustomSubjects
+                                  ? 'bg-amber-50 border border-amber-300 text-amber-900'
+                                  : 'bg-slate-100 border border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {hasCustomSubjects
+                                ? lang === 'ar'
+                                  ? `مخصص (${effectiveSubjects.length})`
+                                  : `Custom (${effectiveSubjects.length})`
+                                : lang === 'ar'
+                                  ? `الفصل (${effectiveSubjects.length})`
+                                  : `Class (${effectiveSubjects.length})`}
+                              <span className="truncate max-w-[90px] font-normal">
+                                · {effectiveSubjects.map((sub) => sub.icon).join(' ')}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">
+                              {lang === 'ar' ? 'الكل / افتراضي' : 'All / Default'}
+                            </span>
+                          )}
+                          {isOwnerOrAdmin && !readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => openStudentSubjectsModal(s)}
+                              className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer whitespace-nowrap"
+                              title={lang === 'ar' ? 'تخصيص مواد الطالب' : 'Assign subjects for this student'}
+                            >
+                              <BookOpen className="h-2.5 w-2.5" />
+                              {lang === 'ar' ? 'تعديل' : 'Assign'}
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2.5 font-mono-num">{s.questions_solved}</td>
                       <td className="px-3 py-2.5 font-mono-num font-bold text-blue-700">{s.score} pts</td>
@@ -7430,6 +7747,531 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               );
             })()}
           </div>
+        </div>
+      )}
+
+      {/* Manage Class Modal: Teachers, Subjects & Students */}
+      {managingClass && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onClick={() => !savingManageClass && setManagingClass(null)}
+        >
+          <form
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            onSubmit={handleSaveManageClass}
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                  <Users className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 truncate">
+                    {lang === 'ar' ? `إدارة الفصل: ${managingClass.name}` : `Manage Class: ${managingClass.name}`}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {lang === 'ar'
+                      ? 'عيّن المعلمين والمواد الدراسية وأضف أو انقل الطلاب إلى هذا الفصل.'
+                      : 'Assign teachers and subjects to this class, and add or organize its students.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingManageClass}
+                onClick={() => setManagingClass(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {/* Basic Class Info */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'اسم الفصل' : 'Class Name'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={manageClassName}
+                    onChange={(e) => setManageClassName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'الصف الدراسي' : 'Year Group'}
+                  </label>
+                  <select
+                    value={manageClassYearGroup}
+                    onChange={(e) => setManageClassYearGroup(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  >
+                    <option value="">{lang === 'ar' ? 'غير محدد' : 'Unset'}</option>
+                    {yearGroupOptions.map((yg) => (
+                      <option key={yg} value={yg}>
+                        {yg}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'المرحلة' : 'Stage'}
+                  </label>
+                  <input
+                    type="text"
+                    value={manageClassStage}
+                    onChange={(e) => setManageClassStage(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* Assigned Subjects */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800">
+                    {lang === 'ar'
+                      ? `المواد المقررة للفصل (${manageClassSubjectIds.length})`
+                      : `Class Subjects (${manageClassSubjectIds.length})`}
+                  </span>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setManageClassSubjectIds(subjects.map((s) => s.id))}
+                      className="font-semibold text-teal-700 hover:underline cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'تحديد الكل' : 'Select All'}
+                    </button>
+                    {manageClassSubjectIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setManageClassSubjectIds([])}
+                        className="font-semibold text-slate-500 hover:underline cursor-pointer"
+                      >
+                        {lang === 'ar' ? 'مسح' : 'Clear'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  {lang === 'ar'
+                    ? 'سيرى طلاب هذا الفصل هذه المواد افتراضياً (ما لم يتم تخصيص مواد مختلفة لطالب معين).'
+                    : 'Students in this class inherit these subjects by default unless overridden per student.'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {subjects.map((sub) => {
+                    const checked = manageClassSubjectIds.includes(sub.id);
+                    return (
+                      <label
+                        key={sub.id}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                          checked
+                            ? 'border-teal-500 bg-teal-50 text-teal-900 font-semibold'
+                            : 'border-slate-200 bg-white text-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setManageClassSubjectIds((prev) =>
+                              checked ? prev.filter((id) => id !== sub.id) : [...prev, sub.id],
+                            )
+                          }
+                        />
+                        <span>
+                          {sub.icon} {sub.name}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Assigned Teachers */}
+              {(() => {
+                const schoolTeachers = teachers.filter(
+                  (t) => !managingClass.school_id || t.school_id === managingClass.school_id,
+                );
+                return (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800">
+                        {lang === 'ar'
+                          ? `المعلمون المسؤولون عن الفصل (${manageClassTeacherIds.length})`
+                          : `Assigned Teachers (${manageClassTeacherIds.length})`}
+                      </span>
+                      {manageClassTeacherIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setManageClassTeacherIds([])}
+                          className="text-[11px] font-semibold text-slate-500 hover:underline cursor-pointer"
+                        >
+                          {lang === 'ar' ? 'مسح' : 'Clear'}
+                        </button>
+                      )}
+                    </div>
+                    {schoolTeachers.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        {lang === 'ar' ? 'لا يوجد معلمون في هذه المدرسة بعد.' : 'No teachers found in this school yet.'}
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 max-h-40 overflow-y-auto pr-1">
+                        {schoolTeachers.map((t) => {
+                          const checked = manageClassTeacherIds.includes(t.id);
+                          const tSubNames = subjects
+                            .filter((sub) => (t.subject_ids || []).includes(sub.id))
+                            .map((sub) => sub.name)
+                            .join(', ');
+                          return (
+                            <label
+                              key={t.id}
+                              className={`flex items-start gap-2 rounded-lg border p-2 text-xs cursor-pointer transition ${
+                                checked
+                                  ? 'border-blue-500 bg-blue-50 text-blue-950'
+                                  : 'border-slate-200 bg-white text-slate-700'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                className="mt-0.5"
+                                checked={checked}
+                                onChange={() =>
+                                  setManageClassTeacherIds((prev) =>
+                                    checked ? prev.filter((id) => id !== t.id) : [...prev, t.id],
+                                  )
+                                }
+                              />
+                              <div className="min-w-0">
+                                <span className="block font-semibold truncate">{t.full_name}</span>
+                                <span className="block text-[10px] text-slate-500 truncate">
+                                  {tSubNames || t.staff_title || (lang === 'ar' ? 'معلم' : 'Teacher')}
+                                </span>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Add / Manage Students in Class */}
+              {(() => {
+                const schoolStudents = students.filter(
+                  (st) => !managingClass.school_id || st.school_id === managingClass.school_id,
+                );
+                const selectedSet = new Set(manageClassStudentIds);
+                const q = manageClassStudentSearch.trim().toLowerCase();
+                const filteredStudents = schoolStudents.filter((st) => {
+                  if (manageClassStudentFilter === 'in_class' && !selectedSet.has(st.id)) return false;
+                  if (manageClassStudentFilter === 'unassigned' && st.class_id && !selectedSet.has(st.id)) return false;
+                  if (!q) return true;
+                  return (
+                    st.full_name.toLowerCase().includes(q) ||
+                    (st.username || '').toLowerCase().includes(q) ||
+                    (st.year_group || '').toLowerCase().includes(q)
+                  );
+                });
+
+                return (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800">
+                        {lang === 'ar'
+                          ? `طلاب الفصل (${manageClassStudentIds.length} محدد من ${schoolStudents.length})`
+                          : `Students in Class (${manageClassStudentIds.length} selected of ${schoolStudents.length})`}
+                      </span>
+                      <div className="flex items-center gap-1.5 text-[11px]">
+                        {(['all', 'unassigned', 'in_class'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => setManageClassStudentFilter(mode)}
+                            className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
+                              manageClassStudentFilter === mode
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-white border border-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {mode === 'all'
+                              ? lang === 'ar' ? 'الكل' : 'All'
+                              : mode === 'unassigned'
+                                ? lang === 'ar' ? 'بدون فصل' : 'Unassigned'
+                                : lang === 'ar' ? 'في هذا الفصل' : 'In Class'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <input
+                      type="search"
+                      value={manageClassStudentSearch}
+                      onChange={(e) => setManageClassStudentSearch(e.target.value)}
+                      placeholder={lang === 'ar' ? 'ابحث باسم الطالب أو اسم المستخدم…' : 'Search student by name or username…'}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                    />
+
+                    {filteredStudents.length === 0 ? (
+                      <p className="py-3 text-center text-xs text-slate-500">
+                        {lang === 'ar' ? 'لا يوجد طلاب مطابقون.' : 'No matching students found.'}
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 max-h-48 overflow-y-auto pr-1">
+                        {filteredStudents.map((st) => {
+                          const checked = selectedSet.has(st.id);
+                          const otherCls =
+                            st.class_id && st.class_id !== managingClass.id
+                              ? classes.find((x) => x.id === st.class_id)?.name
+                              : null;
+                          return (
+                            <label
+                              key={st.id}
+                              className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                                checked
+                                  ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
+                                  : 'border-slate-200 bg-white text-slate-700'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setManageClassStudentIds((prev) =>
+                                      checked ? prev.filter((id) => id !== st.id) : [...prev, st.id],
+                                    )
+                                  }
+                                />
+                                <div className="min-w-0">
+                                  <span className="block font-semibold truncate">{st.full_name}</span>
+                                  <span className="block text-[10px] text-slate-500 truncate">
+                                    {st.year_group || (lang === 'ar' ? 'صف غير محدد' : 'No Year')}
+                                    {otherCls ? ` · ${lang === 'ar' ? 'حالياً:' : 'Currently:'} ${otherCls}` : ''}
+                                  </span>
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-5 py-3.5 bg-slate-50/70">
+              <button
+                type="button"
+                disabled={savingManageClass}
+                onClick={() => setManagingClass(null)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={savingManageClass}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" />
+                {savingManageClass
+                  ? lang === 'ar' ? 'جارٍ الحفظ…' : 'Saving…'
+                  : lang === 'ar' ? 'حفظ تعيينات الفصل' : 'Save Class Assignments'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Per-Student Custom Subject Assignment Modal */}
+      {subjectStudent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onClick={() => !savingStudentSubjects && setSubjectStudent(null)}
+        >
+          <form
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            onSubmit={handleSaveStudentSubjects}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+                  <BookOpen className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 truncate">
+                    {lang === 'ar' ? `مواد الطالب: ${subjectStudent.full_name}` : `Subjects for ${subjectStudent.full_name}`}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {classes.find((c) => c.id === subjectStudent.class_id)?.name ||
+                      (lang === 'ar' ? 'بدون فصل' : 'No Class')}
+                    {subjectStudent.year_group ? ` · ${subjectStudent.year_group}` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingStudentSubjects}
+                onClick={() => setSubjectStudent(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {(() => {
+              const stuCls = classes.find((c) => c.id === subjectStudent.class_id);
+              const clsSubList = subjects.filter((sub) => (stuCls?.subject_ids || []).includes(sub.id));
+              return (
+                <div className="space-y-3">
+                  <label
+                    className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer transition ${
+                      subjectStudentMode === 'inherit'
+                        ? 'border-teal-500 bg-teal-50/70'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="studentSubjectMode"
+                      checked={subjectStudentMode === 'inherit'}
+                      onChange={() => setSubjectStudentMode('inherit')}
+                      className="mt-0.5"
+                    />
+                    <div className="text-xs min-w-0">
+                      <span className="block font-bold text-slate-900">
+                        {lang === 'ar' ? 'اتباع مواد الفصل الدراسي' : 'Follow Class Subjects'}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] text-slate-600">
+                        {clsSubList.length > 0
+                          ? clsSubList.map((s) => `${s.icon} ${s.name}`).join(' · ')
+                          : lang === 'ar'
+                            ? 'لم يتم تحديد مواد للفصل (يظهر الافتراضي)'
+                            : 'Class has no specific subjects set (default visibility)'}
+                      </span>
+                    </div>
+                  </label>
+
+                  <label
+                    className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer transition ${
+                      subjectStudentMode === 'custom'
+                        ? 'border-amber-500 bg-amber-50/60'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="studentSubjectMode"
+                      checked={subjectStudentMode === 'custom'}
+                      onChange={() => setSubjectStudentMode('custom')}
+                      className="mt-0.5"
+                    />
+                    <div className="text-xs min-w-0">
+                      <span className="block font-bold text-slate-900">
+                        {lang === 'ar' ? 'تخصيص مواد مختلفة لهذا الطالب' : 'Assign Custom / Different Subjects'}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] text-slate-600">
+                        {lang === 'ar'
+                          ? 'تجاوز مواد الفصل وتحديد المواد التي يدرسها هذا الطالب فقط.'
+                          : 'Override the class default and pick the exact subjects for this student.'}
+                      </span>
+                    </div>
+                  </label>
+
+                  {subjectStudentMode === 'custom' && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-slate-700">
+                          {lang === 'ar'
+                            ? `المواد المختارة (${subjectStudentIds.length})`
+                            : `Selected Subjects (${subjectStudentIds.length})`}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSubjectStudentIds(subjects.map((s) => s.id))}
+                            className="font-semibold text-teal-700 hover:underline cursor-pointer"
+                          >
+                            {lang === 'ar' ? 'الكل' : 'All'}
+                          </button>
+                          {subjectStudentIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setSubjectStudentIds([])}
+                              className="font-semibold text-slate-500 hover:underline cursor-pointer"
+                            >
+                              {lang === 'ar' ? 'مسح' : 'Clear'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto">
+                        {subjects.map((sub) => {
+                          const checked = subjectStudentIds.includes(sub.id);
+                          return (
+                            <label
+                              key={sub.id}
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                                checked
+                                  ? 'border-amber-500 bg-amber-50 text-amber-950 font-semibold'
+                                  : 'border-slate-200 bg-white text-slate-700'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setSubjectStudentIds((prev) =>
+                                    checked ? prev.filter((id) => id !== sub.id) : [...prev, sub.id],
+                                  )
+                                }
+                              />
+                              <span>
+                                {sub.icon} {sub.name}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                disabled={savingStudentSubjects}
+                onClick={() => setSubjectStudent(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={savingStudentSubjects}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" />
+                {savingStudentSubjects
+                  ? lang === 'ar' ? 'جارٍ الحفظ…' : 'Saving…'
+                  : lang === 'ar' ? 'حفظ مواد الطالب' : 'Save Student Subjects'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

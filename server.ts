@@ -569,7 +569,9 @@ function getTeacherClassIds(actor: StoredUser): Set<string> {
   for (const c of db.classes) {
     const classSchoolOk = !actor.school_id ? !c.school_id : isSameSchool(actor.school_id, c.school_id);
     if (!classSchoolOk) continue;
-    const ownsClass = accessibleTeachers.has(c.teacher_id);
+    const ownsClass =
+      accessibleTeachers.has(c.teacher_id) ||
+      (Array.isArray(c.teacher_ids) && c.teacher_ids.some((tid) => accessibleTeachers.has(tid)));
     const teachesScheduleInClass = db.schedule.some(
       (sc) => sc.class_id === c.id && sc.teacher_id && accessibleTeachers.has(sc.teacher_id),
     );
@@ -621,6 +623,9 @@ function getStudentTeacherIds(student: StoredUser): Set<string> {
   if (student.class_id) {
     const cls = db.classes.find((c) => c.id === student.class_id);
     if (cls?.teacher_id) addIfSameSchool(cls.teacher_id);
+    for (const tid of cls?.teacher_ids || []) {
+      addIfSameSchool(tid);
+    }
     for (const sc of db.schedule) {
       if (sc.class_id === student.class_id && sc.teacher_id) {
         addIfSameSchool(sc.teacher_id);
@@ -628,6 +633,46 @@ function getStudentTeacherIds(student: StoredUser): Set<string> {
     }
   }
   return ids;
+}
+
+function getStudentAllowedSubjectIds(student: StoredUser): {
+  hasScope: boolean;
+  subjectIds: Set<string>;
+  isCustomOverride: boolean;
+} {
+  const db = getDb();
+  const validSubjectIds = new Set(db.subjects.map((s) => s.id));
+  if (Array.isArray(student.subject_ids) && student.subject_ids.length > 0) {
+    const filtered = student.subject_ids.filter((id) => validSubjectIds.has(id));
+    if (filtered.length > 0) {
+      return { hasScope: true, subjectIds: new Set(filtered), isCustomOverride: true };
+    }
+  }
+  if (student.class_id) {
+    const cls = db.classes.find((c) => c.id === student.class_id);
+    if (cls && Array.isArray(cls.subject_ids) && cls.subject_ids.length > 0) {
+      const filtered = cls.subject_ids.filter((id) => validSubjectIds.has(id));
+      if (filtered.length > 0) {
+        return { hasScope: true, subjectIds: new Set(filtered), isCustomOverride: false };
+      }
+    }
+  }
+  return { hasScope: false, subjectIds: new Set(), isCustomOverride: false };
+}
+
+function isSubjectAllowedForStudent(student: StoredUser, subjectId?: string | null): boolean {
+  const scope = getStudentAllowedSubjectIds(student);
+  if (!scope.hasScope) return true;
+  if (!subjectId) return false;
+  return scope.subjectIds.has(subjectId);
+}
+
+function isTopicAllowedForStudent(student: StoredUser, topicId?: string | null): boolean {
+  const scope = getStudentAllowedSubjectIds(student);
+  if (!scope.hasScope) return true;
+  if (!topicId) return false;
+  const topic = getDb().topics.find((t) => t.id === topicId);
+  return Boolean(topic && scope.subjectIds.has(topic.subject_id));
 }
 
 function canTeacherAccessTopic(teacher: StoredUser, topicId: string | null | undefined): boolean {
@@ -713,9 +758,12 @@ function toEnrichedPublicUser(user: StoredUser) {
 
 function canStudentAccessQuestion(
   student: StoredUser,
-  question: { id: string; created_by?: string | null; target_year_group?: string | null },
+  question: { id: string; topic_id?: string; created_by?: string | null; target_year_group?: string | null },
   teacherIds?: Set<string>,
 ): boolean {
+  if (question.topic_id && !isTopicAllowedForStudent(student, question.topic_id)) {
+    return false;
+  }
   if (!matchesStudentYearGroup(student, question.target_year_group)) {
     return false;
   }
@@ -789,6 +837,7 @@ function canStudentAccessQuiz(
   quiz: {
     teacher_id: string;
     school_id?: string | null;
+    topic_id?: string | null;
     assignment_scope?: 'all' | 'class' | 'year_group' | 'selected';
     class_id?: string | null;
     target_year_group?: string | null;
@@ -798,6 +847,9 @@ function canStudentAccessQuiz(
   },
 ): boolean {
   if (!quiz.published || !Array.isArray(quiz.questions) || quiz.questions.length === 0) {
+    return false;
+  }
+  if (quiz.topic_id && !isTopicAllowedForStudent(student, quiz.topic_id)) {
     return false;
   }
   if (!matchesStudentYearGroup(student, quiz.target_year_group)) {
@@ -1322,7 +1374,8 @@ async function startServer(): Promise<void> {
         m.topic_id &&
         teacherIds.has(m.teacher_id) &&
         (!m.class_id || m.class_id === actor.class_id) &&
-        matchesStudentYearGroup(actor, m.target_year_group)
+        matchesStudentYearGroup(actor, m.target_year_group) &&
+        isTopicAllowedForStudent(actor, m.topic_id)
       ) {
         visibleTopicIds.add(m.topic_id);
       }
@@ -1332,7 +1385,8 @@ async function startServer(): Promise<void> {
         l.topic_id &&
         teacherIds.has(l.teacher_id) &&
         (!l.class_id || l.class_id === actor.class_id) &&
-        matchesStudentYearGroup(actor, l.target_year_group)
+        matchesStudentYearGroup(actor, l.target_year_group) &&
+        isTopicAllowedForStudent(actor, l.topic_id)
       ) {
         visibleTopicIds.add(l.topic_id);
       }
@@ -1353,6 +1407,10 @@ async function startServer(): Promise<void> {
     }
     if (actor.role !== 'student') {
       return db.subjects;
+    }
+    const studentScope = getStudentAllowedSubjectIds(actor);
+    if (studentScope.hasScope) {
+      return db.subjects.filter((s) => studentScope.subjectIds.has(s.id));
     }
     const { visibleTopicIds, teacherIds } = getStudentVisibleTopicIds(actor);
     const visibleSubjectIds = new Set(
@@ -1641,6 +1699,7 @@ async function startServer(): Promise<void> {
       const studentTeacherIds = getStudentTeacherIds(actor);
       if (m.teacher_id !== 'system' && !isSameSchool(actor.school_id, matSchoolId)) return false;
       if (!m.teacher_id || !studentTeacherIds.has(m.teacher_id)) return false;
+      if (m.topic_id && !isTopicAllowedForStudent(actor, m.topic_id)) return false;
       if (!matchesStudentYearGroup(actor, m.target_year_group)) return false;
       if (m.class_id && actor.class_id && m.class_id !== actor.class_id) return false;
       if (m.class_id && !actor.class_id) return false;
@@ -3607,16 +3666,194 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Class name is required.' });
       return;
     }
+
+    const validSubjectIds = new Set(db.subjects.map((s) => s.id));
+    let assignedTeacherIds: string[] = actor.role === 'teacher' ? [actor.id] : [];
+    let assignedSubjectIds: string[] = [];
+
+    if (actor.role === 'owner' || actor.role === 'admin') {
+      if (Array.isArray(req.body?.teacher_ids)) {
+        const seen = new Set<string>();
+        assignedTeacherIds = req.body.teacher_ids
+          .map((id: unknown) => String(id))
+          .filter((id: string) => {
+            if (!id || seen.has(id)) return false;
+            const u = db.users.find((x) => x.id === id && (x.role === 'teacher' || x.role === 'admin'));
+            if (!u) return false;
+            if (schoolId && !isSameSchool(schoolId, u.school_id)) return false;
+            if (actor.role !== 'owner' && !isSameSchool(actor.school_id, u.school_id)) return false;
+            seen.add(id);
+            return true;
+          });
+      }
+      if (Array.isArray(req.body?.subject_ids)) {
+        assignedSubjectIds = Array.from(
+          new Set<string>(
+            req.body.subject_ids
+              .map((id: unknown) => String(id))
+              .filter((id: string) => validSubjectIds.has(id)),
+          ),
+        );
+      }
+    }
+
     const cls = {
       id: `cls-${crypto.randomUUID()}`,
       name,
       stage: stage || yearGroup || undefined,
       year_group: yearGroup || null,
-      teacher_id: actor.id,
+      teacher_id: assignedTeacherIds[0] || actor.id,
+      teacher_ids: assignedTeacherIds,
+      subject_ids: assignedSubjectIds,
       school_id: schoolId,
       created_at: new Date().toISOString(),
     };
     db.classes.push(cls);
+
+    if ((actor.role === 'owner' || actor.role === 'admin') && Array.isArray(req.body?.student_ids)) {
+      const studentSet = new Set(req.body.student_ids.map((id: unknown) => String(id)));
+      for (const st of db.users) {
+        if (
+          st.role === 'student' &&
+          studentSet.has(st.id) &&
+          (!schoolId || isSameSchool(schoolId, st.school_id)) &&
+          (actor.role === 'owner' || isSameSchool(actor.school_id, st.school_id))
+        ) {
+          st.class_id = cls.id;
+          if (!st.year_group) {
+            st.year_group = cls.year_group || cls.stage || null;
+          }
+        }
+      }
+    }
+
+    saveDb();
+    res.json({ schoolClass: cls });
+  });
+
+  app.patch('/api/classes/:id', requireAuth, requireRole('owner', 'admin'), (req: AuthedRequest, res: Response) => {
+    if (req.isAddOnlyStaffView) {
+      res.status(403).json({ error: 'Read-only inspection mode cannot modify class assignments.' });
+      return;
+    }
+    const db = getDb();
+    const actor = req.authUser!;
+    const cls = db.classes.find((c) => c.id === req.params.id);
+    if (!cls) {
+      res.status(404).json({ error: 'Class not found.' });
+      return;
+    }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, cls.school_id)) {
+      res.status(403).json({ error: 'You can only manage classes in your school.' });
+      return;
+    }
+
+    if (req.body?.name !== undefined) {
+      const nextName = String(req.body.name || '').trim();
+      if (!nextName) {
+        res.status(400).json({ error: 'Class name cannot be empty.' });
+        return;
+      }
+      cls.name = nextName;
+    }
+    if (req.body?.stage !== undefined) {
+      const nextStage = String(req.body.stage || '').trim();
+      cls.stage = nextStage || undefined;
+    }
+    if (req.body?.year_group !== undefined) {
+      const nextYg = req.body.year_group ? String(req.body.year_group).trim() : null;
+      cls.year_group = nextYg;
+    }
+
+    if (Array.isArray(req.body?.teacher_ids)) {
+      const seen = new Set<string>();
+      const validTeachers = req.body.teacher_ids
+        .map((id: unknown) => String(id))
+        .filter((id: string) => {
+          if (!id || seen.has(id)) return false;
+          const u = db.users.find((x) => x.id === id && (x.role === 'teacher' || x.role === 'admin'));
+          if (!u) return false;
+          if (cls.school_id && !isSameSchool(cls.school_id, u.school_id)) return false;
+          if (actor.role !== 'owner' && !isSameSchool(actor.school_id, u.school_id)) return false;
+          seen.add(id);
+          return true;
+        });
+      cls.teacher_ids = validTeachers;
+      if (validTeachers.length > 0) {
+        cls.teacher_id = validTeachers[0];
+      } else {
+        const currentOwnerIsTeacher = db.users.some(
+          (u) => u.id === cls.teacher_id && u.role === 'teacher',
+        );
+        if (currentOwnerIsTeacher) {
+          cls.teacher_id = actor.id;
+        }
+      }
+    }
+
+    if (Array.isArray(req.body?.subject_ids)) {
+      const validSubjectIds = new Set(db.subjects.map((s) => s.id));
+      cls.subject_ids = Array.from(
+        new Set<string>(
+          req.body.subject_ids
+            .map((id: unknown) => String(id))
+            .filter((id: string) => validSubjectIds.has(id)),
+        ),
+      );
+    }
+
+    if (Array.isArray(req.body?.student_ids)) {
+      const targetStudentIds = new Set<string>();
+      for (const rawId of req.body.student_ids) {
+        const sid = String(rawId || '');
+        if (!sid) continue;
+        const st = db.users.find((u) => u.id === sid && u.role === 'student');
+        if (
+          st &&
+          (!cls.school_id || isSameSchool(cls.school_id, st.school_id)) &&
+          (actor.role === 'owner' || isSameSchool(actor.school_id, st.school_id))
+        ) {
+          targetStudentIds.add(sid);
+        }
+      }
+      for (const u of db.users) {
+        if (u.role !== 'student') continue;
+        if (u.class_id === cls.id && !targetStudentIds.has(u.id)) {
+          u.class_id = null;
+        } else if (targetStudentIds.has(u.id)) {
+          u.class_id = cls.id;
+          if (!u.year_group) {
+            u.year_group = cls.year_group || cls.stage || null;
+          }
+        }
+      }
+    } else {
+      if (Array.isArray(req.body?.add_student_ids)) {
+        const addSet = new Set(req.body.add_student_ids.map((id: unknown) => String(id)));
+        for (const u of db.users) {
+          if (
+            u.role === 'student' &&
+            addSet.has(u.id) &&
+            (!cls.school_id || isSameSchool(cls.school_id, u.school_id)) &&
+            (actor.role === 'owner' || isSameSchool(actor.school_id, u.school_id))
+          ) {
+            u.class_id = cls.id;
+            if (!u.year_group) {
+              u.year_group = cls.year_group || cls.stage || null;
+            }
+          }
+        }
+      }
+      if (Array.isArray(req.body?.remove_student_ids)) {
+        const removeSet = new Set(req.body.remove_student_ids.map((id: unknown) => String(id)));
+        for (const u of db.users) {
+          if (u.role === 'student' && removeSet.has(u.id) && u.class_id === cls.id) {
+            u.class_id = null;
+          }
+        }
+      }
+    }
+
     saveDb();
     res.json({ schoolClass: cls });
   });
@@ -4516,6 +4753,37 @@ async function startServer(): Promise<void> {
         target.teacher_id = null;
       }
     }
+    saveDb();
+    res.json({ user: toEnrichedPublicUser(target) });
+  });
+
+  app.patch('/api/users/:id/student-subjects', requireAuth, requireRole('owner', 'admin'), (req: AuthedRequest, res: Response) => {
+    if (req.isAddOnlyStaffView) {
+      res.status(403).json({ error: 'Read-only inspection mode cannot modify student subject assignments.' });
+      return;
+    }
+    const db = getDb();
+    const actor = req.authUser!;
+    const target = db.users.find((u) => u.id === req.params.id && u.role === 'student');
+    if (!target || !canAccessStudent(actor, target)) {
+      res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+    if (actor.role !== 'owner' && !isSameSchool(actor.school_id, target.school_id)) {
+      res.status(403).json({ error: 'You can only manage students in your school.' });
+      return;
+    }
+    const validIds = new Set(db.subjects.map((s) => s.id));
+    const incoming: string[] = Array.isArray(req.body?.subject_ids)
+      ? Array.from(
+          new Set<string>(
+            req.body.subject_ids
+              .map((id: unknown) => String(id))
+              .filter((id: string) => validIds.has(id)),
+          ),
+        )
+      : [];
+    target.subject_ids = incoming;
     saveDb();
     res.json({ user: toEnrichedPublicUser(target) });
   });
@@ -6838,6 +7106,7 @@ async function startServer(): Promise<void> {
         if (actor.role === 'student' && studentTeacherIds) {
           if (!isSameSchool(actor.school_id, lessonSchoolId)) return false;
           if (!l.teacher_id || !studentTeacherIds.has(l.teacher_id)) return false;
+          if (l.topic_id && !isTopicAllowedForStudent(actor, l.topic_id)) return false;
           if (!matchesStudentYearGroup(actor, l.target_year_group)) return false;
           if (l.class_id && actor.class_id && l.class_id !== actor.class_id) return false;
           if (l.class_id && !actor.class_id) return false;
@@ -8252,7 +8521,18 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Forbidden.' });
       return;
     }
-    const allowedSubjectIds = actor.role === 'teacher' ? getTeacherSubjectIds(actor) : null;
+    const studentScope = getStudentAllowedSubjectIds(student);
+    let allowedSubjectIds: Set<string> | null =
+      actor.role === 'teacher' ? getTeacherSubjectIds(actor) : null;
+    if (studentScope.hasScope) {
+      if (allowedSubjectIds) {
+        allowedSubjectIds = new Set(
+          Array.from(allowedSubjectIds).filter((sid) => studentScope.subjectIds.has(sid)),
+        );
+      } else {
+        allowedSubjectIds = studentScope.subjectIds;
+      }
+    }
     res.json({ report: computeStudentReport(student, allowedSubjectIds) });
   });
 
@@ -11001,6 +11281,7 @@ async function startServer(): Promise<void> {
       if (creator?.role !== 'owner' && creator?.role !== 'admin' && !teacherIds.has(hw.teacher_id)) {
         return false;
       }
+      if (hw.subject_id && !isSubjectAllowedForStudent(actor, hw.subject_id)) return false;
       if (hw.class_id && actor.class_id !== hw.class_id) return false;
       if (hw.target_year_group && !matchesStudentYearGroup(actor, hw.target_year_group)) return false;
       return true;

@@ -58,6 +58,8 @@ export interface SchoolClass {
   stage?: string;
   year_group?: string | null;
   teacher_id: string;
+  teacher_ids?: string[];
+  subject_ids?: string[];
   school_id?: string | null;
   created_at: string;
 }
