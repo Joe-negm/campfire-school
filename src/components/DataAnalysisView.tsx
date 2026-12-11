@@ -1791,10 +1791,10 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-xs">
+                    <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 bg-slate-50 text-slate-700">
-                          <th className="px-3 py-2.5 font-bold sticky left-0 bg-slate-50 z-10 min-w-[140px]">
+                          <th className="px-3 py-2.5 font-bold sticky left-0 bg-slate-50 z-10 min-w-[140px] whitespace-nowrap">
                             Student
                           </th>
                           {matrixQuestions.map((q) => {
@@ -2347,11 +2347,11 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
+                  <table className="w-full min-w-[560px] border-collapse text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-slate-700">
-                        <th className="px-3 py-2.5 font-bold">Student</th>
-                        <th className="px-3 py-2.5 font-bold">
+                        <th className="px-3 py-2.5 font-bold whitespace-nowrap">Student</th>
+                        <th className="px-3 py-2.5 font-bold whitespace-nowrap">
                           {effectiveSelectedStandards.length > 0 ? 'Filtered Total' : 'Overall Total'}
                         </th>
                         {papers.length > 1 &&

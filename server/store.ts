@@ -13,6 +13,43 @@ export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
 export type HomeworkStatus = 'completed' | 'missing_pages' | 'not_done';
 export type MaterialType = 'pdf' | 'ppt' | 'interactive' | 'audio';
 export type VirtualPlatform = 'zoom' | 'teams' | 'google_classroom';
+export type WhatsAppNotificationCategory =
+  | 'attendance'
+  | 'homework'
+  | 'marks'
+  | 'messages'
+  | 'weekly_plans'
+  | 'certificates'
+  | 'lessons'
+  | 'test';
+
+export interface WhatsAppNotificationPreferences {
+  attendance?: boolean;
+  homework?: boolean;
+  marks?: boolean;
+  messages?: boolean;
+  weekly_plans?: boolean;
+  certificates?: boolean;
+  lessons?: boolean;
+}
+
+export interface WhatsAppNotificationRecord {
+  id: string;
+  parent_id: string;
+  parent_name: string;
+  student_id?: string | null;
+  student_name?: string | null;
+  school_id?: string | null;
+  phone: string;
+  category: WhatsAppNotificationCategory;
+  title: string;
+  message: string;
+  status: 'sent' | 'queued_no_provider' | 'failed';
+  provider: 'meta_cloud' | 'twilio' | 'webhook' | 'none';
+  provider_message_id?: string | null;
+  error_detail?: string | null;
+  created_at: string;
+}
 
 export interface StoredUser {
   id: string;
@@ -43,6 +80,10 @@ export interface StoredUser {
   redeemed_promo_code?: string | null;
   avatar_url?: string | null;
   last_seen_at?: string | null;
+  whatsapp_phone?: string | null;
+  whatsapp_enabled?: boolean;
+  whatsapp_linked_at?: string | null;
+  whatsapp_preferences?: WhatsAppNotificationPreferences;
   created_at: string;
 }
 
@@ -74,6 +115,10 @@ export interface PublicUser {
   redeemed_promo_code?: string | null;
   avatar_url?: string | null;
   last_seen_at?: string | null;
+  whatsapp_phone?: string | null;
+  whatsapp_enabled?: boolean;
+  whatsapp_linked_at?: string | null;
+  whatsapp_preferences?: WhatsAppNotificationPreferences;
   created_at: string;
 }
 
@@ -423,6 +468,8 @@ export interface StoredDatabase {
     id: string;
     challenger_id: string;
     opponent_id: string;
+    subject_id?: string | null;
+    subject_name?: string | null;
     status: 'pending' | 'active' | 'completed' | 'declined' | 'cancelled';
     challenger_question_id: string;
     opponent_question_id: string;
@@ -442,6 +489,8 @@ export interface StoredDatabase {
     id: string;
     challenger_id: string;
     opponent_id: string;
+    subject_id?: string | null;
+    subject_name?: string | null;
     status: 'pending' | 'active' | 'completed' | 'declined';
     question_ids: string[];
     challenger_progress: Record<string, boolean>;
@@ -671,6 +720,7 @@ export interface StoredDatabase {
     marked_by: string;
     updated_at: string;
   }>;
+  whatsapp_notifications: WhatsAppNotificationRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -1144,6 +1194,7 @@ function createInitialSeed(): StoredDatabase {
     content_views: [],
     homework_assignments: [],
     homework_checks: [],
+    whatsapp_notifications: [],
   };
 }
 
@@ -1386,6 +1437,10 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.homework_checks)) {
     db.homework_checks = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.whatsapp_notifications)) {
+    db.whatsapp_notifications = [];
     dirty = true;
   }
   for (const c of db.classes) {

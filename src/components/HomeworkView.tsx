@@ -28,6 +28,8 @@ interface HomeworkViewProps {
   classes: SchoolClass[];
   subjects: Subject[];
   yearGroups: YearGroupConfig[];
+  selectedSubjectId?: string;
+  onSelectSubjectId?: (subjectId: string) => void;
   realtimeTick: number;
   isReadOnlyView?: boolean;
 }
@@ -78,6 +80,8 @@ export function HomeworkView({
   classes,
   subjects,
   yearGroups,
+  selectedSubjectId: propSelectedSubjectId,
+  onSelectSubjectId,
   realtimeTick,
   isReadOnlyView = false,
 }: HomeworkViewProps) {
@@ -86,6 +90,13 @@ export function HomeworkView({
     currentUser.role === 'owner' ||
     currentUser.role === 'admin' ||
     currentUser.role === 'teacher';
+
+  const [localSubjectFilter, setLocalSubjectFilter] = useState<string>('all');
+  const effectiveSubjectFilter = propSelectedSubjectId ?? localSubjectFilter;
+  const setEffectiveSubjectFilter = (val: string) => {
+    setLocalSubjectFilter(val);
+    onSelectSubjectId?.(val);
+  };
 
   const [assignments, setAssignments] = useState<HomeworkAssignment[]>([]);
   const [checks, setChecks] = useState<HomeworkCheckRecord[]>([]);
@@ -388,6 +399,10 @@ export function HomeworkView({
       currentUser.role === 'parent'
         ? users.filter((u) => u.role === 'student' && currentUser.child_ids?.includes(u.id))
         : [currentUser];
+    const visibleAssignments =
+      effectiveSubjectFilter === 'all'
+        ? assignments
+        : assignments.filter((hw) => hw.subject_id === effectiveSubjectFilter);
 
     return (
       <div className="space-y-6">
@@ -407,6 +422,23 @@ export function HomeworkView({
                   : 'View your homework assignments, due dates, and teacher check results.'}
             </p>
           </div>
+          {subjects.length > 0 && (
+            <select
+              value={effectiveSubjectFilter}
+              onChange={(e) => setEffectiveSubjectFilter(e.target.value)}
+              aria-label={lang === 'ar' ? 'تصفية الواجبات حسب المادة' : 'Filter homework by subject'}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+            >
+              <option value="all">
+                {lang === 'ar' ? `جميع المواد (${assignments.length})` : `All Subjects (${assignments.length})`}
+              </option>
+              {subjects.map((sub) => (
+                <option key={sub.id} value={sub.id}>
+                  {sub.icon} {sub.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         {error && (
@@ -419,13 +451,19 @@ export function HomeworkView({
           <div className="p-8 bg-white border border-slate-200 rounded-2xl text-center text-sm text-slate-500">
             {lang === 'ar' ? 'جاري تحميل الواجبات…' : 'Loading homework...'}
           </div>
-        ) : assignments.length === 0 ? (
+        ) : visibleAssignments.length === 0 ? (
           <div className="p-8 bg-white border border-slate-200 rounded-2xl text-center text-sm text-slate-500">
-            {lang === 'ar' ? 'لا توجد واجبات مسجلة بعد.' : 'No homework assignments recorded yet.'}
+            {effectiveSubjectFilter !== 'all'
+              ? lang === 'ar'
+                ? 'لا توجد واجبات مسجلة لهذه المادة بعد.'
+                : 'No homework assignments found for the selected subject.'
+              : lang === 'ar'
+                ? 'لا توجد واجبات مسجلة بعد.'
+                : 'No homework assignments recorded yet.'}
           </div>
         ) : (
           <div className="space-y-4">
-            {assignments.map((hw) => (
+            {visibleAssignments.map((hw) => (
               <div
                 key={hw.id}
                 className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3"

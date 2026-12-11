@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Grid3X3, Headphones, Ruler, Search, Swords, TriangleRight, Trophy, X } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -8,12 +8,23 @@ import {
   MatchQuestionPlayer,
   parseMatchAnswerMap,
 } from './MatchQuestionPlayer';
-import type { Challenge, CrosswordChallenge, MathQuestion, UserProfile } from '../types';
+import type {
+  Challenge,
+  CrosswordChallenge,
+  MathQuestion,
+  Subject,
+  Topic,
+  UserProfile,
+} from '../types';
 
 interface ChallengesViewProps {
   currentUser: UserProfile;
   users: UserProfile[];
+  subjects?: Subject[];
+  topics?: Topic[];
   questions: MathQuestion[];
+  selectedSubjectId?: string;
+  onSelectSubjectId?: (subjectId: string) => void;
   realtimeTick: number;
   onScoreUpdate: (newScore: number) => void;
   onOpenMeasure: (url: string, tool: 'protractor' | 'ruler', widthCm?: number | null) => void;
@@ -25,7 +36,11 @@ interface ChallengesViewProps {
 export const ChallengesView: React.FC<ChallengesViewProps> = ({
   currentUser,
   users,
+  subjects = [],
+  topics = [],
   questions,
+  selectedSubjectId: propSelectedSubjectId,
+  onSelectSubjectId,
   realtimeTick,
   onScoreUpdate,
   onOpenMeasure,
@@ -34,9 +49,34 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
   soloTrigger = 0,
 }) => {
   const { lang } = useI18n();
+  const isAr = lang === 'ar';
+  const [localSubjectId, setLocalSubjectId] = useState<string>('all');
+  const selectedSubjectId = propSelectedSubjectId ?? localSubjectId;
+  const setSelectedSubjectId = (val: string) => {
+    setLocalSubjectId(val);
+    onSelectSubjectId?.(val);
+  };
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [crosswords, setCrosswords] = useState<CrosswordChallenge[]>([]);
   const [search, setSearch] = useState('');
+
+  const topicSubjectMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of topics) {
+      map.set(t.id, t.subject_id);
+    }
+    return map;
+  }, [topics]);
+
+  const subjectQuestions = useMemo(() => {
+    if (selectedSubjectId === 'all') return questions;
+    return questions.filter((q) => topicSubjectMap.get(q.topic_id) === selectedSubjectId);
+  }, [questions, selectedSubjectId, topicSubjectMap]);
+
+  const selectedSubject = useMemo(
+    () => subjects.find((s) => s.id === selectedSubjectId) || null,
+    [selectedSubjectId, subjects],
+  );
 
   // 1v1 Room Modal
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
@@ -75,13 +115,22 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
   }, [loadChallenges, realtimeTick]);
 
   const startSoloCrossword = useCallback(() => {
-    if (questions.length === 0) {
-      onNotify('No questions available yet.', 'error');
+    if (subjectQuestions.length === 0) {
+      onNotify(
+        selectedSubject
+          ? isAr
+            ? `لا توجد أسئلة متاحة في مادة ${selectedSubject.name} حتى الآن.`
+            : `No challenge questions are available yet for ${selectedSubject.name}.`
+          : isAr
+            ? 'لا توجد أسئلة متاحة حتى الآن.'
+            : 'No questions available yet.',
+        'error',
+      );
       return;
     }
-    const shuffled = [...questions]
+    const shuffled = [...subjectQuestions]
       .sort(() => Math.random() - 0.5)
-      .slice(0, Math.min(9, questions.length))
+      .slice(0, Math.min(9, subjectQuestions.length))
       .map((q) => q.id);
     setSoloQIds(shuffled);
     setSoloSolved({});
@@ -90,7 +139,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
     setCwCellInputs({});
     setCwMode('solo');
     setActiveCwId('solo');
-  }, [onNotify, questions]);
+  }, [isAr, onNotify, selectedSubject, subjectQuestions]);
 
   useEffect(() => {
     if (soloTrigger > 0) {
@@ -162,12 +211,33 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
   );
 
   const send1v1 = async (opponentId: string) => {
+    if (selectedSubjectId !== 'all' && subjectQuestions.length === 0) {
+      onNotify(
+        isAr
+          ? `لا توجد أسئلة متاحة لتحدي مادة ${selectedSubject?.name || 'المحددة'} حتى الآن.`
+          : `No challenge questions available yet for ${selectedSubject?.name || 'the selected subject'}.`,
+        'error',
+      );
+      return;
+    }
     try {
       await apiRequest('/api/challenges', {
         method: 'POST',
-        body: JSON.stringify({ opponent_id: opponentId }),
+        body: JSON.stringify({
+          opponent_id: opponentId,
+          ...(selectedSubjectId !== 'all' ? { subject_id: selectedSubjectId } : {}),
+        }),
       });
-      onNotify('1v1 challenge invitation sent!', 'success');
+      onNotify(
+        selectedSubject
+          ? isAr
+            ? `تم إرسال دعوة تحدي 1 ضد 1 في مادة ${selectedSubject.name}!`
+            : `1v1 challenge invitation sent for ${selectedSubject.name}!`
+          : isAr
+            ? 'تم إرسال دعوة تحدي 1 ضد 1!'
+            : '1v1 challenge invitation sent!',
+        'success',
+      );
       await loadChallenges();
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -175,12 +245,33 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
   };
 
   const sendCrossword = async (opponentId: string) => {
+    if (selectedSubjectId !== 'all' && subjectQuestions.length === 0) {
+      onNotify(
+        isAr
+          ? `لا توجد أسئلة متاحة لسباق الكلمات المتقاطعة في مادة ${selectedSubject?.name || 'المحددة'} حتى الآن.`
+          : `No questions available yet for a Crossword Race in ${selectedSubject?.name || 'the selected subject'}.`,
+        'error',
+      );
+      return;
+    }
     try {
       await apiRequest('/api/crosswords', {
         method: 'POST',
-        body: JSON.stringify({ opponent_id: opponentId }),
+        body: JSON.stringify({
+          opponent_id: opponentId,
+          ...(selectedSubjectId !== 'all' ? { subject_id: selectedSubjectId } : {}),
+        }),
       });
-      onNotify('Crossword Race invitation sent!', 'success');
+      onNotify(
+        selectedSubject
+          ? isAr
+            ? `تم إرسال دعوة سباق الكلمات المتقاطعة في مادة ${selectedSubject.name}!`
+            : `Crossword Race invitation sent for ${selectedSubject.name}!`
+          : isAr
+            ? 'تم إرسال دعوة سباق الكلمات المتقاطعة!'
+            : 'Crossword Race invitation sent!',
+        'success',
+      );
       await loadChallenges();
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -336,33 +427,99 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900">1v1 Duels &amp; Crossword Race</h2>
+          <h2 className="text-2xl font-bold text-slate-900">
+            {isAr ? 'منافسات 1 ضد 1 وسباق الكلمات المتقاطعة' : '1v1 Duels & Crossword Race'}
+          </h2>
           <p className="mt-0.5 text-sm text-slate-600">
-            Challenge a classmate to a 60-second 1v1 duel with steals, or race a 3×3 Crossword Grid for +50 points.
+            {isAr
+              ? 'اختر المادة وتحدَّ زميلك في مواجهة لمدة 60 ثانية أو سباق شبكة 3×3 لربح +50 نقطة.'
+              : 'Choose a subject and challenge a classmate to a 60-second 1v1 duel with steals, or race a 3×3 Crossword Grid for +50 points.'}
           </p>
         </div>
         <button
           type="button"
           onClick={startSoloCrossword}
-          className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+          className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
         >
           <Grid3X3 className="h-4 w-4" />
-          Play Solo Crossword (2 min)
+          {selectedSubject
+            ? isAr
+              ? `كلمات متقاطعة فردية (${selectedSubject.name})`
+              : `Solo Crossword (${selectedSubject.name})`
+            : isAr
+              ? 'كلمات متقاطعة فردية (دقيقتان)'
+              : 'Play Solo Crossword (2 min)'}
         </button>
       </div>
+
+      {/* Challenge Subject Selector */}
+      {subjects.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50/50 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <label
+              htmlFor="challenge-subject-select"
+              className="text-xs font-bold text-slate-800 whitespace-nowrap"
+            >
+              {isAr ? 'مادة التحدي:' : 'Challenge Subject:'}
+            </label>
+            <select
+              id="challenge-subject-select"
+              value={selectedSubjectId}
+              onChange={(e) => setSelectedSubjectId(e.target.value)}
+              className="w-full sm:w-auto sm:min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+            >
+              <option value="all">
+                {isAr
+                  ? `كل المواد المسندة (${questions.length} سؤال)`
+                  : `All Assigned Subjects (${questions.length} questions)`}
+              </option>
+              {subjects.map((sub) => {
+                const subQCount = questions.filter((q) => topicSubjectMap.get(q.topic_id) === sub.id).length;
+                return (
+                  <option key={sub.id} value={sub.id}>
+                    {sub.icon} {sub.name} ({subQCount} {isAr ? 'سؤال' : 'Q'})
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+          <p className="text-xs text-slate-600">
+            {selectedSubject
+              ? subjectQuestions.length > 0
+                ? isAr
+                  ? `ستقتصر أسئلة التحدي والسباق على مادة ${selectedSubject.name} فقط (${subjectQuestions.length} سؤال متاح).`
+                  : `All 1v1 & Crossword questions will strictly come from ${selectedSubject.name} (${subjectQuestions.length} available).`
+                : isAr
+                  ? `لا توجد أسئلة مضافة لمادة ${selectedSubject.name} بعد.`
+                  : `No questions added for ${selectedSubject.name} yet.`
+              : isAr
+                ? 'تشمل التحديات أسئلة من جميع المواد المسندة لك.'
+                : 'Challenges pull questions across all subjects assigned to you.'}
+          </p>
+        </div>
+      )}
 
       {/* Incoming Invites */}
       {(incoming1v1.length > 0 || incomingCw.length > 0) && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-2.5">
-          <h3 className="text-sm font-bold text-amber-900">Incoming Challenge Invitations</h3>
+          <h3 className="text-sm font-bold text-amber-900">
+            {isAr ? 'دعوات التحدي الواردة' : 'Incoming Challenge Invitations'}
+          </h3>
           {incoming1v1.map((c) => (
             <div
               key={c.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white p-3"
             >
-              <span className="text-sm font-semibold text-slate-900">
-                {c.challenger_name} challenges you to a 1v1 Duel!
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-slate-900">
+                  {c.challenger_name} challenges you to a 1v1 Duel!
+                </span>
+                {c.subject_name && (
+                  <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
+                    {c.subject_name}
+                  </span>
+                )}
+              </div>
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -386,9 +543,16 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
               key={c.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white p-3"
             >
-              <span className="text-sm font-semibold text-slate-900">
-                {c.challenger_name} challenged you to a Crossword Race (+50 pts)!
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-slate-900">
+                  {c.challenger_name} challenged you to a Crossword Race (+50 pts)!
+                </span>
+                {c.subject_name && (
+                  <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
+                    {c.subject_name}
+                  </span>
+                )}
+              </div>
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -413,7 +577,9 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
       {/* Active Matches */}
       {(active1v1.length > 0 || activeCw.length > 0) && (
         <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 space-y-2.5">
-          <h3 className="text-sm font-bold text-blue-900">Active Matches</h3>
+          <h3 className="text-sm font-bold text-blue-900">
+            {isAr ? 'المباريات النشطة' : 'Active Matches'}
+          </h3>
           {active1v1.map((c) => {
             const opp = c.challenger_id === currentUser.id ? c.opponent_name : c.challenger_name;
             return (
@@ -421,7 +587,14 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                 key={c.id}
                 className="flex items-center justify-between rounded-lg border border-blue-200 bg-white p-3"
               >
-                <span className="text-sm font-semibold text-slate-900">1v1 Duel vs {opp}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-slate-900">1v1 Duel vs {opp}</span>
+                  {c.subject_name && (
+                    <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
+                      {c.subject_name}
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -443,7 +616,14 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                 key={c.id}
                 className="flex items-center justify-between rounded-lg border border-amber-200 bg-white p-3"
               >
-                <span className="text-sm font-semibold text-slate-900">Crossword Race vs {opp}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-slate-900">Crossword Race vs {opp}</span>
+                  {c.subject_name && (
+                    <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
+                      {c.subject_name}
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -465,8 +645,18 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
       <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-bold text-slate-900">Challenge a Classmate</h3>
-            <p className="text-xs text-slate-500">Pick a peer for a 1v1 Duel or 3×3 Crossword Race</p>
+            <h3 className="text-base font-bold text-slate-900">
+              {isAr ? 'تحدَّ زميلاً' : 'Challenge a Classmate'}
+            </h3>
+            <p className="text-xs text-slate-500">
+              {selectedSubject
+                ? isAr
+                  ? `اختر زميلاً لمواجهة 1 ضد 1 أو سباق في مادة ${selectedSubject.name}`
+                  : `Pick a peer for a 1v1 Duel or 3×3 Crossword Race in ${selectedSubject.name}`
+                : isAr
+                  ? 'اختر زميلاً لمواجهة 1 ضد 1 أو سباق كلمات متقاطعة 3×3'
+                  : 'Pick a peer for a 1v1 Duel or 3×3 Crossword Race'}
+            </p>
           </div>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -530,14 +720,15 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
           <p className="text-sm text-slate-500">No completed challenges yet.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
+            <table className="w-full min-w-[580px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="px-3 py-2">When</th>
-                  <th className="px-3 py-2">Opponent</th>
-                  <th className="px-3 py-2">Your Pts</th>
-                  <th className="px-3 py-2">Their Pts</th>
-                  <th className="px-3 py-2">Result</th>
+                  <th className="px-3 py-2 whitespace-nowrap">When</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Subject</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Opponent</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Your Pts</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Their Pts</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Result</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -559,6 +750,9 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                       <td className="px-3 py-2 text-xs text-slate-500">
                         {new Date(c.created_at).toLocaleDateString()}
                       </td>
+                      <td className="px-3 py-2 text-xs font-semibold text-teal-800">
+                        {c.subject_name || 'All'}
+                      </td>
                       <td className="px-3 py-2 font-medium text-slate-900">{opp}</td>
                       <td className="px-3 py-2 font-mono-num font-semibold">{myPts}</td>
                       <td className="px-3 py-2 font-mono-num text-slate-600">{theirPts}</td>
@@ -578,7 +772,14 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
-                <p className="text-xs font-semibold text-slate-500">Round Timer</p>
+                <div className="flex items-center gap-2">
+                  <p className="text-xs font-semibold text-slate-500">Round Timer</p>
+                  {activeChallenge.subject_name && (
+                    <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
+                      {activeChallenge.subject_name}
+                    </span>
+                  )}
+                </div>
                 <p
                   className={`font-mono-num text-2xl font-bold ${
                     challengeUrgent ? 'text-rose-600' : 'text-slate-900'
@@ -888,9 +1089,16 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
           <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-4 sm:p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
-                <p className="text-xs font-semibold text-slate-500">
-                  {cwMode === 'solo' ? 'Solo Practice Timer' : 'Crossword Race Timer'}
-                </p>
+                <div className="flex items-center gap-2">
+                  <p className="text-xs font-semibold text-slate-500">
+                    {cwMode === 'solo' ? 'Solo Practice Timer' : 'Crossword Race Timer'}
+                  </p>
+                  {(cwMode === 'solo' ? selectedSubject?.name : activeCrossword?.subject_name) && (
+                    <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
+                      {cwMode === 'solo' ? selectedSubject?.name : activeCrossword?.subject_name}
+                    </span>
+                  )}
+                </div>
                 <p className={`font-mono-num text-2xl font-bold ${cwUrgent ? 'text-rose-600' : 'text-slate-900'}`}>
                   {cwTimerText}
                 </p>

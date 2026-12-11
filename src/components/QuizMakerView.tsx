@@ -59,6 +59,8 @@ interface QuizMakerViewProps {
   topics: Topic[];
   users: UserProfile[];
   bankQuestions: MathQuestion[];
+  selectedSubjectId?: string;
+  onSelectSubjectId?: (subjectId: string) => void;
   realtimeTick: number;
   readOnly?: boolean;
   addOnly?: boolean;
@@ -177,6 +179,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   topics,
   users,
   bankQuestions,
+  selectedSubjectId: propSelectedSubjectId,
+  onSelectSubjectId,
   realtimeTick,
   readOnly = false,
   addOnly = false,
@@ -209,7 +213,12 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   // STUDENT QUIZ TAKER & REVIEW WORKSPACE
   // ==========================================
   const [studentFilter, setStudentFilter] = useState<'todo' | 'completed' | 'all'>('todo');
-  const [studentSubjectFilter, setStudentSubjectFilter] = useState<string>('all');
+  const [localStudentSubjectFilter, setLocalStudentSubjectFilter] = useState<string>('all');
+  const studentSubjectFilter = propSelectedSubjectId ?? localStudentSubjectFilter;
+  const setStudentSubjectFilter = (val: string) => {
+    setLocalStudentSubjectFilter(val);
+    onSelectSubjectId?.(val);
+  };
   const [activeTakeQuizId, setActiveTakeQuizId] = useState<string | null>(null);
   const [activeReviewQuizId, setActiveReviewQuizId] = useState<string | null>(null);
   const [studentAnswers, setStudentAnswers] = useState<Record<string, string>>({});

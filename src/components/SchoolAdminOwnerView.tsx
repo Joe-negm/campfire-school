@@ -2157,19 +2157,24 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </form>
         )}
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 overflow-hidden">
+          <p className="mb-2 text-[11px] font-medium text-slate-400 md:hidden">
+            {lang === 'ar'
+              ? 'اسحب الجدول أفقياً لعرض جميع الأعمدة ←'
+              : 'Swipe table horizontally to view all columns →'}
+          </p>
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
+            <table className="w-full min-w-[920px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="px-3 py-2.5">Logo (PNG)</th>
-                  <th className="px-3 py-2.5">School Name</th>
-                  <th className="px-3 py-2.5">District</th>
-                  <th className="px-3 py-2.5">{lang === 'ar' ? 'الثيم والخلفية' : 'App Theme & BG'}</th>
-                  <th className="px-3 py-2.5">App Link &amp; QR</th>
-                  <th className="px-3 py-2.5">Admins &amp; Teachers</th>
-                  <th className="px-3 py-2.5">Students</th>
-                  {!readOnly && <th className="px-3 py-2.5 text-right">Actions</th>}
+                  <th className="px-3 py-2.5 whitespace-nowrap">Logo (PNG)</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">School Name</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">District</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'الثيم والخلفية' : 'App Theme & BG'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">App Link &amp; QR</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Admins &amp; Teachers</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Students</th>
+                  {!readOnly && <th className="px-3 py-2.5 text-right whitespace-nowrap">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -2178,22 +2183,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   const sBg = resolveSafeUploadImageUrl(s.background_url);
                   return (
                   <tr key={s.id}>
-                    <td className="px-3 py-3">
+                    <td className="px-3 py-3 whitespace-nowrap">
                       <div className="flex items-center gap-2.5">
                         {s.logo_url ? (
                           <img
                             src={s.logo_url}
                             alt={`${s.name} logo`}
                             referrerPolicy="no-referrer"
-                            className="h-9 w-9 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                            className="h-9 w-9 rounded-lg border border-slate-200 bg-white object-contain p-0.5 shrink-0"
                           />
                         ) : (
-                          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-400">
+                          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-400 shrink-0">
                             <Building2 className="h-4 w-4" />
                           </div>
                         )}
                         {!readOnly && (
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 shrink-0">
                             <label className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap">
                               <Upload className="h-3 w-3 text-teal-600" />
                               {uploadingLogoSchoolId === s.id ? 'Uploading…' : s.logo_url ? 'Change PNG' : 'Upload PNG'}
@@ -2220,7 +2225,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                   onNotify('School logo removed.', 'info');
                                   await onRefresh();
                                 }}
-                                className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                                className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer whitespace-nowrap shrink-0"
                               >
                                 Clear
                               </button>
@@ -2229,26 +2234,28 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-3 font-bold text-slate-900">
+                    <td className="px-3 py-3 font-bold text-slate-900 min-w-[180px] max-w-[240px]">
                       {onEnterSchool && !readOnly ? (
                         <button
                           type="button"
                           onClick={() => onEnterSchool(s)}
-                          className="group inline-flex items-center gap-2 text-left font-bold text-teal-800 hover:text-teal-600 hover:underline cursor-pointer"
+                          className="group inline-flex max-w-full items-center gap-2 text-left font-bold text-teal-800 hover:text-teal-600 hover:underline cursor-pointer"
                           title={`Open ${s.name} as a separate school system`}
                         >
-                          <span>{s.name}</span>
+                          <span className="truncate">{s.name}</span>
                           {activeOwnerSchool?.id === s.id && (
-                            <span className="rounded-md bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold text-teal-800">
+                            <span className="rounded-md bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold text-teal-800 shrink-0">
                               Active
                             </span>
                           )}
                         </button>
                       ) : (
-                        s.name
+                        <span className="block truncate" title={s.name}>{s.name}</span>
                       )}
                     </td>
-                    <td className="px-3 py-3 text-xs text-slate-500">{s.district || '—'}</td>
+                    <td className="px-3 py-3 text-xs text-slate-500 max-w-[160px] truncate" title={s.district || undefined}>
+                      {s.district || '—'}
+                    </td>
                     <td className="px-3 py-3 whitespace-nowrap">
                       <div className="flex items-center gap-2">
                         {sBg ? (
@@ -2322,10 +2329,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         </button>
                       </div>
                     </td>
-                    <td className="px-3 py-3 font-mono-num">
+                    <td className="px-3 py-3 font-mono-num whitespace-nowrap">
                       {users.filter((u) => u.school_id === s.id && (u.role === 'teacher' || u.role === 'admin')).length}
                     </td>
-                    <td className="px-3 py-3 font-mono-num">
+                    <td className="px-3 py-3 font-mono-num whitespace-nowrap">
                       {users.filter((u) => u.school_id === s.id && u.role === 'student').length}
                     </td>
                     {!readOnly && (
@@ -3347,20 +3354,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         </div>
 
         {/* Staff Directory Table */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 overflow-hidden">
           <h3 className="mb-3 text-base font-bold text-slate-900">
             {isOwnerOrAdmin ? 'Staff & Parent Directory' : 'Supervised Team Directory'}
           </h3>
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
+            <table className="w-full min-w-[820px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="px-3 py-2.5">Name</th>
-                  <th className="px-3 py-2.5">Hierarchy &amp; Title</th>
-                  <th className="px-3 py-2.5">Department</th>
-                  <th className="px-3 py-2.5">Assigned Subjects</th>
-                  {!hideSubscriptionUi && <th className="px-3 py-2.5">Status</th>}
-                  <th className="px-3 py-2.5 text-right">Action</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Name</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Hierarchy &amp; Title</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Department</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Assigned Subjects</th>
+                  {!hideSubscriptionUi && <th className="px-3 py-2.5 whitespace-nowrap">Status</th>}
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -3385,19 +3392,21 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
                   return (
                     <tr key={u.id}>
-                      <td className="px-3 py-3 font-medium text-slate-900">
-                        <div className="flex items-center gap-2.5">
-                          <UserAvatar name={u.full_name} avatarUrl={u.avatar_url} size="sm" />
+                      <td className="px-3 py-3 font-medium text-slate-900 max-w-[230px]">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="shrink-0">
+                            <UserAvatar name={u.full_name} avatarUrl={u.avatar_url} size="sm" />
+                          </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span>{u.full_name}</span>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="truncate">{u.full_name}</span>
                               {u.id === currentUser.id && (
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 shrink-0">
                                   You
                                 </span>
                               )}
                             </div>
-                            <span className="block text-xs text-slate-400">{u.email}</span>
+                            <span className="block truncate text-xs text-slate-400">{u.email}</span>
                           </div>
                         </div>
                       </td>
@@ -7210,13 +7219,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   </div>
                 </div>
 
-                <div className="max-h-52 overflow-y-auto rounded-lg border border-emerald-200 bg-white">
-                  <table className="w-full text-start text-[11px]">
+                <div className="max-h-52 overflow-auto rounded-lg border border-emerald-200 bg-white">
+                  <table className="w-full min-w-[420px] text-start text-[11px]">
                     <thead className="sticky top-0 bg-emerald-50 text-emerald-900 font-bold">
                       <tr>
-                        <th className="px-2.5 py-1.5 text-start">{lang === 'ar' ? 'الاسم' : 'Name'}</th>
-                        <th className="px-2.5 py-1.5 text-start">{lang === 'ar' ? 'اسم المستخدم' : 'Username'}</th>
-                        <th className="px-2.5 py-1.5 text-start">{lang === 'ar' ? 'كلمة المرور' : 'Password'}</th>
+                        <th className="px-2.5 py-1.5 text-start whitespace-nowrap">{lang === 'ar' ? 'الاسم' : 'Name'}</th>
+                        <th className="px-2.5 py-1.5 text-start whitespace-nowrap">{lang === 'ar' ? 'اسم المستخدم' : 'Username'}</th>
+                        <th className="px-2.5 py-1.5 text-start whitespace-nowrap">{lang === 'ar' ? 'كلمة المرور' : 'Password'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-emerald-100">
@@ -7536,18 +7545,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
+            <table className="w-full min-w-[960px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="px-3 py-2">Rank</th>
-                  <th className="px-3 py-2">Student</th>
-                  <th className="px-3 py-2">Class</th>
-                  <th className="px-3 py-2">Year Group</th>
-                  <th className="px-3 py-2">Teacher</th>
-                  <th className="px-3 py-2">{lang === 'ar' ? 'المواد' : 'Subjects'}</th>
-                  <th className="px-3 py-2">Solved</th>
-                  <th className="px-3 py-2">Score</th>
-                  <th className="px-3 py-2 text-right">Actions</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Rank</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Student</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Class</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Year Group</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Teacher</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'المواد' : 'Subjects'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Solved</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Score</th>
+                  <th className="px-3 py-2 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -7571,21 +7580,23 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     const effectiveSubjects = subjects.filter((sub) => effectiveSubjectIds.includes(sub.id));
                     return (
                     <tr key={s.id} className="hover:bg-slate-50">
-                      <td className="px-3 py-2.5 font-mono-num font-bold">
+                      <td className="px-3 py-2.5 font-mono-num font-bold whitespace-nowrap">
                         #{s.rank}
                         {s.tied && <span className="ml-1 text-xs font-normal text-amber-700">(tied)</span>}
                       </td>
-                      <td className="px-3 py-2.5 font-medium text-slate-900">
-                        <div className="flex items-center gap-2">
-                          <UserAvatar name={s.full_name} avatarUrl={s.avatar_url} size="sm" />
-                          <div>
-                            <span>{s.full_name}</span>
+                      <td className="px-3 py-2.5 font-medium text-slate-900 min-w-[180px] max-w-[230px]">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="shrink-0">
+                            <UserAvatar name={s.full_name} avatarUrl={s.avatar_url} size="sm" />
+                          </div>
+                          <div className="min-w-0">
+                            <span className="block truncate">{s.full_name}</span>
                             {isCredPending ? (
-                              <span className="block text-xs font-semibold text-amber-700">
+                              <span className="block truncate text-xs font-semibold text-amber-700">
                                 Username &amp; password pending
                               </span>
                             ) : (
-                              <span className="block text-xs text-slate-400">
+                              <span className="block truncate text-xs text-slate-400">
                                 {s.username}
                                 {!hideSubscriptionUi && s.subscription_waived ? (
                                   <span className="ml-1.5 text-[10px] font-semibold text-emerald-700">
@@ -7804,11 +7815,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             Assign each teacher or subject staff member to one or multiple subjects so they can divide those subjects into topics and manage questions.
           </p>
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
+            <table className="w-full min-w-[540px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="px-3 py-2">Subject Staff</th>
-                  <th className="px-3 py-2">Assigned Subjects (One or Multiple)</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Subject Staff</th>
+                  <th className="px-3 py-2 whitespace-nowrap">Assigned Subjects (One or Multiple)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

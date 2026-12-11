@@ -13,6 +13,8 @@ interface StudentPracticeViewProps {
   topics: Topic[];
   questions: MathQuestion[];
   solvedIds: Set<string>;
+  selectedSubjectId?: string;
+  onSelectSubjectId?: (subjectId: string) => void;
   onAttemptSuccess: (questionId: string, result: AttemptResult) => void;
   onOpenMeasure: (url: string, tool: 'protractor' | 'ruler', widthCm?: number | null) => void;
   onOpenZoom: (url: string) => void;
@@ -26,6 +28,8 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
   topics,
   questions,
   solvedIds,
+  selectedSubjectId: propSelectedSubjectId,
+  onSelectSubjectId,
   onAttemptSuccess,
   onOpenMeasure,
   onOpenZoom,
@@ -33,7 +37,12 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
   onNotify,
 }) => {
   const { lang, t } = useI18n();
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('all');
+  const [localSubjectId, setLocalSubjectId] = useState<string>('all');
+  const selectedSubjectId = propSelectedSubjectId ?? localSubjectId;
+  const setSelectedSubjectId = (val: string) => {
+    setLocalSubjectId(val);
+    onSelectSubjectId?.(val);
+  };
   const [activeTopicId, setActiveTopicId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'unsolved' | 'solved'>('all');
   const [slotValues, setSlotValues] = useState<Record<string, string[]>>({});
@@ -57,6 +66,17 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
   >({});
 
   const activeTopic = topics.find((t) => t.id === activeTopicId) || null;
+
+  useEffect(() => {
+    if (
+      activeTopicId &&
+      selectedSubjectId !== 'all' &&
+      activeTopic &&
+      activeTopic.subject_id !== selectedSubjectId
+    ) {
+      setActiveTopicId(null);
+    }
+  }, [activeTopic, activeTopicId, selectedSubjectId]);
 
   const getSlots = (q: MathQuestion): string[] => {
     const count = Math.max(1, q.slot_count || 1);
@@ -340,40 +360,54 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
             </p>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {topics
-              .filter((topic) => selectedSubjectId === 'all' || topic.subject_id === selectedSubjectId)
-              .map((topic) => {
-                const sub = subjects.find((s) => s.id === topic.subject_id);
-                const topicQs = questions.filter((q) => q.topic_id === topic.id);
-                const solvedCount = topicQs.filter((q) => solvedIds.has(q.id)).length;
-                return (
-                  <button
-                    key={topic.id}
-                    type="button"
-                    onClick={() => setActiveTopicId(topic.id)}
-                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-start transition-transform hover:-translate-y-0.5 hover:border-blue-300 cursor-pointer"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-3xl">{topic.icon}</span>
-                        {sub && (
-                          <span className="text-[11px] font-semibold text-teal-700">
-                            {sub.icon} {sub.name}
-                          </span>
-                        )}
+          {(() => {
+            const visibleTopics = topics.filter(
+              (topic) => selectedSubjectId === 'all' || topic.subject_id === selectedSubjectId,
+            );
+            if (visibleTopics.length === 0) {
+              return (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+                  {lang === 'ar'
+                    ? 'لا توجد دروس مضافة لهذه المادة حتى الآن.'
+                    : 'No topics available for this subject yet.'}
+                </div>
+              );
+            }
+            return (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {visibleTopics.map((topic) => {
+                  const sub = subjects.find((s) => s.id === topic.subject_id);
+                  const topicQs = questions.filter((q) => q.topic_id === topic.id);
+                  const solvedCount = topicQs.filter((q) => solvedIds.has(q.id)).length;
+                  return (
+                    <button
+                      key={topic.id}
+                      type="button"
+                      onClick={() => setActiveTopicId(topic.id)}
+                      className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-start transition-transform hover:-translate-y-0.5 hover:border-blue-300 cursor-pointer"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-3xl">{topic.icon}</span>
+                          {sub && (
+                            <span className="text-[11px] font-semibold text-teal-700">
+                              {sub.icon} {sub.name}
+                            </span>
+                          )}
+                        </div>
+                        <h3 dir="auto" className="mt-3 text-lg font-bold text-slate-900">{topic.name}</h3>
+                        <p dir="auto" className="mt-1 text-xs leading-relaxed text-slate-600">{topic.description || topic.stage_group}</p>
                       </div>
-                      <h3 dir="auto" className="mt-3 text-lg font-bold text-slate-900">{topic.name}</h3>
-                      <p dir="auto" className="mt-1 text-xs leading-relaxed text-slate-600">{topic.description || topic.stage_group}</p>
-                    </div>
-                    <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs font-semibold text-slate-600">
-                      <span>{topicQs.length} {lang === 'ar' ? 'أسئلة' : 'Questions'}</span>
-                      <span className="text-emerald-700">{solvedCount} {t('solved', 'Solved')}</span>
-                    </div>
-                  </button>
-                );
-              })}
-          </div>
+                      <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs font-semibold text-slate-600">
+                        <span>{topicQs.length} {lang === 'ar' ? 'أسئلة' : 'Questions'}</span>
+                        <span className="text-emerald-700">{solvedCount} {t('solved', 'Solved')}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </>
       ) : (
         <div className="space-y-5">

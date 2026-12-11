@@ -318,13 +318,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
+              <table className="w-full min-w-[680px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="px-3 py-2.5">Student</th>
-                    <th className="px-3 py-2.5">Class</th>
-                    <th className="px-3 py-2.5">Status</th>
-                    <th className="px-3 py-2.5">Note</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Student</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Class</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Note</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -392,14 +392,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
+              <table className="w-full min-w-[580px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="px-3 py-2.5">Date</th>
-                    <th className="px-3 py-2.5">Student</th>
-                    <th className="px-3 py-2.5">Class</th>
-                    <th className="px-3 py-2.5">Status</th>
-                    <th className="px-3 py-2.5">Note</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Date</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Student</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Class</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Note</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">

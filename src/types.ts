@@ -28,6 +28,10 @@ export interface UserProfile {
   redeemed_promo_code?: string | null;
   avatar_url?: string | null;
   last_seen_at?: string | null;
+  whatsapp_phone?: string | null;
+  whatsapp_enabled?: boolean;
+  whatsapp_linked_at?: string | null;
+  whatsapp_preferences?: WhatsAppNotificationPreferences;
   created_at: string;
 }
 
@@ -440,6 +444,8 @@ export interface Challenge {
   opponent_id: string;
   challenger_name?: string;
   opponent_name?: string;
+  subject_id?: string | null;
+  subject_name?: string | null;
   status: 'pending' | 'active' | 'completed' | 'declined' | 'cancelled';
   challenger_question_id: string;
   opponent_question_id: string;
@@ -461,6 +467,8 @@ export interface CrosswordChallenge {
   opponent_id: string;
   challenger_name?: string;
   opponent_name?: string;
+  subject_id?: string | null;
+  subject_name?: string | null;
   status: 'pending' | 'active' | 'completed' | 'declined';
   question_ids: string[];
   challenger_progress: Record<string, boolean>;
@@ -930,5 +938,43 @@ export interface HomeworkCheckRecord {
   last_notified_at?: string | null;
   marked_by: string;
   updated_at: string;
+}
+
+export type WhatsAppNotificationCategory =
+  | 'attendance'
+  | 'homework'
+  | 'marks'
+  | 'messages'
+  | 'weekly_plans'
+  | 'certificates'
+  | 'lessons'
+  | 'test';
+
+export type WhatsAppPreferenceCategory = Exclude<WhatsAppNotificationCategory, 'test'>;
+export type WhatsAppNotificationPreferences = Record<WhatsAppPreferenceCategory, boolean>;
+
+export interface WhatsAppNotificationRecord {
+  id: string;
+  parent_id: string;
+  parent_name?: string;
+  student_id?: string | null;
+  student_name?: string | null;
+  school_id?: string | null;
+  category: WhatsAppNotificationCategory;
+  title: string;
+  message: string;
+  phone: string;
+  provider: 'meta_cloud' | 'twilio' | 'webhook' | 'none';
+  status: 'sent' | 'queued_no_provider' | 'failed';
+  error_detail?: string | null;
+  provider_message_id?: string | null;
+  created_at: string;
+}
+
+export interface WhatsAppProviderStatus {
+  configured: boolean;
+  provider: 'meta_cloud' | 'twilio' | 'webhook' | 'none';
+  label: string;
+  provider_label?: string;
 }
 

@@ -1012,15 +1012,15 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                       </p>
                     ) : (
                       <div className="overflow-x-auto">
-                        <table className="w-full border-collapse text-left text-sm">
+                        <table className="w-full min-w-[640px] border-collapse text-left text-sm">
                           <thead>
                             <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                              <th className="px-3 py-2">Student</th>
-                              <th className="px-3 py-2">Mark /{selectedQuiz.max_mark}</th>
-                              <th className="px-3 py-2">%</th>
-                              {eqTarget && <th className="px-3 py-2">Equivalent /{eqTarget}</th>}
-                              <th className="px-3 py-2">Note</th>
-                              {canAddMarksOnQuiz && <th className="px-3 py-2">AI Grade</th>}
+                              <th className="px-3 py-2 whitespace-nowrap">Student</th>
+                              <th className="px-3 py-2 whitespace-nowrap">Mark /{selectedQuiz.max_mark}</th>
+                              <th className="px-3 py-2 whitespace-nowrap">%</th>
+                              {eqTarget && <th className="px-3 py-2 whitespace-nowrap">Equivalent /{eqTarget}</th>}
+                              <th className="px-3 py-2 whitespace-nowrap">Note</th>
+                              {canAddMarksOnQuiz && <th className="px-3 py-2 whitespace-nowrap">AI Grade</th>}
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -1247,14 +1247,14 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
+                <table className="w-full min-w-[560px] border-collapse text-left text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="px-3 py-2">Student</th>
-                      <th className="px-3 py-2">Items Recorded</th>
-                      <th className="px-3 py-2">Raw Sum</th>
-                      <th className="px-3 py-2">Combined %</th>
-                      <th className="px-3 py-2">Equivalent /{calcTargetOutOf}</th>
+                      <th className="px-3 py-2 whitespace-nowrap">Student</th>
+                      <th className="px-3 py-2 whitespace-nowrap">Items Recorded</th>
+                      <th className="px-3 py-2 whitespace-nowrap">Raw Sum</th>
+                      <th className="px-3 py-2 whitespace-nowrap">Combined %</th>
+                      <th className="px-3 py-2 whitespace-nowrap">Equivalent /{calcTargetOutOf}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1404,15 +1404,15 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
+                <table className="w-full min-w-[560px] border-collapse text-left text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="px-3 py-2">Student</th>
-                      <th className="px-3 py-2">
+                      <th className="px-3 py-2 whitespace-nowrap">Student</th>
+                      <th className="px-3 py-2 whitespace-nowrap">
                         {activeCriterionName || 'Criterion'} /{evalMaxScore}
                       </th>
-                      <th className="px-3 py-2">%</th>
-                      <th className="px-3 py-2">Note</th>
+                      <th className="px-3 py-2 whitespace-nowrap">%</th>
+                      <th className="px-3 py-2 whitespace-nowrap">Note</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1496,14 +1496,14 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 <p className="text-xs text-slate-500">No behavior or custom criteria marks recorded yet.</p>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
+                  <table className="w-full min-w-[640px] border-collapse text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                        <th className="px-3 py-2">Date</th>
-                        <th className="px-3 py-2">Student</th>
-                        <th className="px-3 py-2">Variable</th>
-                        <th className="px-3 py-2">Score</th>
-                        <th className="px-3 py-2">Note</th>
+                        <th className="px-3 py-2 whitespace-nowrap">Date</th>
+                        <th className="px-3 py-2 whitespace-nowrap">Student</th>
+                        <th className="px-3 py-2 whitespace-nowrap">Variable</th>
+                        <th className="px-3 py-2 whitespace-nowrap">Score</th>
+                        <th className="px-3 py-2 whitespace-nowrap">Note</th>
                         <th className="px-3 py-2"></th>
                       </tr>
                     </thead>
@@ -1946,13 +1946,13 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           <div>
             <h3 className="mb-2 text-base font-bold text-slate-900">Topic Breakdown</h3>
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
+              <table className="w-full min-w-[520px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="px-3 py-2">Topic</th>
-                    <th className="px-3 py-2">Attempts</th>
-                    <th className="px-3 py-2">Accuracy</th>
-                    <th className="px-3 py-2">Solved</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Topic</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Attempts</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Accuracy</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Solved</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2003,15 +2003,15 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               </label>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
+              <table className="w-full min-w-[520px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="px-3 py-2">Quiz</th>
-                    <th className="px-3 py-2">Date</th>
-                    <th className="px-3 py-2">Mark</th>
-                    <th className="px-3 py-2">%</th>
-                    {rptEqTarget && <th className="px-3 py-2">Equivalent /{rptEqTarget}</th>}
-                    <th className="px-3 py-2">Class Avg</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Quiz</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Date</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Mark</th>
+                    <th className="px-3 py-2 whitespace-nowrap">%</th>
+                    {rptEqTarget && <th className="px-3 py-2 whitespace-nowrap">Equivalent /{rptEqTarget}</th>}
+                    <th className="px-3 py-2 whitespace-nowrap">Class Avg</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2069,13 +2069,13 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                   ))}
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
+                  <table className="w-full min-w-[560px] border-collapse text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                        <th className="px-3 py-2">Date</th>
-                        <th className="px-3 py-2">Variable</th>
-                        <th className="px-3 py-2">Score</th>
-                        <th className="px-3 py-2">Teacher Note</th>
+                        <th className="px-3 py-2 whitespace-nowrap">Date</th>
+                        <th className="px-3 py-2 whitespace-nowrap">Variable</th>
+                        <th className="px-3 py-2 whitespace-nowrap">Score</th>
+                        <th className="px-3 py-2 whitespace-nowrap">Teacher Note</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -2283,17 +2283,17 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm">
+          <table className="w-full min-w-[820px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <th className="px-3 py-2">Student</th>
-                <th className="px-3 py-2">Class</th>
-                <th className="px-3 py-2">Accuracy</th>
-                <th className="px-3 py-2">Quiz Avg</th>
-                <th className="px-3 py-2">Criteria Avg</th>
-                <th className="px-3 py-2">Attendance</th>
-                <th className="px-3 py-2">Notes</th>
-                <th className="px-3 py-2">Status</th>
+                <th className="px-3 py-2 whitespace-nowrap">Student</th>
+                <th className="px-3 py-2 whitespace-nowrap">Class</th>
+                <th className="px-3 py-2 whitespace-nowrap">Accuracy</th>
+                <th className="px-3 py-2 whitespace-nowrap">Quiz Avg</th>
+                <th className="px-3 py-2 whitespace-nowrap">Criteria Avg</th>
+                <th className="px-3 py-2 whitespace-nowrap">Attendance</th>
+                <th className="px-3 py-2 whitespace-nowrap">Notes</th>
+                <th className="px-3 py-2 whitespace-nowrap">Status</th>
                 <th className="px-3 py-2"></th>
               </tr>
             </thead>

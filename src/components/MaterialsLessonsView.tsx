@@ -38,6 +38,8 @@ interface MaterialsLessonsViewProps {
   subjects: Subject[];
   topics: Topic[];
   users: UserProfile[];
+  selectedSubjectId?: string;
+  onSelectSubjectId?: (subjectId: string) => void;
   realtimeTick: number;
   readOnly?: boolean;
   addOnly?: boolean;
@@ -58,6 +60,8 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   subjects,
   topics,
   users,
+  selectedSubjectId: propSelectedSubjectId,
+  onSelectSubjectId,
   realtimeTick,
   readOnly = false,
   addOnly = false,
@@ -73,7 +77,12 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   const [materials, setMaterials] = useState<CourseMaterial[]>([]);
   const [lessons, setLessons] = useState<VirtualLesson[]>([]);
   const [filterType, setFilterType] = useState<'all' | MaterialType>('all');
-  const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<string>('all');
+  const [localSubjectFilter, setLocalSubjectFilter] = useState<string>('all');
+  const selectedSubjectFilter = propSelectedSubjectId ?? localSubjectFilter;
+  const setSelectedSubjectFilter = (val: string) => {
+    setLocalSubjectFilter(val);
+    onSelectSubjectId?.(val);
+  };
 
   const yearGroupOptions = Array.from(
     new Set([

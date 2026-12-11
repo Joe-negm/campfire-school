@@ -49,6 +49,13 @@ import {
   type UserRole,
   type VirtualPlatform,
 } from './server/store.ts';
+import {
+  findParentsForStudent,
+  getWhatsAppProviderStatus,
+  normalizeWhatsAppPhone,
+  normalizeWhatsAppPreferences,
+  triggerParentWhatsAppNotifications,
+} from './server/whatsapp.ts';
 
 interface AuthedRequest extends Request {
   authUser?: StoredUser;
@@ -5281,6 +5288,110 @@ async function startServer(): Promise<void> {
     res.json({ user: toPublicUser(target) });
   });
 
+  // --- PARENT WHATSAPP LINKING, PREFERENCES, TEST & LIVE NOTIFICATION FEED ---
+  app.get('/api/parent/whatsapp', requireAuth, requireRole('parent'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const notifications = (db.whatsapp_notifications || [])
+      .filter((n) => n.parent_id === actor.id)
+      .slice(0, 50);
+    res.json({
+      whatsapp_phone: actor.whatsapp_phone ?? null,
+      whatsapp_enabled: actor.whatsapp_enabled !== false,
+      whatsapp_linked_at: actor.whatsapp_linked_at ?? null,
+      whatsapp_preferences: normalizeWhatsAppPreferences(actor.whatsapp_preferences),
+      provider_status: getWhatsAppProviderStatus(),
+      notifications,
+    });
+  });
+
+  app.put('/api/parent/whatsapp', requireAuth, requireRole('parent'), (req: AuthedRequest, res: Response) => {
+    if (req.isAddOnlyStaffView) {
+      res.status(403).json({ error: 'Read-only staff view cannot modify parent WhatsApp settings.' });
+      return;
+    }
+    const actor = req.authUser!;
+    const rawPhone = req.body?.whatsapp_phone ?? req.body?.phone;
+    const normalizedPhone = normalizeWhatsAppPhone(rawPhone);
+    if (!normalizedPhone) {
+      res.status(400).json({
+        error:
+          'Enter a valid WhatsApp phone number including country code (e.g. +201012345678 or +966501234567).',
+      });
+      return;
+    }
+
+    const rawEnabled = req.body?.whatsapp_enabled ?? req.body?.enabled;
+    const rawPrefs = req.body?.whatsapp_preferences ?? req.body?.preferences;
+    actor.whatsapp_phone = normalizedPhone;
+    actor.whatsapp_enabled = rawEnabled !== false;
+    actor.whatsapp_linked_at = actor.whatsapp_linked_at || new Date().toISOString();
+    actor.whatsapp_preferences = normalizeWhatsAppPreferences(rawPrefs);
+    saveDb();
+
+    res.json({
+      user: toPublicUser(actor),
+      whatsapp_phone: actor.whatsapp_phone,
+      whatsapp_enabled: actor.whatsapp_enabled,
+      whatsapp_linked_at: actor.whatsapp_linked_at,
+      whatsapp_preferences: actor.whatsapp_preferences,
+      provider_status: getWhatsAppProviderStatus(),
+    });
+  });
+
+  app.delete('/api/parent/whatsapp', requireAuth, requireRole('parent'), (req: AuthedRequest, res: Response) => {
+    if (req.isAddOnlyStaffView) {
+      res.status(403).json({ error: 'Read-only staff view cannot unlink parent WhatsApp.' });
+      return;
+    }
+    const actor = req.authUser!;
+    actor.whatsapp_phone = null;
+    actor.whatsapp_enabled = false;
+    actor.whatsapp_linked_at = null;
+    saveDb();
+    res.json({
+      user: toPublicUser(actor),
+      provider_status: getWhatsAppProviderStatus(),
+    });
+  });
+
+  app.post('/api/parent/whatsapp/test', requireAuth, requireRole('parent'), (req: AuthedRequest, res: Response) => {
+    if (req.isAddOnlyStaffView) {
+      res.status(403).json({ error: 'Read-only staff view cannot send WhatsApp tests.' });
+      return;
+    }
+    const db = getDb();
+    const actor = req.authUser!;
+    if (!actor.whatsapp_phone) {
+      res.status(400).json({ error: 'Link and save your WhatsApp phone number first.' });
+      return;
+    }
+    const isAr =
+      req.body?.language === 'ar' ||
+      String(req.headers['accept-language'] || '').toLowerCase().startsWith('ar');
+    const school = actor.school_id ? db.schools.find((s) => s.id === actor.school_id) : null;
+    const childNames = db.users
+      .filter((u) => u.role === 'student' && actor.child_ids?.includes(u.id))
+      .map((u) => u.full_name)
+      .join(', ');
+
+    const created = triggerParentWhatsAppNotifications({
+      parents: [actor],
+      schoolId: actor.school_id ?? null,
+      schoolName: school?.name || actor.school_name || 'Campfire',
+      category: 'test',
+      title: isAr ? 'تأكيد ربط واتساب' : 'WhatsApp Link Verified',
+      message: isAr
+        ? `مرحباً ${actor.full_name}، تم تفعيل إشعارات واتساب التلقائية لحسابك${childNames ? ` (${childNames})` : ''}. ستصلك تحديثات الحضور والواجبات والدرجات والرسائل تلقائياً.`
+        : `Hello ${actor.full_name}, automatic WhatsApp updates are active for your parent portal${childNames ? ` (${childNames})` : ''}. You will receive attendance, homework, marks, and school alerts here automatically.`,
+      onEvent: broadcastEvent,
+    });
+    res.json({
+      notification: created[0] || null,
+      provider_status: getWhatsAppProviderStatus(),
+    });
+  });
+
   app.delete('/api/users/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
@@ -7430,6 +7541,50 @@ async function startServer(): Promise<void> {
       });
     });
 
+    const isArAtt =
+      req.body?.language === 'ar' ||
+      String(req.headers['accept-language'] || '').toLowerCase().startsWith('ar');
+    const statusLabelsEn: Record<AttendanceStatus, string> = {
+      present: 'Present',
+      late: 'Late',
+      absent: 'Absent',
+      excused: 'Excused',
+    };
+    const statusLabelsAr: Record<AttendanceStatus, string> = {
+      present: 'حاضر',
+      late: 'متأخر',
+      absent: 'غائب',
+      excused: 'غياب بعذر',
+    };
+    for (const rec of updated as Array<{
+      student_id: string;
+      student_name: string;
+      class_name: string;
+      date: string;
+      status: AttendanceStatus;
+      note?: string;
+      school_id?: string | null;
+    }>) {
+      const student = db.users.find((u) => u.id === rec.student_id);
+      if (!student) continue;
+      const parents = findParentsForStudent(student.id);
+      if (parents.length === 0) continue;
+      const sch = db.schools.find((s) => s.id === (rec.school_id ?? student.school_id));
+      const noteLine = rec.note ? (isArAtt ? ` — ملاحظة: ${rec.note}` : ` — Note: ${rec.note}`) : '';
+      triggerParentWhatsAppNotifications({
+        parents,
+        student,
+        schoolId: rec.school_id ?? student.school_id ?? null,
+        schoolName: sch?.name || student.school_name || 'Campfire',
+        category: 'attendance',
+        title: isArAtt ? 'تحديث الحضور والغياب' : 'Attendance Update',
+        message: isArAtt
+          ? `الطالب/ة ${student.full_name} (${rec.class_name}) بتاريخ ${rec.date}: الحالة "${statusLabelsAr[rec.status]}"${noteLine}.`
+          : `${student.full_name} (${rec.class_name}) on ${rec.date}: Marked "${statusLabelsEn[rec.status]}"${noteLine}.`,
+        onEvent: broadcastEvent,
+      });
+    }
+
     res.json({ updated });
   });
 
@@ -7543,6 +7698,34 @@ async function startServer(): Promise<void> {
     db.materials.unshift(material);
     saveDb();
     broadcastEvent('material:created', { material: { ...material, teacher_name: actor.full_name } });
+
+    const eligibleStudents = db.users.filter(
+      (u) => u.role === 'student' && canViewerAccessMaterial(u, material),
+    );
+    const matTopic = topicId ? db.topics.find((t) => t.id === topicId) : null;
+    const matSub = matTopic ? db.subjects.find((s) => s.id === matTopic.subject_id) : null;
+    const matSchool = db.schools.find((s) => s.id === material.school_id);
+    const isArMat =
+      req.body?.language === 'ar' ||
+      containsArabicText(title) ||
+      containsArabicText(matSub?.name);
+    for (const st of eligibleStudents) {
+      const parents = findParentsForStudent(st.id);
+      if (parents.length === 0) continue;
+      triggerParentWhatsAppNotifications({
+        parents,
+        student: st,
+        schoolId: material.school_id ?? st.school_id ?? null,
+        schoolName: matSchool?.name || st.school_name || 'Campfire',
+        category: 'lessons',
+        title: isArMat ? 'محتوى تعليمي جديد' : 'New Course Material',
+        message: isArMat
+          ? `تمت إضافة "${title}"${matSub ? ` في مادة ${matSub.name}` : ''} للطالب/ة ${st.full_name} بواسطة ${actor.full_name}.`
+          : `New ${type.toUpperCase()} material "${title}"${matSub ? ` (${matSub.name})` : ''} was posted for ${st.full_name} by ${actor.full_name}.`,
+        onEvent: broadcastEvent,
+      });
+    }
+
     res.json({ material });
   });
 
@@ -7665,6 +7848,40 @@ async function startServer(): Promise<void> {
     db.lessons.push(lesson);
     saveDb();
     broadcastEvent('lesson:created', { lesson });
+
+    const lesTopic = topicId ? db.topics.find((t) => t.id === topicId) : null;
+    const lesSub = lesTopic ? db.subjects.find((s) => s.id === lesTopic.subject_id) : null;
+    const lesSchool = db.schools.find((s) => s.id === lesson.school_id);
+    const isArLes =
+      req.body?.language === 'ar' ||
+      containsArabicText(title) ||
+      containsArabicText(lesSub?.name);
+    const eligibleStudents = db.users.filter((st) => {
+      if (st.role !== 'student') return false;
+      if (!isSameSchool(st.school_id, lesson.school_id)) return false;
+      if (!getStudentTeacherIds(st).has(lesson.teacher_id)) return false;
+      if (lesson.topic_id && !isTopicAllowedForStudent(st, lesson.topic_id)) return false;
+      if (!matchesStudentYearGroup(st, lesson.target_year_group)) return false;
+      if (lesson.class_id && st.class_id !== lesson.class_id) return false;
+      return true;
+    });
+    for (const st of eligibleStudents) {
+      const parents = findParentsForStudent(st.id);
+      if (parents.length === 0) continue;
+      triggerParentWhatsAppNotifications({
+        parents,
+        student: st,
+        schoolId: lesson.school_id ?? st.school_id ?? null,
+        schoolName: lesSchool?.name || st.school_name || 'Campfire',
+        category: 'lessons',
+        title: isArLes ? 'حصة مباشرة جديدة' : 'New Virtual Lesson Scheduled',
+        message: isArLes
+          ? `تمت جدولة حصة "${title}"${lesSub ? ` (${lesSub.name})` : ''} للطالب/ة ${st.full_name} بتاريخ ${lesson.scheduled_at.replace('T', ' ').slice(0, 16)}.`
+          : `Live lesson "${title}"${lesSub ? ` (${lesSub.name})` : ''} scheduled for ${st.full_name} at ${lesson.scheduled_at.replace('T', ' ').slice(0, 16)}.`,
+        onEvent: broadcastEvent,
+      });
+    }
+
     res.json({ lesson });
   });
 
@@ -8589,6 +8806,27 @@ async function startServer(): Promise<void> {
         { content_type: 'quiz', content_id: quiz.id, viewer_id: actor.id },
         (u) => u.role === 'owner' || u.role === 'admin' || (u.role === 'teacher' && isSameSchool(u.school_id, actor.school_id)),
       );
+      const parents = findParentsForStudent(actor.id);
+      if (parents.length > 0) {
+        const sch = db.schools.find((s) => s.id === (quiz.school_id ?? actor.school_id));
+        const pct = quiz.max_mark > 0 ? Math.round((totalScore / quiz.max_mark) * 100) : 0;
+        const isArQuiz =
+          req.body?.language === 'ar' ||
+          containsArabicText(quiz.title) ||
+          containsArabicText(quizSubject?.name);
+        triggerParentWhatsAppNotifications({
+          parents,
+          student: actor,
+          schoolId: actor.school_id ?? quiz.school_id ?? null,
+          schoolName: sch?.name || actor.school_name || 'Campfire',
+          category: 'marks',
+          title: isArQuiz ? 'نتيجة اختبار جديدة' : 'Quiz Score Update',
+          message: isArQuiz
+            ? `أنهى الطالب/ة ${actor.full_name} اختبار "${quiz.title}"${quizSubject ? ` (${quizSubject.name})` : ''} وحصل على ${totalScore} / ${quiz.max_mark} (${pct}%).`
+            : `${actor.full_name} completed "${quiz.title}"${quizSubject ? ` (${quizSubject.name})` : ''} and scored ${totalScore}/${quiz.max_mark} (${pct}%).`,
+          onEvent: broadcastEvent,
+        });
+      }
     }
     res.json({
       submission: {
@@ -8749,6 +8987,38 @@ async function startServer(): Promise<void> {
       }
     }
     saveDb();
+
+    const quizTopic = quiz.topic_id ? db.topics.find((t) => t.id === quiz.topic_id) : null;
+    const quizSub = quizTopic ? db.subjects.find((s) => s.id === quizTopic.subject_id) : null;
+    const quizSchool = db.schools.find((s) => s.id === getQuizSchoolId(quiz));
+    const isArMark =
+      req.body?.language === 'ar' ||
+      containsArabicText(quiz.title) ||
+      containsArabicText(quizSub?.name);
+    for (const item of marks) {
+      const studentId = String(item.student_id || '');
+      const st = db.users.find((u) => u.id === studentId && u.role === 'student');
+      if (!st || !canAccessStudent(actor, st)) continue;
+      const rawMark = item.mark === '' || item.mark === null || item.mark === undefined ? null : Number(item.mark);
+      if (rawMark === null || Number.isNaN(rawMark) || rawMark < 0 || rawMark > quiz.max_mark) continue;
+      const parents = findParentsForStudent(st.id);
+      if (parents.length === 0) continue;
+      const pct = quiz.max_mark > 0 ? Math.round((rawMark / quiz.max_mark) * 100) : 0;
+      const cleanNote = item.note ? String(item.note).trim() : '';
+      triggerParentWhatsAppNotifications({
+        parents,
+        student: st,
+        schoolId: st.school_id ?? getQuizSchoolId(quiz) ?? null,
+        schoolName: quizSchool?.name || st.school_name || 'Campfire',
+        category: 'marks',
+        title: isArMark ? 'تحديث درجة اختبار' : 'Quiz Mark Published',
+        message: isArMark
+          ? `درجة الطالب/ة ${st.full_name} في "${quiz.title}"${quizSub ? ` (${quizSub.name})` : ''}: ${rawMark} / ${quiz.max_mark} (${pct}%)${cleanNote ? ` — ملاحظة: ${cleanNote}` : ''}.`
+          : `${st.full_name} scored ${rawMark}/${quiz.max_mark} (${pct}%) on "${quiz.title}"${quizSub ? ` (${quizSub.name})` : ''}${cleanNote ? ` — Note: ${cleanNote}` : ''}.`,
+        onEvent: broadcastEvent,
+      });
+    }
+
     res.json({ ok: true });
   });
 
@@ -9879,6 +10149,41 @@ async function startServer(): Promise<void> {
       { message: enriched },
       (u) => u.id === recipientId || u.id === actor.id,
     );
+
+    const isArMsg = req.body?.language === 'ar' || containsArabicText(body);
+    const msgPreview = body ? body.slice(0, 260) : (isArMsg ? 'مرفق جديد' : 'New attachment');
+    if (recipient.role === 'parent') {
+      const sch = db.schools.find((s) => s.id === (recipient.school_id ?? actor.school_id));
+      triggerParentWhatsAppNotifications({
+        parents: [recipient],
+        schoolId: recipient.school_id ?? actor.school_id ?? null,
+        schoolName: sch?.name || recipient.school_name || 'Campfire',
+        category: 'messages',
+        title: isArMsg ? `رسالة من ${actor.full_name}` : `Message from ${actor.full_name}`,
+        message: msgPreview,
+        onEvent: broadcastEvent,
+      });
+    } else if (recipient.role === 'student' && actor.role !== 'student') {
+      const parents = findParentsForStudent(recipient.id);
+      if (parents.length > 0) {
+        const sch = db.schools.find((s) => s.id === (recipient.school_id ?? actor.school_id));
+        triggerParentWhatsAppNotifications({
+          parents,
+          student: recipient,
+          schoolId: recipient.school_id ?? actor.school_id ?? null,
+          schoolName: sch?.name || recipient.school_name || 'Campfire',
+          category: 'messages',
+          title: isArMsg
+            ? `رسالة مدرسية للطالب/ة ${recipient.full_name}`
+            : `School Message for ${recipient.full_name}`,
+          message: isArMsg
+            ? `من ${actor.full_name}: ${msgPreview}`
+            : `From ${actor.full_name}: ${msgPreview}`,
+          onEvent: broadcastEvent,
+        });
+      }
+    }
+
     res.json({ message: enriched });
   });
 
@@ -9994,6 +10299,42 @@ async function startServer(): Promise<void> {
       { broadcast: true, broadcast_label: broadcastLabel, sender_id: actor.id },
       (u) => u.id === actor.id || recipientSet.has(u.id),
     );
+
+    const isArBcast = req.body?.language === 'ar' || containsArabicText(body);
+    const bcastPreview = body ? body.slice(0, 260) : (isArBcast ? 'إعلان بمرفق جديد' : 'New announcement attachment');
+    for (const rec of recipients) {
+      if (rec.id === actor.id) continue;
+      if (rec.role === 'parent') {
+        const sch = db.schools.find((s) => s.id === (rec.school_id ?? actor.school_id));
+        triggerParentWhatsAppNotifications({
+          parents: [rec],
+          schoolId: rec.school_id ?? actor.school_id ?? null,
+          schoolName: sch?.name || rec.school_name || 'Campfire',
+          category: 'messages',
+          title: `${broadcastLabel} — ${actor.full_name}`,
+          message: bcastPreview,
+          onEvent: broadcastEvent,
+        });
+      } else if (rec.role === 'student') {
+        const parents = findParentsForStudent(rec.id);
+        if (parents.length > 0) {
+          const sch = db.schools.find((s) => s.id === (rec.school_id ?? actor.school_id));
+          triggerParentWhatsAppNotifications({
+            parents,
+            student: rec,
+            schoolId: rec.school_id ?? actor.school_id ?? null,
+            schoolName: sch?.name || rec.school_name || 'Campfire',
+            category: 'messages',
+            title: `${broadcastLabel} (${rec.full_name})`,
+            message: isArBcast
+              ? `إعلان من ${actor.full_name}: ${bcastPreview}`
+              : `Announcement from ${actor.full_name}: ${bcastPreview}`,
+            onEvent: broadcastEvent,
+          });
+        }
+      }
+    }
+
     res.json({ sent_count: createdMessages.length, broadcast_label: broadcastLabel });
   });
 
@@ -10218,21 +10559,42 @@ async function startServer(): Promise<void> {
   app.get('/api/challenges', requireAuth, (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const myId = req.authUser!.id;
+    const topicSubjectMap = new Map(db.topics.map((t) => [t.id, t.subject_id]));
+    const subjectNameMap = new Map(db.subjects.map((s) => [s.id, s.name]));
+
     const challenges = db.challenges
       .filter((c) => c.challenger_id === myId || c.opponent_id === myId)
-      .map((c) => ({
-        ...c,
-        challenger_name: db.users.find((u) => u.id === c.challenger_id)?.full_name || 'Student',
-        opponent_name: db.users.find((u) => u.id === c.opponent_id)?.full_name || 'Student',
-      }))
+      .map((c) => {
+        const fallbackQ = db.questions.find((q) => q.id === c.challenger_question_id);
+        const resolvedSubId = c.subject_id ?? (fallbackQ ? topicSubjectMap.get(fallbackQ.topic_id) ?? null : null);
+        const resolvedSubName =
+          c.subject_name ?? (resolvedSubId ? subjectNameMap.get(resolvedSubId) ?? null : null);
+        return {
+          ...c,
+          subject_id: resolvedSubId,
+          subject_name: resolvedSubName,
+          challenger_name: db.users.find((u) => u.id === c.challenger_id)?.full_name || 'Student',
+          opponent_name: db.users.find((u) => u.id === c.opponent_id)?.full_name || 'Student',
+        };
+      })
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
     const crosswords = db.crossword_challenges
       .filter((c) => c.challenger_id === myId || c.opponent_id === myId)
-      .map((c) => ({
-        ...c,
-        challenger_name: db.users.find((u) => u.id === c.challenger_id)?.full_name || 'Student',
-        opponent_name: db.users.find((u) => u.id === c.opponent_id)?.full_name || 'Student',
-      }))
+      .map((c) => {
+        const fallbackQ = c.question_ids?.[0]
+          ? db.questions.find((q) => q.id === c.question_ids[0])
+          : undefined;
+        const resolvedSubId = c.subject_id ?? (fallbackQ ? topicSubjectMap.get(fallbackQ.topic_id) ?? null : null);
+        const resolvedSubName =
+          c.subject_name ?? (resolvedSubId ? subjectNameMap.get(resolvedSubId) ?? null : null);
+        return {
+          ...c,
+          subject_id: resolvedSubId,
+          subject_name: resolvedSubName,
+          challenger_name: db.users.find((u) => u.id === c.challenger_id)?.full_name || 'Student',
+          opponent_name: db.users.find((u) => u.id === c.opponent_id)?.full_name || 'Student',
+        };
+      })
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
     res.json({ challenges, crosswords });
   });
@@ -10241,28 +10603,63 @@ async function startServer(): Promise<void> {
     const db = getDb();
     const actor = req.authUser!;
     const opponentId = String(req.body?.opponent_id || '');
+    const rawSubjectId = req.body?.subject_id ? String(req.body.subject_id).trim() : '';
+    const requestedSubjectId = rawSubjectId && rawSubjectId !== 'all' ? rawSubjectId : null;
+
     const opponent = db.users.find((u) => u.id === opponentId && u.role === 'student');
     if (!opponent || opponent.id === actor.id || (actor.role !== 'owner' && !isSameSchool(actor.school_id, opponent.school_id))) {
       res.status(400).json({ error: 'Select a valid classmate from your school to challenge.' });
       return;
     }
-    const pool =
+
+    let selectedSubject: StoredDatabase['subjects'][number] | null = null;
+    if (requestedSubjectId) {
+      selectedSubject = db.subjects.find((s) => s.id === requestedSubjectId) || null;
+      if (!selectedSubject) {
+        res.status(404).json({ error: 'Selected subject was not found.' });
+        return;
+      }
+      if (actor.role === 'student' && !isSubjectAllowedForStudent(actor, requestedSubjectId)) {
+        res.status(403).json({ error: 'You are not assigned to the selected subject.' });
+        return;
+      }
+    }
+
+    const topicSubjectMap = new Map(db.topics.map((t) => [t.id, t.subject_id]));
+    let pool =
       actor.role === 'student'
         ? (() => {
             const teacherIds = getStudentTeacherIds(actor);
             return db.questions.filter((q) => canStudentAccessQuestion(actor, q, teacherIds));
           })()
         : db.questions;
-    if (pool.length === 0) {
+
+    if (requestedSubjectId) {
+      pool = pool.filter((q) => topicSubjectMap.get(q.topic_id) === requestedSubjectId);
+      if (pool.length === 0) {
+        res.status(400).json({
+          error: `No questions are available in "${selectedSubject?.name}" yet. Ask your teacher to add questions or pick another subject.`,
+        });
+        return;
+      }
+    } else if (pool.length === 0) {
       res.status(400).json({ error: 'No teacher-assigned questions available yet.' });
       return;
     }
+
     const q1 = pool[Math.floor(Math.random() * pool.length)];
     const q2 = pool[Math.floor(Math.random() * pool.length)];
+    const inferredSubId = requestedSubjectId ?? (topicSubjectMap.get(q1.topic_id) || null);
+    const inferredSubName =
+      selectedSubject?.name ??
+      (inferredSubId ? db.subjects.find((s) => s.id === inferredSubId)?.name || null : null);
+
     const challenge = {
       id: `chl-${crypto.randomUUID()}`,
       challenger_id: actor.id,
       opponent_id: opponentId,
+      subject_id: inferredSubId,
+      subject_name: inferredSubName,
       status: 'pending' as const,
       challenger_question_id: q1.id,
       opponent_question_id: q2.id,
@@ -10449,27 +10846,63 @@ async function startServer(): Promise<void> {
     const db = getDb();
     const actor = req.authUser!;
     const opponentId = String(req.body?.opponent_id || '');
+    const rawSubjectId = req.body?.subject_id ? String(req.body.subject_id).trim() : '';
+    const requestedSubjectId = rawSubjectId && rawSubjectId !== 'all' ? rawSubjectId : null;
+
     const opponent = db.users.find((u) => u.id === opponentId && u.role === 'student');
     if (!opponent || opponent.id === actor.id || (actor.role !== 'owner' && !isSameSchool(actor.school_id, opponent.school_id))) {
       res.status(400).json({ error: 'Select a valid classmate from your school.' });
       return;
     }
-    const pool =
+
+    let selectedSubject: StoredDatabase['subjects'][number] | null = null;
+    if (requestedSubjectId) {
+      selectedSubject = db.subjects.find((s) => s.id === requestedSubjectId) || null;
+      if (!selectedSubject) {
+        res.status(404).json({ error: 'Selected subject was not found.' });
+        return;
+      }
+      if (actor.role === 'student' && !isSubjectAllowedForStudent(actor, requestedSubjectId)) {
+        res.status(403).json({ error: 'You are not assigned to the selected subject.' });
+        return;
+      }
+    }
+
+    const topicSubjectMap = new Map(db.topics.map((t) => [t.id, t.subject_id]));
+    let pool =
       actor.role === 'student'
         ? (() => {
             const teacherIds = getStudentTeacherIds(actor);
             return db.questions.filter((q) => canStudentAccessQuestion(actor, q, teacherIds));
           })()
         : db.questions;
-    if (pool.length === 0) {
+
+    if (requestedSubjectId) {
+      pool = pool.filter((q) => topicSubjectMap.get(q.topic_id) === requestedSubjectId);
+      if (pool.length === 0) {
+        res.status(400).json({
+          error: `No questions are available in "${selectedSubject?.name}" yet. Ask your teacher to add questions or pick another subject.`,
+        });
+        return;
+      }
+    } else if (pool.length === 0) {
       res.status(400).json({ error: 'No teacher-assigned questions available yet.' });
       return;
     }
+
     const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, 9).map((q) => q.id);
+    const firstQ = pool.find((q) => q.id === shuffled[0]);
+    const inferredSubId = requestedSubjectId ?? (firstQ ? topicSubjectMap.get(firstQ.topic_id) || null : null);
+    const inferredSubName =
+      selectedSubject?.name ??
+      (inferredSubId ? db.subjects.find((s) => s.id === inferredSubId)?.name || null : null);
+
     const cw = {
       id: `cw-${crypto.randomUUID()}`,
       challenger_id: actor.id,
       opponent_id: opponentId,
+      subject_id: inferredSubId,
+      subject_name: inferredSubName,
       status: 'pending' as const,
       question_ids: shuffled,
       challenger_progress: {},
@@ -10734,6 +11167,23 @@ async function startServer(): Promise<void> {
             generated_at: now.toISOString(),
           });
           created += 1;
+
+          const parents = findParentsForStudent(st.id);
+          if (parents.length > 0) {
+            const isArCert = req.body?.language === 'ar' || containsArabicText(st.full_name);
+            triggerParentWhatsAppNotifications({
+              parents,
+              student: st,
+              schoolId: st.school_id ?? bucket.schoolId ?? null,
+              schoolName: sch?.name || st.school_name || 'Campfire',
+              category: 'certificates',
+              title: isArCert ? 'شهادة تفوق أسبوعية جديدة' : 'New Weekly Certificate Awarded',
+              message: isArCert
+                ? `مبارك! حصل الطالب/ة ${st.full_name} على شهادة التفوق الأسبوعية بالمركز #${rank} (${bucket.ygName}) بمجموع ${st.score || 0} نقطة.`
+                : `Congratulations! ${st.full_name} earned a Weekly Achievement Certificate (Rank #${rank} in ${bucket.ygName}, ${st.score || 0} pts).`,
+              onEvent: broadcastEvent,
+            });
+          }
         }
       }
     }
@@ -10810,6 +11260,27 @@ async function startServer(): Promise<void> {
       };
       db.certificates.unshift(cert);
       createdCerts.push(enrichCertificateRecord(cert, db));
+
+      const parents = findParentsForStudent(student.id);
+      if (parents.length > 0) {
+        const isArCert =
+          req.body?.language === 'ar' ||
+          containsArabicText(title) ||
+          containsArabicText(reason) ||
+          containsArabicText(student.full_name);
+        triggerParentWhatsAppNotifications({
+          parents,
+          student,
+          schoolId: student.school_id ?? actor.school_id ?? null,
+          schoolName: studentSchool?.name || student.school_name || 'Campfire',
+          category: 'certificates',
+          title: isArCert ? 'شهادة تقدير جديدة' : 'New Achievement Certificate',
+          message: isArCert
+            ? `حصل الطالب/ة ${student.full_name} على "${title}" (المركز #${assignedRank}) من ${actor.full_name}.`
+            : `${student.full_name} was awarded "${title}" (Rank #${assignedRank}) by ${actor.full_name}.`,
+          onEvent: broadcastEvent,
+        });
+      }
     }
 
     saveDb();
@@ -11635,6 +12106,35 @@ async function startServer(): Promise<void> {
     db.weekly_plans.unshift(plan);
     saveDb();
     broadcastEvent('weekly_plans:updated', { weekly_plan_id: plan.id });
+
+    if (plan.share_with_parents) {
+      const planSub = plan.subject_id ? db.subjects.find((s) => s.id === plan.subject_id) : null;
+      const planSchool = db.schools.find((s) => s.id === plan.school_id);
+      const isArPlan =
+        req.body?.language === 'ar' ||
+        containsArabicText(plan.title) ||
+        containsArabicText(planSub?.name);
+      const matchingStudents = db.users.filter(
+        (u) => u.role === 'student' && doesPlanTargetStudent(u, plan),
+      );
+      for (const st of matchingStudents) {
+        const parents = findParentsForStudent(st.id);
+        if (parents.length === 0) continue;
+        triggerParentWhatsAppNotifications({
+          parents,
+          student: st,
+          schoolId: plan.school_id ?? st.school_id ?? null,
+          schoolName: planSchool?.name || st.school_name || 'Campfire',
+          category: 'weekly_plans',
+          title: isArPlan ? 'خطة أسبوعية جديدة' : 'New Weekly Learning Plan',
+          message: isArPlan
+            ? `تمت مشاركة خطة "${plan.title}"${planSub ? ` (${planSub.name})` : ''} للأسبوع (${plan.week_start} – ${plan.week_end}) للطالب/ة ${st.full_name}.`
+            : `Weekly plan "${plan.title}"${planSub ? ` (${planSub.name})` : ''} for ${plan.week_start} – ${plan.week_end} was shared for ${st.full_name}.`,
+          onEvent: broadcastEvent,
+        });
+      }
+    }
+
     res.status(201).json({ weekly_plan: enrichWeeklyPlan(plan, actor) });
   });
 
@@ -11740,6 +12240,7 @@ async function startServer(): Promise<void> {
     plan.week_start = nextWeekStart;
     plan.week_end = nextWeekEnd;
     plan.subject_id = nextSubjectId;
+    const wasSharedWithParents = Boolean(plan.share_with_parents);
     if (req.body?.share_with_students !== undefined) {
       plan.share_with_students = Boolean(req.body.share_with_students);
     }
@@ -11749,6 +12250,35 @@ async function startServer(): Promise<void> {
     plan.updated_at = new Date().toISOString();
     saveDb();
     broadcastEvent('weekly_plans:updated', { weekly_plan_id: plan.id });
+
+    if (plan.share_with_parents && !wasSharedWithParents) {
+      const planSub = plan.subject_id ? db.subjects.find((s) => s.id === plan.subject_id) : null;
+      const planSchool = db.schools.find((s) => s.id === (plan.school_id ?? creator?.school_id));
+      const isArPlan =
+        req.body?.language === 'ar' ||
+        containsArabicText(plan.title) ||
+        containsArabicText(planSub?.name);
+      const matchingStudents = db.users.filter(
+        (u) => u.role === 'student' && doesPlanTargetStudent(u, plan),
+      );
+      for (const st of matchingStudents) {
+        const parents = findParentsForStudent(st.id);
+        if (parents.length === 0) continue;
+        triggerParentWhatsAppNotifications({
+          parents,
+          student: st,
+          schoolId: plan.school_id ?? st.school_id ?? null,
+          schoolName: planSchool?.name || st.school_name || 'Campfire',
+          category: 'weekly_plans',
+          title: isArPlan ? 'تمت مشاركة الخطة الأسبوعية' : 'Weekly Learning Plan Shared',
+          message: isArPlan
+            ? `أصبحت خطة "${plan.title}"${planSub ? ` (${planSub.name})` : ''} للأسبوع (${plan.week_start} – ${plan.week_end}) متاحة لمتابعة ${st.full_name}.`
+            : `Weekly plan "${plan.title}"${planSub ? ` (${planSub.name})` : ''} (${plan.week_start} – ${plan.week_end}) is now available for ${st.full_name}.`,
+          onEvent: broadcastEvent,
+        });
+      }
+    }
+
     res.json({ weekly_plan: enrichWeeklyPlan(plan, actor) });
   };
 
@@ -11939,12 +12469,36 @@ async function startServer(): Promise<void> {
     db.homework_assignments.unshift(hw);
     saveDb();
     broadcastEvent('homework:updated', { homework_id: hw.id });
+
+    const hwSubName = subjectId ? db.subjects.find((s) => s.id === subjectId)?.name || 'Subject' : '';
+    const hwSchool = db.schools.find((s) => s.id === hw.school_id);
+    const isArHw = req.body?.language === 'ar' || containsArabicText(title) || containsArabicText(hwSubName);
+    const matchingStudents = db.users.filter(
+      (u) => u.role === 'student' && canActorAccessHomework(u, hw),
+    );
+    for (const st of matchingStudents) {
+      const parents = findParentsForStudent(st.id);
+      if (parents.length === 0) continue;
+      triggerParentWhatsAppNotifications({
+        parents,
+        student: st,
+        schoolId: hw.school_id ?? st.school_id ?? null,
+        schoolName: hwSchool?.name || st.school_name || 'Campfire',
+        category: 'homework',
+        title: isArHw ? 'واجب منزلي جديد' : 'New Homework Assigned',
+        message: isArHw
+          ? `تم إسناد واجب "${hw.title}"${hwSubName ? ` (${hwSubName})` : ''}${hw.assigned_pages ? ` — الصفحات: ${hw.assigned_pages}` : ''} للطالب/ة ${st.full_name}. موعد التسليم: ${hw.due_date}.`
+          : `New homework "${hw.title}"${hwSubName ? ` (${hwSubName})` : ''}${hw.assigned_pages ? ` — Pages: ${hw.assigned_pages}` : ''} assigned to ${st.full_name}. Due: ${hw.due_date}.`,
+        onEvent: broadcastEvent,
+      });
+    }
+
     res.json({
       assignment: {
         ...hw,
         teacher_name: actor.full_name,
         class_name: cls?.name || 'All Students',
-        subject_name: subjectId ? db.subjects.find((s) => s.id === subjectId)?.name || 'Subject' : undefined,
+        subject_name: hwSubName || undefined,
       },
     });
   });
@@ -12149,6 +12703,41 @@ async function startServer(): Promise<void> {
           record.notified_parent_ids = notifiedIds;
           record.last_notified_at = now;
           record.last_notified_signature = signature;
+
+          const hwSchool = db.schools.find((s) => s.id === (hw.school_id ?? student.school_id));
+          triggerParentWhatsAppNotifications({
+            parents: linkedParents,
+            student,
+            schoolId: hw.school_id ?? student.school_id ?? null,
+            schoolName: hwSchool?.name || student.school_name || 'Campfire',
+            category: 'homework',
+            title: isArNotice ? 'تنبيه الواجب المنزلي' : 'Homework Alert',
+            message: msgBody,
+            onEvent: broadcastEvent,
+          });
+        }
+      } else if (status === 'completed') {
+        const linkedParents = db.users.filter(
+          (u) => u.role === 'parent' && Array.isArray(u.child_ids) && u.child_ids.includes(student.id),
+        );
+        if (linkedParents.length > 0) {
+          const hwSchool = db.schools.find((s) => s.id === (hw.school_id ?? student.school_id));
+          const isArDone =
+            req.body?.language === 'ar' ||
+            containsArabicText(hw.title) ||
+            containsArabicText(student.full_name);
+          triggerParentWhatsAppNotifications({
+            parents: linkedParents,
+            student,
+            schoolId: hw.school_id ?? student.school_id ?? null,
+            schoolName: hwSchool?.name || student.school_name || 'Campfire',
+            category: 'homework',
+            title: isArDone ? 'تم إتمام الواجب' : 'Homework Completed',
+            message: isArDone
+              ? `أتمّ الطالب/ة ${student.full_name} واجب "${hw.title}"${subjectName ? ` (${subjectName})` : ''} بالكامل.`
+              : `${student.full_name} completed homework "${hw.title}"${subjectName ? ` (${subjectName})` : ''}.`,
+            onEvent: broadcastEvent,
+          });
         }
       }
 

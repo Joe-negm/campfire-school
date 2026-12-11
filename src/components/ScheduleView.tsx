@@ -44,6 +44,8 @@ interface ScheduleViewProps {
   departments: Department[];
   subjects: Subject[];
   users: UserProfile[];
+  selectedSubjectId?: string;
+  onSelectSubjectId?: (subjectId: string) => void;
   realtimeTick: number;
   readOnly?: boolean;
   addOnly?: boolean;
@@ -107,6 +109,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   departments,
   subjects,
   users,
+  selectedSubjectId: propSelectedSubjectId,
+  onSelectSubjectId,
   realtimeTick,
   readOnly = false,
   addOnly = false,
@@ -178,6 +182,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [filterTeacherId, setFilterTeacherId] = useState<string>('all');
   const [filterChildId, setFilterChildId] = useState<string>('all');
   const [filterDay, setFilterDay] = useState<'all' | DayOfWeek>('all');
+  const [localSubjectId, setLocalSubjectId] = useState<string>('all');
+  const filterSubjectId = propSelectedSubjectId ?? localSubjectId;
+  const setFilterSubjectId = (val: string) => {
+    setLocalSubjectId(val);
+    onSelectSubjectId?.(val);
+  };
 
   // PDF / Excel Class Timetable Import state
   const [importClassId, setImportClassId] = useState<string>(classes[0]?.id || '');
@@ -524,6 +534,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     return entries.filter((entry) => {
       if (!isStaff && entry.entry_type === 'duty') return false;
       if (filterDay !== 'all' && entry.day_of_week !== filterDay) return false;
+      if (currentUser.role === 'student' && filterSubjectId !== 'all' && entry.subject_id !== filterSubjectId) {
+        return false;
+      }
 
       if (currentUser.role === 'parent' && filterChildId !== 'all') {
         const ch = parentChildren.find((c) => c.id === filterChildId);
@@ -554,6 +567,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     filterChildId,
     filterClassId,
     filterDay,
+    filterSubjectId,
     filterTeacherId,
     isStaff,
     isTeacher,
@@ -1136,6 +1150,22 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             {classes.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {currentUser.role === 'student' && subjects.length > 0 && (
+          <select
+            value={filterSubjectId}
+            onChange={(e) => setFilterSubjectId(e.target.value)}
+            aria-label={isAr ? 'تصفية الجدول حسب المادة' : 'Filter schedule by subject'}
+            className="rounded-xl border border-teal-200 bg-teal-50/50 px-3 py-2 text-sm font-semibold text-slate-800"
+          >
+            <option value="all">{isAr ? 'كل المواد المسندة' : 'All Assigned Subjects'}</option>
+            {subjects.map((sub) => (
+              <option key={sub.id} value={sub.id}>
+                {sub.icon} {sub.name}
               </option>
             ))}
           </select>

@@ -1136,14 +1136,14 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
 
             <div className="rounded-xl border border-slate-200 bg-white p-5">
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
+                <table className="w-full min-w-[540px] border-collapse text-left text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="px-3 py-2.5">Rank</th>
-                      <th className="px-3 py-2.5">Student</th>
-                      <th className="px-3 py-2.5">School</th>
-                      <th className="px-3 py-2.5">Solved</th>
-                      <th className="px-3 py-2.5">Score</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">Rank</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">Student</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">School</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">Solved</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">Score</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">

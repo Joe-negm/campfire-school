@@ -486,16 +486,16 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
           <p className="text-xs text-slate-500">No promo codes generated yet. Create one above to gift free access.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full min-w-[720px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                  <th className="px-3 py-2.5">Code</th>
-                  <th className="px-3 py-2.5">Fee Removal</th>
-                  <th className="px-3 py-2.5">Gift Roles</th>
-                  <th className="px-3 py-2.5">Uses</th>
-                  <th className="px-3 py-2.5">Gift Note</th>
-                  <th className="px-3 py-2.5">Status</th>
-                  <th className="px-3 py-2.5 text-right">Actions</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Code</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Fee Removal</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Gift Roles</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Uses</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Gift Note</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -574,15 +574,15 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
           <p className="text-xs text-slate-500">No subscription orders submitted yet.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full min-w-[740px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                  <th className="px-3 py-2.5">Subscriber</th>
-                  <th className="px-3 py-2.5">Plan &amp; Seats</th>
-                  <th className="px-3 py-2.5">InstaPay / Promo</th>
-                  <th className="px-3 py-2.5">Total</th>
-                  <th className="px-3 py-2.5">Status</th>
-                  <th className="px-3 py-2.5 text-right">Verification</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Subscriber</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Plan &amp; Seats</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">InstaPay / Promo</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Total</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Verification</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -730,13 +730,13 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
         </div>
 
         <div className="overflow-x-auto max-h-96 overflow-y-auto">
-          <table className="w-full border-collapse text-left text-xs">
+          <table className="w-full min-w-[600px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                <th className="px-3 py-2">Account</th>
-                <th className="px-3 py-2">Role</th>
-                <th className="px-3 py-2">Subscription / Fee Status</th>
-                <th className="px-3 py-2 text-right">Owner Fee Actions</th>
+                <th className="px-3 py-2 whitespace-nowrap">Account</th>
+                <th className="px-3 py-2 whitespace-nowrap">Role</th>
+                <th className="px-3 py-2 whitespace-nowrap">Subscription / Fee Status</th>
+                <th className="px-3 py-2 text-right whitespace-nowrap">Owner Fee Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">

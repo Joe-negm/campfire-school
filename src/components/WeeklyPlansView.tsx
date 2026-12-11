@@ -31,6 +31,8 @@ interface WeeklyPlansViewProps {
   departments: Department[];
   subjects: Subject[];
   users: UserProfile[];
+  selectedSubjectId?: string;
+  onSelectSubjectId?: (subjectId: string) => void;
   realtimeTick: number;
   readOnly?: boolean;
   addOnly?: boolean;
@@ -65,6 +67,8 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
   departments,
   subjects,
   users,
+  selectedSubjectId: propSelectedSubjectId,
+  onSelectSubjectId,
   realtimeTick,
   readOnly = false,
   addOnly = false,
@@ -82,7 +86,15 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [subjectFilter, setSubjectFilter] = useState('all');
+  const [localSubjectFilter, setLocalSubjectFilter] = useState('all');
+  const subjectFilter =
+    !isStaff && propSelectedSubjectId !== undefined ? propSelectedSubjectId : localSubjectFilter;
+  const setSubjectFilter = (val: string) => {
+    setLocalSubjectFilter(val);
+    if (!isStaff) {
+      onSelectSubjectId?.(val);
+    }
+  };
   const [shareFilter, setShareFilter] = useState<'all' | 'students' | 'parents' | 'private'>('all');
   const [childFilter, setChildFilter] = useState('all');
 

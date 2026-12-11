@@ -46,6 +46,7 @@ import { MeasuringToolsModal } from './components/MeasuringToolsModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ProtectedWatermarkOverlay } from './components/AntiCheatShield';
 import { MessagesModal } from './components/MessagesModal';
+import { ParentWhatsAppCard } from './components/ParentWhatsAppCard';
 import { QuizMakerView } from './components/QuizMakerView';
 import { QuizMarksAndReportsView } from './components/QuizMarksAndReportsView';
 import { ScheduleView } from './components/ScheduleView';
@@ -273,6 +274,7 @@ export default function App() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [realtimeTick, setRealtimeTick] = useState(0);
   const [soloCwTrigger, setSoloCwTrigger] = useState(0);
+  const [selectedStudentSubjectId, setSelectedStudentSubjectId] = useState<string>('all');
   const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
 
   const effectiveUser = inspectedStaff || currentUser;
@@ -425,6 +427,7 @@ export default function App() {
       setInspectedStaff(null);
       setOwnerSchoolId(null);
       setActiveOwnerSchool(null);
+      setSelectedStudentSubjectId('all');
       setCurrentUser(user);
       setNeedsOwnerSetup(false);
       const roleTabs = getTabsForRole(user, departments, subjects, t);
@@ -629,6 +632,10 @@ export default function App() {
         if (currentUser.role === 'student' || currentUser.role === 'parent') {
           notify('Weekly plans updated by a teacher.', 'info');
         }
+      } else if (ev.type === 'whatsapp:notification') {
+        if (currentUser.role === 'parent' && ev.payload?.notification?.title) {
+          notify(`WhatsApp Alert: ${ev.payload.notification.title}`, 'info');
+        }
       } else if (ev.type === 'arcade:updated' && ev.payload?.challenge) {
         const ch = ev.payload.challenge;
         if (ch.status === 'pending' && ch.opponent_id === currentUser.id) {
@@ -686,9 +693,20 @@ export default function App() {
     setPresenceOpen(false);
     setAvatarModalOpen(false);
     setActiveReminder(null);
+    setSelectedStudentSubjectId('all');
     shownReminderKeysRef.current.clear();
     loadAuthStatus();
   };
+
+  useEffect(() => {
+    if (
+      selectedStudentSubjectId !== 'all' &&
+      subjects.length > 0 &&
+      !subjects.some((s) => s.id === selectedStudentSubjectId)
+    ) {
+      setSelectedStudentSubjectId('all');
+    }
+  }, [selectedStudentSubjectId, subjects]);
 
   const handleAttemptSuccess = (questionId: string, result: AttemptResult) => {
     setSolvedIds((prev) => {
@@ -979,6 +997,8 @@ export default function App() {
             departments={departments}
             subjects={subjects}
             users={users}
+            selectedSubjectId={effectiveUser.role === 'student' ? selectedStudentSubjectId : undefined}
+            onSelectSubjectId={effectiveUser.role === 'student' ? setSelectedStudentSubjectId : undefined}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
             addOnly={isReadOnlyStaffView}
@@ -994,6 +1014,8 @@ export default function App() {
             departments={departments}
             subjects={subjects}
             users={users}
+            selectedSubjectId={effectiveUser.role === 'student' ? selectedStudentSubjectId : undefined}
+            onSelectSubjectId={effectiveUser.role === 'student' ? setSelectedStudentSubjectId : undefined}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
             addOnly={isReadOnlyStaffView}
@@ -1022,6 +1044,8 @@ export default function App() {
             classes={classes}
             subjects={subjects}
             yearGroups={yearGroups}
+            selectedSubjectId={effectiveUser.role === 'student' ? selectedStudentSubjectId : undefined}
+            onSelectSubjectId={effectiveUser.role === 'student' ? setSelectedStudentSubjectId : undefined}
             realtimeTick={realtimeTick}
             isReadOnlyView={isReadOnlyStaffView}
           />
@@ -1049,6 +1073,8 @@ export default function App() {
             subjects={subjects}
             topics={topics}
             users={users}
+            selectedSubjectId={effectiveUser.role === 'student' ? selectedStudentSubjectId : undefined}
+            onSelectSubjectId={effectiveUser.role === 'student' ? setSelectedStudentSubjectId : undefined}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
             addOnly={isReadOnlyStaffView}
@@ -1063,6 +1089,8 @@ export default function App() {
             topics={topics}
             questions={questions}
             solvedIds={solvedIds}
+            selectedSubjectId={effectiveUser.role === 'student' ? selectedStudentSubjectId : undefined}
+            onSelectSubjectId={effectiveUser.role === 'student' ? setSelectedStudentSubjectId : undefined}
             onAttemptSuccess={handleAttemptSuccess}
             onOpenMeasure={(url, tool, widthCm) => setMeasureModal({ url, tool, widthCm })}
             onOpenZoom={(url) => setZoomImageUrl(url)}
@@ -1084,6 +1112,8 @@ export default function App() {
             topics={topics}
             users={users}
             bankQuestions={questions}
+            selectedSubjectId={effectiveUser.role === 'student' ? selectedStudentSubjectId : undefined}
+            onSelectSubjectId={effectiveUser.role === 'student' ? setSelectedStudentSubjectId : undefined}
             realtimeTick={realtimeTick}
             readOnly={isReadOnlyStaffView}
             addOnly={isReadOnlyStaffView}
@@ -1096,7 +1126,11 @@ export default function App() {
           <ChallengesView
             currentUser={effectiveUser}
             users={users}
+            subjects={subjects}
+            topics={topics}
             questions={questions}
+            selectedSubjectId={effectiveUser.role === 'student' ? selectedStudentSubjectId : undefined}
+            onSelectSubjectId={effectiveUser.role === 'student' ? setSelectedStudentSubjectId : undefined}
             realtimeTick={realtimeTick}
             onScoreUpdate={handleScoreUpdate}
             onOpenMeasure={(url, tool, widthCm) => setMeasureModal({ url, tool, widthCm })}
@@ -1204,6 +1238,14 @@ export default function App() {
                       </button>
                     </form>
                   )}
+
+                <ParentWhatsAppCard
+                  currentUser={effectiveUser}
+                  realtimeTick={realtimeTick}
+                  readOnly={isReadOnlyStaffView}
+                  onUserUpdated={(updated) => setCurrentUser(updated)}
+                  onNotify={notify}
+                />
               </div>
             )}
             <QuizMarksAndReportsView
@@ -1445,30 +1487,30 @@ export default function App() {
             onClick={() => setMobileNavOpen(false)}
           />
           <aside className="relative w-72 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col z-10 border-e border-slate-200">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
                 {activeSchool?.logo_url ? (
                   <img
                     src={activeSchool.logo_url}
                     alt={`${activeSchool.name} logo`}
                     referrerPolicy="no-referrer"
-                    className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                    className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-contain p-0.5 shrink-0"
                   />
                 ) : (
                   <img
                     src="/icon.svg"
                     alt="Campfire icon"
-                    className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-cover"
+                    className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-cover shrink-0"
                   />
                 )}
-                <span className="text-sm font-extrabold text-slate-900 font-['Outfit']">
-                  {t('brand_name', 'Campfire')}
+                <span className="text-sm font-extrabold text-slate-900 font-['Outfit'] truncate">
+                  {activeSchool ? activeSchool.name : t('brand_name', 'Campfire')}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 shrink-0"
                 aria-label="Close navigation menu"
               >
                 <X className="h-5 w-5" />
@@ -1554,7 +1596,57 @@ export default function App() {
                 </select>
               </div>
             )}
-            <div className="p-3 border-t border-slate-200 bg-slate-50/70">
+            <div className="p-3 border-t border-slate-200 bg-slate-50/70 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <UserAvatar
+                    name={effectiveUser.full_name}
+                    avatarUrl={effectiveUser.avatar_url}
+                    size="xs"
+                    online={!isReadOnlyStaffView}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">{effectiveUser.full_name}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{currentHierarchyLabel}</p>
+                  </div>
+                </div>
+                {!isReadOnlyStaffView && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileNavOpen(false);
+                      setAvatarModalOpen(true);
+                    }}
+                    title={lang === 'ar' ? 'تغيير الصورة الشخصية' : 'Change profile picture'}
+                    aria-label={lang === 'ar' ? 'تغيير الصورة الشخصية' : 'Change profile picture'}
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <LanguageSwitcher compact />
+                {!isSchoolAppContext &&
+                  !isReadOnlyStaffView &&
+                  (effectiveUser.role === 'teacher' ||
+                    effectiveUser.role === 'parent' ||
+                    effectiveUser.role === 'student') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileNavOpen(false);
+                        setPromoModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
+                    >
+                      <Gift className="h-3.5 w-3.5 text-emerald-700" />
+                      <span>{lang === 'ar' ? 'كود هدية' : 'Redeem Gift'}</span>
+                    </button>
+                  )}
+              </div>
+
               <PWAInstallButton fullWidth variant="subtle" school={brandedPwaSchool} />
             </div>
           </aside>
@@ -1573,22 +1665,22 @@ export default function App() {
           }
         >
           {/* Zone 1: Menu + Active Section */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 -ms-2 rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="lg:hidden p-2 -ms-2 rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate font-['Outfit']">
+            <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate font-['Outfit'] min-w-0">
               {activeNavMeta?.label || t('workspace', 'Workspace')}
             </h1>
           </div>
 
           {/* Zone 2: Inline Context Metadata */}
-          <div className="hidden md:flex items-center text-xs text-slate-600 font-medium tabular-nums truncate">
+          <div className="hidden xl:flex items-center text-xs text-slate-600 font-medium tabular-nums truncate min-w-0">
             <span>{effectiveUser.full_name}</span>
             <span className="mx-2 text-slate-300">·</span>
             <span>{currentHierarchyLabel}</span>
@@ -1610,7 +1702,7 @@ export default function App() {
 
           {/* Zone 3: Language Switcher + Online Presence + Real-time Inbox + Profile Photo + Sign Out */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
-            <LanguageSwitcher compact />
+            <LanguageSwitcher compact className="hidden sm:inline-flex" />
 
             {effectiveUser.role !== 'parent' && (
               <div className="relative">
@@ -1750,7 +1842,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setPromoModalOpen(true)}
-                  className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2 sm:px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
+                  className="hidden sm:inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2 sm:px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
                   title={lang === 'ar' ? 'استخدام كود هدية' : 'Redeem Gift Promo Code'}
                 >
                   <Gift className="h-3.5 w-3.5 text-emerald-700" />
@@ -1762,14 +1854,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setAvatarModalOpen(true)}
-                className="lg:hidden inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-slate-700 cursor-pointer"
+                className="hidden sm:inline-flex lg:hidden items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-slate-700 cursor-pointer"
                 aria-label="Profile picture"
               >
                 <UserAvatar name={effectiveUser.full_name} avatarUrl={effectiveUser.avatar_url} size="xs" />
               </button>
             )}
 
-            <PWAInstallButton compactOnMobile school={brandedPwaSchool} />
+            <PWAInstallButton compactOnMobile school={brandedPwaSchool} className="hidden sm:inline-flex" />
 
             <button
               type="button"
@@ -1925,6 +2017,61 @@ export default function App() {
                   <Gift className="h-3.5 w-3.5" />
                   {lang === 'ar' ? 'تفعيل كود هدية' : 'Redeem Gift Code'}
                 </button>
+              </div>
+            )}
+
+          {effectiveUser?.role === 'student' &&
+            subjects.length > 0 &&
+            ['practice', 'quiz-maker', 'homework', 'challenges', 'schedule', 'weekly-plans', 'materials'].includes(
+              resolvedActiveTab,
+            ) && (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/80 bg-white/95 backdrop-blur-xs px-4 py-3 shadow-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                    <BookOpen className="h-4 w-4 text-teal-600" />
+                    <label htmlFor="global-student-subject-select" className="whitespace-nowrap">
+                      {lang === 'ar' ? 'المواد المسندة لي:' : 'My Assigned Subjects:'}
+                    </label>
+                  </div>
+                  <select
+                    id="global-student-subject-select"
+                    value={selectedStudentSubjectId}
+                    onChange={(e) => setSelectedStudentSubjectId(e.target.value)}
+                    className="w-full sm:w-auto sm:min-w-[230px] rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
+                  >
+                    <option value="all">
+                      {lang === 'ar'
+                        ? `كل المواد المسندة (${subjects.length})`
+                        : `All Assigned Subjects (${subjects.length})`}
+                    </option>
+                    {subjects.map((sub) => (
+                      <option key={sub.id} value={sub.id}>
+                        {sub.icon} {sub.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-medium text-slate-600">
+                    {selectedStudentSubjectId === 'all'
+                      ? lang === 'ar'
+                        ? 'عرض المحتوى والتحديات لجميع موادك المسندة.'
+                        : 'Viewing all assigned subjects separately or together across Practice, Challenges, Quizzes, Homework & Schedule.'
+                      : lang === 'ar'
+                        ? `عرض مادة: ${subjects.find((s) => s.id === selectedStudentSubjectId)?.name || ''}`
+                        : `Focused on: ${subjects.find((s) => s.id === selectedStudentSubjectId)?.name || ''}`}
+                  </span>
+                  {selectedStudentSubjectId !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStudentSubjectId('all')}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'عرض كل المواد' : 'View All'}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 

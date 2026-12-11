@@ -1195,14 +1195,14 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
             </p>
           ) : (
             <div className="overflow-x-auto max-h-80 overflow-y-auto">
-              <table className="w-full border-collapse text-left text-xs">
+              <table className="w-full min-w-[560px] border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                    <th className="px-3 py-2 font-bold">Player / Winner</th>
-                    <th className="px-3 py-2 font-bold">Game</th>
-                    <th className="px-3 py-2 font-bold">Mode</th>
-                    <th className="px-3 py-2 font-bold">Time / Score</th>
-                    <th className="px-3 py-2 font-bold">Result</th>
+                    <th className="px-3 py-2 font-bold whitespace-nowrap">Player / Winner</th>
+                    <th className="px-3 py-2 font-bold whitespace-nowrap">Game</th>
+                    <th className="px-3 py-2 font-bold whitespace-nowrap">Mode</th>
+                    <th className="px-3 py-2 font-bold whitespace-nowrap">Time / Score</th>
+                    <th className="px-3 py-2 font-bold whitespace-nowrap">Result</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
