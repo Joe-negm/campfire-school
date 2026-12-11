@@ -426,16 +426,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <div className="absolute top-3 end-3 z-10">
               <LanguageSwitcher />
             </div>
-            <div className="absolute bottom-5 inset-x-6 flex items-end justify-between gap-3 text-white">
-              <div className="flex items-center gap-3 min-w-0">
+            <div className="absolute bottom-5 inset-x-6 flex items-end justify-between gap-3 text-white min-w-0">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
                 <img
                   src={portalSchool ? getSchoolPwaIconUrl(portalSchool, '192') : '/icon.svg'}
                   alt={portalSchool ? `${portalSchool.name} logo` : 'Campfire app icon'}
                   className="h-12 w-12 rounded-xl border border-white/35 bg-white object-contain p-0.5 shadow-md shrink-0"
                 />
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p
-                    className="text-xs font-semibold tracking-wide truncate"
+                    className="text-xs font-semibold tracking-wide break-words"
                     style={{ color: portalSchool ? '#FDE68A' : '#FCD34D' }}
                   >
                     {portalSchool
@@ -447,7 +447,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           .join(' · ')
                       : t('auth_hero_subtitle', 'Primary & Lower Secondary · Multi-Subject School Hub')}
                   </p>
-                  <h1 className="mt-0.5 text-balance text-2xl font-bold tracking-tight sm:text-3xl truncate">
+                  <h1 className="mt-0.5 text-balance text-2xl font-bold tracking-tight sm:text-3xl line-clamp-2 break-words">
                     {portalSchool ? portalSchool.name : t('auth_hero_title', 'Campfire')}
                   </h1>
                 </div>
@@ -516,14 +516,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
               {/* Annual Plans & InstaPay Highlight (Original Platform Only) */}
               {!isSchoolPortal && (
-                <div className="mt-6 rounded-xl border border-teal-200 bg-teal-50/70 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="flex items-center gap-1.5 text-sm font-bold text-teal-950">
-                        <CreditCard className="h-4 w-4 text-teal-700" />
-                        {lang === 'ar' ? 'الاشتراكات السنوية · إنستاباي وأكواد الهدايا' : 'Annual Subscriptions · InstaPay & Gift Codes'}
+                <div className="mt-6 rounded-xl border border-teal-200 bg-teal-50/70 p-4 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0 flex-1">
+                      <p className="flex items-center gap-1.5 text-sm font-bold text-teal-950 break-words">
+                        <CreditCard className="h-4 w-4 text-teal-700 shrink-0" />
+                        <span>
+                          {lang === 'ar' ? 'الاشتراكات السنوية · إنستاباي وأكواد الهدايا' : 'Annual Subscriptions · InstaPay & Gift Codes'}
+                        </span>
                       </p>
-                      <p className="mt-0.5 text-xs text-teal-800">
+                      <p className="mt-0.5 text-xs text-teal-800 break-words">
                         {lang === 'ar' ? (
                           <>
                             اشتراك ولي الأمر: <span className="font-bold">{parentAnnualFee.toLocaleString()} {currency}/سنة</span> (طالب واحد، حتى لو لم يكن مسجلاً بعد) · اشتراك المعلم: <span className="font-bold">{teacherUnitFee.toLocaleString()} {currency}/طالب/سنة</span> (الحد الأدنى {minTeacherStudents} طالب).
@@ -538,7 +540,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => setTab('subscribe')}
-                      className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer whitespace-nowrap"
+                      className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {lang === 'ar' ? 'اشترك الآن' : 'Subscribe Now'}
                     </button>
@@ -547,8 +549,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               )}
             </div>
 
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 text-xs text-slate-500">
-              <span>
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 text-xs text-slate-500 min-w-0">
+              <span className="min-w-0 flex-1 break-words">
                 {portalSchool
                   ? lang === 'ar'
                     ? `ثبّت تطبيق ${portalSchool.name} بشعاره الخاص على أندرويد وآيفون وماك وويندوز`
@@ -1121,37 +1123,39 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   {billingInfo.instapay_handle || billingInfo.instapay_link ? (
                     <div className="space-y-2 rounded-lg border border-blue-200 bg-white p-2.5 text-xs">
                       {billingInfo.instapay_handle && (
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-600">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <span className="text-slate-600 min-w-0 flex-1 break-words">
                             {lang === 'ar' ? 'عنوان إنستاباي:' : 'InstaPay Address:'}{' '}
-                            <span dir="ltr" className="font-mono font-bold text-slate-900">
+                            <span dir="ltr" className="font-mono font-bold text-slate-900 break-all">
                               {billingInfo.instapay_handle}
                             </span>
                           </span>
                           <button
                             type="button"
                             onClick={() => void copyText(billingInfo.instapay_handle, 'InstaPay address')}
-                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
                           >
                             <Copy className="h-3 w-3" /> {lang === 'ar' ? 'نسخ' : 'Copy'}
                           </button>
                         </div>
                       )}
                       {billingInfo.instapay_link && (
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
                           <a
                             href={billingInfo.instapay_link}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline truncate"
+                            className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline min-w-0 flex-1 truncate"
                           >
                             <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                            {lang === 'ar' ? 'فتح رابط الدفع إنستاباي' : 'Open InstaPay Payment Link'}
+                            <span className="truncate">
+                              {lang === 'ar' ? 'فتح رابط الدفع إنستاباي' : 'Open InstaPay Payment Link'}
+                            </span>
                           </a>
                           <button
                             type="button"
                             onClick={() => void copyText(billingInfo.instapay_link, 'InstaPay link')}
-                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
                           >
                             <Copy className="h-3 w-3" /> {lang === 'ar' ? 'نسخ' : 'Copy'}
                           </button>

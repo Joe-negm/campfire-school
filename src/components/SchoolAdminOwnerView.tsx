@@ -14,6 +14,7 @@ import {
   Headphones,
   Image as ImageIcon,
   KeyRound,
+  MessageCircle,
   Palette,
   Pencil,
   Plus,
@@ -21,6 +22,8 @@ import {
   Ruler,
   Search,
   Send,
+  Settings,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -63,6 +66,8 @@ import type {
   Department,
   MatchPair,
   MathQuestion,
+  OwnerWhatsAppConfigOverview,
+  PublicWhatsAppGatewayConfig,
   QuestionAssignment,
   School,
   SchoolClass,
@@ -168,6 +173,23 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [appearanceAccent, setAppearanceAccent] = useState(DEFAULT_SCHOOL_THEME.accent);
   const [uploadingBgImage, setUploadingBgImage] = useState(false);
   const [savingAppearance, setSavingAppearance] = useState(false);
+  const [togglingWhatsappSchoolId, setTogglingWhatsappSchoolId] = useState<string | null>(null);
+  const [ownerWaOverview, setOwnerWaOverview] = useState<OwnerWhatsAppConfigOverview | null>(null);
+  const [waConfigModalTarget, setWaConfigModalTarget] = useState<'platform' | School | null>(null);
+  const [waProvider, setWaProvider] = useState<'meta_cloud' | 'twilio' | 'webhook'>('meta_cloud');
+  const [waDisplayPhone, setWaDisplayPhone] = useState('');
+  const [waCloudPhoneId, setWaCloudPhoneId] = useState('');
+  const [waCloudToken, setWaCloudToken] = useState('');
+  const [waClearCloudToken, setWaClearCloudToken] = useState(false);
+  const [waCloudApiVersion, setWaCloudApiVersion] = useState('v21.0');
+  const [waTwilioSid, setWaTwilioSid] = useState('');
+  const [waTwilioToken, setWaTwilioToken] = useState('');
+  const [waClearTwilioToken, setWaClearTwilioToken] = useState(false);
+  const [waTwilioFrom, setWaTwilioFrom] = useState('');
+  const [waWebhookUrl, setWaWebhookUrl] = useState('');
+  const [waWebhookSecret, setWaWebhookSecret] = useState('');
+  const [waClearWebhookSecret, setWaClearWebhookSecret] = useState(false);
+  const [savingWaConfig, setSavingWaConfig] = useState(false);
 
   // Class & Year Group customization state
   const [className, setClassName] = useState('');
@@ -463,6 +485,172 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       await onRefresh();
     } catch (err: any) {
       onNotify(err.message, 'error');
+    }
+  };
+
+  const handleToggleSchoolWhatsApp = async (school: School) => {
+    if (!isOwner || readOnly) return;
+    const nextEnabled = school.whatsapp_enabled === false;
+    setTogglingWhatsappSchoolId(school.id);
+    try {
+      await apiRequest(`/api/schools/${school.id}/whatsapp`, {
+        method: 'PATCH',
+        body: JSON.stringify({ whatsapp_enabled: nextEnabled }),
+      });
+      onNotify(
+        nextEnabled
+          ? lang === 'ar'
+            ? `تم تفعيل قسم الواتساب لمدرسة ${school.name}`
+            : `WhatsApp section enabled for ${school.name}.`
+          : lang === 'ar'
+            ? `تم إزالة قسم الواتساب من مدرسة ${school.name}`
+            : `WhatsApp section removed from ${school.name}.`,
+        'success',
+      );
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not update school WhatsApp setting.', 'error');
+    } finally {
+      setTogglingWhatsappSchoolId(null);
+    }
+  };
+
+  const loadOwnerWhatsAppOverview = async () => {
+    if (!isOwner || readOnly) return;
+    try {
+      const data = await apiRequest<OwnerWhatsAppConfigOverview>('/api/owner/whatsapp-config');
+      setOwnerWaOverview(data);
+    } catch {
+      // Ignore silent background load error
+    }
+  };
+
+  useEffect(() => {
+    if (isOwner && !readOnly && tab === 'schools') {
+      void loadOwnerWhatsAppOverview();
+    }
+  }, [isOwner, readOnly, tab, schools.length]);
+
+  const openWhatsAppConfigModal = (target: 'platform' | School) => {
+    const existing: PublicWhatsAppGatewayConfig | null =
+      target === 'platform'
+        ? ownerWaOverview?.platform_config || null
+        : ownerWaOverview?.schools.find((item) => item.id === target.id)?.custom_config || null;
+    const env = ownerWaOverview?.env_summary;
+
+    const initialProvider =
+      existing?.provider ||
+      (target === 'platform' && env?.provider && env.provider !== 'none'
+        ? env.provider
+        : ownerWaOverview?.platform_config?.provider || 'meta_cloud');
+
+    setWaProvider(initialProvider);
+    setWaDisplayPhone(existing?.display_phone || '');
+    setWaCloudPhoneId(
+      existing?.cloud_phone_number_id ||
+        (target === 'platform' ? env?.cloud_phone_number_id || '' : ''),
+    );
+    setWaCloudToken('');
+    setWaClearCloudToken(false);
+    setWaCloudApiVersion(
+      existing?.cloud_api_version ||
+        ownerWaOverview?.platform_config?.cloud_api_version ||
+        env?.cloud_api_version ||
+        'v21.0',
+    );
+    setWaTwilioSid(
+      existing?.twilio_account_sid ||
+        (target === 'platform' ? env?.twilio_account_sid || '' : ''),
+    );
+    setWaTwilioToken('');
+    setWaClearTwilioToken(false);
+    setWaTwilioFrom(
+      existing?.twilio_whatsapp_from ||
+        (target === 'platform' ? env?.twilio_whatsapp_from || '' : ''),
+    );
+    setWaWebhookUrl(
+      existing?.webhook_url || (target === 'platform' ? env?.webhook_url || '' : ''),
+    );
+    setWaWebhookSecret('');
+    setWaClearWebhookSecret(false);
+    setWaConfigModalTarget(target);
+  };
+
+  const handleSaveWhatsAppConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!waConfigModalTarget || !isOwner || readOnly) return;
+    setSavingWaConfig(true);
+    try {
+      const endpoint =
+        waConfigModalTarget === 'platform'
+          ? '/api/owner/whatsapp-config'
+          : `/api/owner/schools/${waConfigModalTarget.id}/whatsapp-config`;
+      const updated = await apiRequest<OwnerWhatsAppConfigOverview>(endpoint, {
+        method: 'PUT',
+        body: JSON.stringify({
+          provider: waProvider,
+          display_phone: waDisplayPhone.trim() || null,
+          cloud_phone_number_id: waCloudPhoneId.trim(),
+          cloud_access_token: waCloudToken.trim() || null,
+          clear_cloud_access_token: waClearCloudToken,
+          cloud_api_version: waCloudApiVersion.trim() || 'v21.0',
+          twilio_account_sid: waTwilioSid.trim() || null,
+          twilio_auth_token: waTwilioToken.trim() || null,
+          clear_twilio_auth_token: waClearTwilioToken,
+          twilio_whatsapp_from: waTwilioFrom.trim() || null,
+          webhook_url: waWebhookUrl.trim() || null,
+          webhook_secret: waWebhookSecret.trim() || null,
+          clear_webhook_secret: waClearWebhookSecret,
+        }),
+      });
+      setOwnerWaOverview(updated);
+      setWaConfigModalTarget(null);
+      onNotify(
+        waConfigModalTarget === 'platform'
+          ? lang === 'ar'
+            ? 'تم حفظ متغيرات واتساب للمنصة بنجاح.'
+            : 'Platform WhatsApp variables saved.'
+          : lang === 'ar'
+            ? `تم حفظ رقم وإعدادات واتساب لمدرسة ${waConfigModalTarget.name}.`
+            : `WhatsApp number & variables saved for ${waConfigModalTarget.name}.`,
+        'success',
+      );
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not save WhatsApp variables.', 'error');
+    } finally {
+      setSavingWaConfig(false);
+    }
+  };
+
+  const handleResetWhatsAppConfig = async () => {
+    if (!waConfigModalTarget || !isOwner || readOnly) return;
+    setSavingWaConfig(true);
+    try {
+      const endpoint =
+        waConfigModalTarget === 'platform'
+          ? '/api/owner/whatsapp-config'
+          : `/api/owner/schools/${waConfigModalTarget.id}/whatsapp-config`;
+      const updated = await apiRequest<OwnerWhatsAppConfigOverview>(endpoint, {
+        method: 'DELETE',
+      });
+      setOwnerWaOverview(updated);
+      setWaConfigModalTarget(null);
+      onNotify(
+        waConfigModalTarget === 'platform'
+          ? lang === 'ar'
+            ? 'تم مسح تخصيص المنصة والعودة لإعدادات الخادم.'
+            : 'Platform WhatsApp override cleared.'
+          : lang === 'ar'
+            ? `تمت إعادة ${waConfigModalTarget.name} لاستخدام رقم المنصة الافتراضي.`
+            : `${waConfigModalTarget.name} reverted to Platform Default WhatsApp.`,
+        'info',
+      );
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not reset WhatsApp configuration.', 'error');
+    } finally {
+      setSavingWaConfig(false);
     }
   };
 
@@ -2157,6 +2345,71 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </form>
         )}
 
+        {isOwner && !readOnly && (
+          <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50/80 via-white to-teal-50/60 p-4 sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3 min-w-0 flex-1">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                  <MessageCircle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-sm font-bold text-slate-900 break-words">
+                    {lang === 'ar'
+                      ? 'متغيرات بوابة واتساب الافتراضية للمنصة'
+                      : 'Platform WhatsApp Gateway & Sender Number'}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-600 leading-relaxed break-words">
+                    {lang === 'ar'
+                      ? 'أضف رقم واتساب ومعرف رقم الهاتف ورمز الوصول (Token) هنا مباشرة، أو خصص رقماً مختلفاً لكل مدرسة من العمود أدناه.'
+                      : 'Configure your default WhatsApp Cloud / Twilio variables directly on the platform, or assign a different WhatsApp number to any individual school below.'}
+                  </p>
+                  {ownerWaOverview && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                      <span
+                        className={`inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold break-words ${
+                          ownerWaOverview.effective_platform_status.configured
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                        <span className="min-w-0 break-words">
+                          {ownerWaOverview.effective_platform_status.label}
+                        </span>
+                      </span>
+                      {ownerWaOverview.effective_platform_status.source &&
+                        ownerWaOverview.effective_platform_status.source !== 'none' && (
+                          <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                            {ownerWaOverview.effective_platform_status.source === 'platform'
+                              ? lang === 'ar'
+                                ? 'المصدر: إعدادات المنصة'
+                                : 'Source: Platform Variables'
+                              : lang === 'ar'
+                                ? 'المصدر: متغيرات الخادم (.env)'
+                                : 'Source: Server Env'}
+                          </span>
+                        )}
+                      {ownerWaOverview.platform_config?.has_cloud_access_token && (
+                        <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[11px] font-mono-num text-slate-600">
+                          Token {ownerWaOverview.platform_config.cloud_access_token_hint}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => openWhatsAppConfigModal('platform')}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+              >
+                <Settings className="h-3.5 w-3.5 shrink-0" />
+                {lang === 'ar' ? 'إعداد متغيرات واتساب' : 'Configure Platform WhatsApp'}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 overflow-hidden">
           <p className="mb-2 text-[11px] font-medium text-slate-400 md:hidden">
             {lang === 'ar'
@@ -2164,7 +2417,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               : 'Swipe table horizontally to view all columns →'}
           </p>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[920px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[1060px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                   <th className="px-3 py-2.5 whitespace-nowrap">Logo (PNG)</th>
@@ -2172,6 +2425,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <th className="px-3 py-2.5 whitespace-nowrap">District</th>
                   <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'الثيم والخلفية' : 'App Theme & BG'}</th>
                   <th className="px-3 py-2.5 whitespace-nowrap">App Link &amp; QR</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'واتساب' : 'WhatsApp'}</th>
                   <th className="px-3 py-2.5 whitespace-nowrap">Admins &amp; Teachers</th>
                   <th className="px-3 py-2.5 whitespace-nowrap">Students</th>
                   {!readOnly && <th className="px-3 py-2.5 text-right whitespace-nowrap">Actions</th>}
@@ -2181,6 +2435,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 {schools.map((s) => {
                   const sTheme = resolveSchoolTheme(s);
                   const sBg = resolveSafeUploadImageUrl(s.background_url);
+                  const waEnabled = s.whatsapp_enabled !== false;
                   return (
                   <tr key={s.id}>
                     <td className="px-3 py-3 whitespace-nowrap">
@@ -2329,6 +2584,84 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         </button>
                       </div>
                     </td>
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      {isOwner && !readOnly ? (
+                        <div className="flex flex-col items-start gap-1.5">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={togglingWhatsappSchoolId === s.id}
+                              onClick={() => void handleToggleSchoolWhatsApp(s)}
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-50 ${
+                                waEnabled
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700'
+                                  : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-800'
+                              }`}
+                              title={
+                                waEnabled
+                                  ? lang === 'ar'
+                                    ? 'انقر لإزالة الواتساب من هذه المدرسة'
+                                    : 'Click to remove WhatsApp alerts from this school'
+                                  : lang === 'ar'
+                                    ? 'انقر لإضافة الواتساب لهذه المدرسة'
+                                    : 'Click to add WhatsApp alerts to this school'
+                              }
+                            >
+                              <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                              {togglingWhatsappSchoolId === s.id
+                                ? '…'
+                                : waEnabled
+                                  ? lang === 'ar' ? 'مفعّل · إزالة' : 'Added · Remove'
+                                  : lang === 'ar' ? 'مُزال · إضافة' : 'Removed · Add'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openWhatsAppConfigModal(s)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                              title={
+                                lang === 'ar'
+                                  ? `تغيير رقم وإعدادات واتساب لمدرسة ${s.name}`
+                                  : `Set custom WhatsApp number & variables for ${s.name}`
+                              }
+                            >
+                              <Settings className="h-3 w-3 text-emerald-700 shrink-0" />
+                              {lang === 'ar' ? 'الرقم' : 'Number'}
+                            </button>
+                          </div>
+                          {(() => {
+                            const schoolWa = ownerWaOverview?.schools.find((item) => item.id === s.id);
+                            if (!schoolWa?.custom_config) {
+                              return (
+                                <span className="text-[11px] text-slate-500">
+                                  {lang === 'ar' ? 'يستخدم رقم المنصة الافتراضي' : 'Uses Platform Default'}
+                                </span>
+                              );
+                            }
+                            const customDisplay =
+                              schoolWa.custom_config.display_phone ||
+                              schoolWa.custom_config.twilio_whatsapp_from ||
+                              (schoolWa.custom_config.cloud_phone_number_id
+                                ? `ID ${schoolWa.custom_config.cloud_phone_number_id}`
+                                : 'Custom Gateway');
+                            return (
+                              <span className="text-[11px] font-semibold text-emerald-700 font-mono-num">
+                                {lang === 'ar' ? `مخصص: ${customDisplay}` : `Custom: ${customDisplay}`}
+                              </span>
+                            );
+                          })()}
+                        </div>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-semibold ${
+                            waEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {waEnabled
+                            ? lang === 'ar' ? 'مفعّل' : 'Enabled'
+                            : lang === 'ar' ? 'مُزال' : 'Removed'}
+                        </span>
+                      )}
+                    </td>
                     <td className="px-3 py-3 font-mono-num whitespace-nowrap">
                       {users.filter((u) => u.school_id === s.id && (u.role === 'teacher' || u.role === 'admin')).length}
                     </td>
@@ -2381,13 +2714,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           >
             <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto space-y-5">
               <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
-                <div>
-                  <h3 className="text-lg font-extrabold text-slate-900 font-['Outfit']">
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-lg font-extrabold text-slate-900 font-['Outfit'] break-words">
                     {lang === 'ar'
                       ? `تخصيص تطبيق المدرسة: ${appearanceSchool.name}`
                       : `Customize School App: ${appearanceSchool.name}`}
                   </h3>
-                  <p className="mt-0.5 text-xs text-slate-600">
+                  <p className="mt-0.5 text-xs text-slate-600 break-words">
                     {lang === 'ar'
                       ? 'ارفع صورة خلفية لتطبيق المدرسة واختر ألوان الثيم الخاصة بها — وتظهر تلقائياً في بوابة المدرسة والشهادات.'
                       : 'Upload a custom app background image and pick school theme colors — applied across the school portal, workspace, and certificates.'}
@@ -2467,11 +2800,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               {/* Background Image Upload */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-bold text-slate-900">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-slate-900 break-words">
                       {lang === 'ar' ? 'صورة خلفية تطبيق المدرسة' : 'School App Background Image'}
                     </p>
-                    <p className="text-xs text-slate-600">
+                    <p className="text-xs text-slate-600 break-words">
                       {lang === 'ar'
                         ? 'تظهر في صفحة تسجيل الدخول المخصصة وخلفية التطبيق وفي شهادات الطلاب (PNG / JPG / WEBP).'
                         : 'Shown on the school portal screen, workspace backdrop, and printed student certificates (PNG / JPG / WEBP).'}
@@ -2627,6 +2960,341 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
           </div>
         )}
+        {waConfigModalTarget && (() => {
+          const isPlatform = waConfigModalTarget === 'platform';
+          const existingCustom = isPlatform
+            ? ownerWaOverview?.platform_config || null
+            : ownerWaOverview?.schools.find((item) => item.id === waConfigModalTarget.id)?.custom_config || null;
+          const platformOrEnvHasMetaToken = Boolean(
+            (ownerWaOverview?.platform_config?.provider === 'meta_cloud' &&
+              ownerWaOverview.platform_config.has_cloud_access_token) ||
+              ownerWaOverview?.env_summary.has_cloud_access_token,
+          );
+          const platformOrEnvHasTwilioToken = Boolean(
+            (ownerWaOverview?.platform_config?.provider === 'twilio' &&
+              ownerWaOverview.platform_config.has_twilio_auth_token) ||
+              ownerWaOverview?.env_summary.has_twilio_auth_token,
+          );
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+              role="dialog"
+              aria-modal="true"
+              dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            >
+              <form
+                onSubmit={handleSaveWhatsAppConfig}
+                className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto space-y-4"
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-base sm:text-lg font-extrabold text-slate-900 break-words">
+                      {isPlatform
+                        ? lang === 'ar'
+                          ? 'إعداد متغيرات واتساب الافتراضية للمنصة'
+                          : 'Platform Default WhatsApp Variables'
+                        : lang === 'ar'
+                          ? `تخصيص رقم ومتغيرات واتساب: ${waConfigModalTarget.name}`
+                          : `Custom WhatsApp Number & Variables: ${waConfigModalTarget.name}`}
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-600 leading-relaxed break-words">
+                      {isPlatform
+                        ? lang === 'ar'
+                          ? 'تُحفظ هذه المتغيرات بشكل آمن وتعمل على المنصة المنشورة لجميع المدارس التي تستخدم الإعداد الافتراضي.'
+                          : 'Saved securely on the server for deployed environments. All schools on Platform Default will send messages through this gateway.'
+                        : lang === 'ar'
+                          ? 'عيّن رقم واتساب خاصاً بهذه المدرسة. عند ترك رمز الوصول (Token) فارغاً سيتم استخدام رمز المنصة/الخادم تلقائياً مع رقم الهاتف الجديد.'
+                          : 'Assign a separate WhatsApp number for this school. Leave Access Token blank to reuse your Platform/Server Meta token with this school’s Phone Number ID.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWaConfigModalTarget(null)}
+                    className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 cursor-pointer shrink-0"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    {lang === 'ar' ? 'مزود خدمة واتساب' : 'WhatsApp Gateway Provider'}
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'meta_cloud', label: 'Meta Cloud API' },
+                        { id: 'twilio', label: 'Twilio WhatsApp' },
+                        { id: 'webhook', label: 'Webhook URL' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setWaProvider(opt.id)}
+                        className={`rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                          waProvider === opt.id
+                            ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {lang === 'ar'
+                      ? 'رقم الواتساب المعروض (مع رمز الدولة — اختياري)'
+                      : 'WhatsApp Display Number (with country code — optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={waDisplayPhone}
+                    onChange={(e) => setWaDisplayPhone(e.target.value)}
+                    placeholder="+1 555-648-3002 or +201012345678"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono-num"
+                  />
+                </div>
+
+                {waProvider === 'meta_cloud' && (
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {lang === 'ar'
+                          ? 'معرف رقم الهاتف (WHATSAPP_CLOUD_PHONE_NUMBER_ID)'
+                          : 'Meta Phone Number ID (WHATSAPP_CLOUD_PHONE_NUMBER_ID)'}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        dir="ltr"
+                        value={waCloudPhoneId}
+                        onChange={(e) => setWaCloudPhoneId(e.target.value)}
+                        placeholder="e.g. 1536475199547061"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {lang === 'ar'
+                          ? 'رمز الوصول (WHATSAPP_CLOUD_ACCESS_TOKEN)'
+                          : 'Meta Cloud Access Token (WHATSAPP_CLOUD_ACCESS_TOKEN)'}
+                      </label>
+                      <input
+                        type="password"
+                        dir="ltr"
+                        autoComplete="new-password"
+                        value={waCloudToken}
+                        onChange={(e) => setWaCloudToken(e.target.value)}
+                        placeholder={
+                          existingCustom?.has_cloud_access_token
+                            ? `Saved (${existingCustom.cloud_access_token_hint}) — leave blank to keep`
+                            : !isPlatform && platformOrEnvHasMetaToken
+                              ? 'Leave blank to reuse Platform / Server Meta token'
+                              : isPlatform && ownerWaOverview?.env_summary.has_cloud_access_token
+                                ? `Leave blank to reuse Server Env token (${ownerWaOverview.env_summary.cloud_access_token_hint})`
+                                : 'Paste Meta Graph API access token (EAAP...)'
+                        }
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num"
+                      />
+                      {existingCustom?.has_cloud_access_token && (
+                        <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={waClearCloudToken}
+                            onChange={(e) => setWaClearCloudToken(e.target.checked)}
+                          />
+                          <span>
+                            {lang === 'ar'
+                              ? 'حذف الرمز المحفوظ واستخدام رمز الخادم/المنصة'
+                              : 'Clear saved token (fall back to platform/server token if available)'}
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {lang === 'ar'
+                          ? 'إصدار Graph API (WHATSAPP_CLOUD_API_VERSION)'
+                          : 'Graph API Version (WHATSAPP_CLOUD_API_VERSION)'}
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={waCloudApiVersion}
+                        onChange={(e) => setWaCloudApiVersion(e.target.value)}
+                        placeholder="v21.0"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {waProvider === 'twilio' && (
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Twilio Account SID (TWILIO_ACCOUNT_SID)
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={waTwilioSid}
+                        onChange={(e) => setWaTwilioSid(e.target.value)}
+                        placeholder={
+                          !isPlatform && ownerWaOverview?.platform_config?.twilio_account_sid
+                            ? `Leave blank to inherit (${ownerWaOverview.platform_config.twilio_account_sid})`
+                            : 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+                        }
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Twilio Auth Token (TWILIO_AUTH_TOKEN)
+                      </label>
+                      <input
+                        type="password"
+                        dir="ltr"
+                        autoComplete="new-password"
+                        value={waTwilioToken}
+                        onChange={(e) => setWaTwilioToken(e.target.value)}
+                        placeholder={
+                          existingCustom?.has_twilio_auth_token
+                            ? `Saved (${existingCustom.twilio_auth_token_hint}) — leave blank to keep`
+                            : !isPlatform && platformOrEnvHasTwilioToken
+                              ? 'Leave blank to reuse Platform / Server Twilio token'
+                              : 'Enter Twilio Auth Token'
+                        }
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num"
+                      />
+                      {existingCustom?.has_twilio_auth_token && (
+                        <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={waClearTwilioToken}
+                            onChange={(e) => setWaClearTwilioToken(e.target.checked)}
+                          />
+                          <span>Clear saved Twilio Auth Token</span>
+                        </label>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Twilio WhatsApp Sender Number (TWILIO_WHATSAPP_FROM)
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        dir="ltr"
+                        value={waTwilioFrom}
+                        onChange={(e) => setWaTwilioFrom(e.target.value)}
+                        placeholder="+14155238886"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {waProvider === 'webhook' && (
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Webhook Gateway URL (WHATSAPP_WEBHOOK_URL)
+                      </label>
+                      <input
+                        type="url"
+                        required
+                        dir="ltr"
+                        value={waWebhookUrl}
+                        onChange={(e) => setWaWebhookUrl(e.target.value)}
+                        placeholder="https://your-gateway.example.com/whatsapp"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Webhook Bearer Secret (WHATSAPP_WEBHOOK_SECRET — optional)
+                      </label>
+                      <input
+                        type="password"
+                        dir="ltr"
+                        autoComplete="new-password"
+                        value={waWebhookSecret}
+                        onChange={(e) => setWaWebhookSecret(e.target.value)}
+                        placeholder={
+                          existingCustom?.has_webhook_secret
+                            ? `Saved (${existingCustom.webhook_secret_hint}) — leave blank to keep`
+                            : 'Optional Bearer secret header'
+                        }
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num"
+                      />
+                      {existingCustom?.has_webhook_secret && (
+                        <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={waClearWebhookSecret}
+                            onChange={(e) => setWaClearWebhookSecret(e.target.checked)}
+                          />
+                          <span>Clear saved webhook secret</span>
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+                  <div>
+                    {existingCustom && (
+                      <button
+                        type="button"
+                        disabled={savingWaConfig}
+                        onClick={() => void handleResetWhatsAppConfig()}
+                        className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                      >
+                        {isPlatform
+                          ? lang === 'ar'
+                            ? 'مسح تخصيص المنصة'
+                            : 'Clear Platform Override'
+                          : lang === 'ar'
+                            ? 'استخدام رقم المنصة الافتراضي'
+                            : 'Use Platform Default'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingWaConfig}
+                      onClick={() => setWaConfigModalTarget(null)}
+                      className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingWaConfig}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Check className="h-4 w-4" />
+                      {savingWaConfig
+                        ? lang === 'ar'
+                          ? 'جارٍ الحفظ…'
+                          : 'Saving…'
+                        : lang === 'ar'
+                          ? 'حفظ المتغيرات'
+                          : 'Save Variables'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          );
+        })()}
       </div>
     );
   }
@@ -2753,8 +3421,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         {/* School Leadership Hierarchy Chain */}
         <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wide text-teal-800">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold uppercase tracking-wide text-teal-800 break-words">
                 School Leadership Hierarchy
               </p>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-800">

@@ -44,11 +44,27 @@ export interface WhatsAppNotificationRecord {
   category: WhatsAppNotificationCategory;
   title: string;
   message: string;
-  status: 'sent' | 'queued_no_provider' | 'failed';
+  status: 'sending' | 'sent' | 'queued_no_provider' | 'failed';
   provider: 'meta_cloud' | 'twilio' | 'webhook' | 'none';
   provider_message_id?: string | null;
   error_detail?: string | null;
   created_at: string;
+}
+
+export type WhatsAppGatewayProvider = 'meta_cloud' | 'twilio' | 'webhook';
+
+export interface StoredWhatsAppGatewayConfig {
+  provider: WhatsAppGatewayProvider;
+  display_phone?: string | null;
+  cloud_phone_number_id?: string | null;
+  cloud_access_token?: string | null;
+  cloud_api_version?: string | null;
+  twilio_account_sid?: string | null;
+  twilio_auth_token?: string | null;
+  twilio_whatsapp_from?: string | null;
+  webhook_url?: string | null;
+  webhook_secret?: string | null;
+  updated_at: string;
 }
 
 export interface StoredUser {
@@ -207,6 +223,7 @@ export interface StoredDatabase {
     id: string;
     name: string;
     district?: string;
+    whatsapp_enabled?: boolean;
     logo_url?: string | null;
     logo_updated_at?: string | null;
     background_url?: string | null;
@@ -721,6 +738,8 @@ export interface StoredDatabase {
     updated_at: string;
   }>;
   whatsapp_notifications: WhatsAppNotificationRecord[];
+  platform_whatsapp_config?: StoredWhatsAppGatewayConfig | null;
+  school_whatsapp_configs?: Record<string, StoredWhatsAppGatewayConfig>;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -1195,6 +1214,8 @@ function createInitialSeed(): StoredDatabase {
     homework_assignments: [],
     homework_checks: [],
     whatsapp_notifications: [],
+    platform_whatsapp_config: null,
+    school_whatsapp_configs: {},
   };
 }
 
@@ -1441,6 +1462,18 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.whatsapp_notifications)) {
     db.whatsapp_notifications = [];
+    dirty = true;
+  }
+  if (db.platform_whatsapp_config === undefined) {
+    db.platform_whatsapp_config = null;
+    dirty = true;
+  }
+  if (
+    !db.school_whatsapp_configs ||
+    typeof db.school_whatsapp_configs !== 'object' ||
+    Array.isArray(db.school_whatsapp_configs)
+  ) {
+    db.school_whatsapp_configs = {};
     dirty = true;
   }
   for (const c of db.classes) {

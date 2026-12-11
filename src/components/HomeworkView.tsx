@@ -764,20 +764,20 @@ export function HomeworkView({
                       : 'bg-white border-slate-200 hover:border-slate-300'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="font-bold text-sm text-slate-900 truncate">{hw.title}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">
+                      <p className="text-xs text-slate-500 mt-0.5 break-words">
                         {hw.class_name} • Due {hw.due_date}
                       </p>
                       <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                         {hw.subject_name && (
-                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-semibold">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-semibold break-words max-w-full">
                             {hw.subject_name}
                           </span>
                         )}
                         {hw.assigned_pages && (
-                          <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 text-[11px] font-semibold">
+                          <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 text-[11px] font-semibold break-words max-w-full">
                             Pages: {hw.assigned_pages}
                           </span>
                         )}
@@ -791,7 +791,7 @@ export function HomeworkView({
                           void handleDeleteHomework(hw);
                         }}
                         title="Delete homework"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 shrink-0"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -803,21 +803,21 @@ export function HomeworkView({
           </div>
 
           {/* Student Check Table */}
-          <div className="lg:col-span-8">
+          <div className="lg:col-span-8 min-w-0">
             {selectedHw ? (
-              <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-                <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-900">{selectedHw.title}</h3>
+              <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden min-w-0">
+                <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 min-w-0">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-lg font-bold text-slate-900 break-words">{selectedHw.title}</h3>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-0.5">
-                      <span>{selectedHw.class_name}</span>
+                      <span className="break-words">{selectedHw.class_name}</span>
                       {selectedHw.assigned_pages && (
-                        <span>• Pages: {selectedHw.assigned_pages}</span>
+                        <span className="break-words">• Pages: {selectedHw.assigned_pages}</span>
                       )}
                       <span>• Due {selectedHw.due_date}</span>
                     </div>
                     {selectedHw.description && (
-                      <p className="text-xs text-slate-600 mt-1">{selectedHw.description}</p>
+                      <p className="text-xs text-slate-600 mt-1 break-words">{selectedHw.description}</p>
                     )}
                   </div>
 

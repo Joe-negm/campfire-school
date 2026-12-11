@@ -315,13 +315,13 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
         showWarning('Dragging question content is disabled.');
       }}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs text-teal-900">
-        <span className="inline-flex items-center gap-1.5 font-semibold">
-          <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0" />
-          <span>{badgeLabel}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs text-teal-900 min-w-0">
+        <span className="flex items-start sm:items-center gap-1.5 font-semibold min-w-0 flex-1 break-words">
+          <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5 sm:mt-0" />
+          <span className="min-w-0 break-words">{badgeLabel}</span>
         </span>
         {studentWatermark && (
-          <span className="text-[11px] font-medium text-teal-700">
+          <span className="text-[11px] font-medium text-teal-700 break-words">
             Session ID: {studentWatermark}
           </span>
         )}
@@ -330,10 +330,10 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
       {bannerWarning && (
         <div
           role="alert"
-          className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-950 shadow-xs"
+          className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-950 shadow-xs min-w-0"
         >
           <ShieldAlert className="h-4 w-4 text-amber-700 shrink-0" />
-          <span>{bannerWarning}</span>
+          <span className="min-w-0 break-words">{bannerWarning}</span>
         </div>
       )}
 

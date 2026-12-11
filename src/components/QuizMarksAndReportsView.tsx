@@ -1292,12 +1292,12 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           <div className="space-y-6">
             {canAdd && (
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-base font-bold text-slate-900 break-words">
                     Record Behavior, Participation &amp; Custom Variable Marks
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 break-words">
                     Choose a preset variable or define your own custom criterion. All saved marks automatically factor into student diagnostics and reports.
                   </p>
                 </div>
@@ -1305,7 +1305,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                   type="button"
                   disabled={savingEvals}
                   onClick={handleSaveEvaluations}
-                  className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                  className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer shrink-0"
                 >
                   {savingEvals ? 'Saving…' : 'Save Criteria Marks'}
                 </button>
@@ -1887,23 +1887,23 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           </div>
 
           {aiComment && (
-            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 space-y-1.5">
-              <p className="text-xs font-bold text-blue-900">AI Personalized Teacher Narrative</p>
-              <p className="text-sm leading-relaxed text-slate-800">{aiComment.summary}</p>
-              <p className="text-xs text-slate-600">
+            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 space-y-1.5 min-w-0">
+              <p className="text-xs font-bold text-blue-900 break-words">AI Personalized Teacher Narrative</p>
+              <p className="text-sm leading-relaxed text-slate-800 break-words">{aiComment.summary}</p>
+              <p className="text-xs text-slate-600 break-words">
                 <strong>Home Tip:</strong> {aiComment.parentTip}
               </p>
             </div>
           )}
 
           {/* Automated Diagnosis */}
-          <div>
+          <div className="min-w-0">
             <h3 className="mb-2 text-base font-bold text-slate-900">Diagnostic Summary</h3>
             <div className="space-y-2">
               {diagnosis.map((d, i) => (
                 <div
                   key={i}
-                  className={`rounded-lg border px-3.5 py-2.5 text-sm ${
+                  className={`rounded-lg border px-3.5 py-2.5 text-sm break-words ${
                     d.tone === 'good'
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                       : d.tone === 'bad'

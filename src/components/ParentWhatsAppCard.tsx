@@ -170,9 +170,12 @@ export const ParentWhatsAppCard: React.FC<ParentWhatsAppCardProps> = ({
           ? isAr
             ? 'تم إرسال رسالة الاختبار إلى واتساب بنجاح!'
             : 'Test update sent directly to your WhatsApp!'
-          : isAr
-            ? 'تم إنشاء إشعار الاختبار في سجل الإشعارات التلقائي (أضف مفاتيح مزود واتساب على الخادم للإرسال المباشر).'
-            : 'Test alert logged in your automatic notification feed (configure WhatsApp Cloud/Twilio credentials on the server for live phone push).',
+          : res.notification.status === 'failed'
+            ? res.notification.error_detail ||
+              (isAr ? 'فشل إرسال رسالة واتساب.' : 'WhatsApp delivery failed.')
+            : isAr
+              ? 'تم إنشاء إشعار الاختبار في سجل الإشعارات التلقائي (أضف مفاتيح مزود واتساب على الخادم للإرسال المباشر).'
+              : 'Test alert logged in your automatic notification feed (configure WhatsApp Cloud/Twilio credentials on the server for live phone push).',
         res.notification.status === 'failed' ? 'error' : 'success',
       );
       await loadWhatsAppState();
@@ -211,19 +214,23 @@ export const ParentWhatsAppCard: React.FC<ParentWhatsAppCardProps> = ({
     if (!providerStatus) return null;
     if (providerStatus.configured) {
       return (
-        <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-          <ShieldCheck className="h-3.5 w-3.5" />
-          {isAr
-            ? `بوابة فعالة: ${providerStatus.label || providerStatus.provider_label}`
-            : `Live Carrier: ${providerStatus.label || providerStatus.provider_label}`}
+        <span className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800 text-start leading-snug break-words">
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 break-words">
+            {isAr
+              ? `بوابة فعالة: ${providerStatus.label || providerStatus.provider_label}`
+              : `Live Carrier: ${providerStatus.label || providerStatus.provider_label}`}
+          </span>
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800">
-        {isAr
-          ? 'السجل التلقائي جاهز (يتطلب مفتاح API على الخادم للإرسال للهاتف)'
-          : 'Auto-Dispatch Feed Ready (add server Meta/Twilio keys for live SMS/WhatsApp push)'}
+      <span className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800 text-start leading-snug break-words">
+        <span className="min-w-0 break-words">
+          {isAr
+            ? 'السجل التلقائي جاهز (يتطلب مفتاح API على الخادم للإرسال للهاتف)'
+            : 'Auto-Dispatch Feed Ready (add server Meta/Twilio keys for live SMS/WhatsApp push)'}
+        </span>
       </span>
     );
   };
@@ -242,6 +249,13 @@ export const ParentWhatsAppCard: React.FC<ParentWhatsAppCardProps> = ({
         </span>
       );
     }
+    if (status === 'sending') {
+      return (
+        <span className="rounded-md bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-700">
+          {isAr ? 'جارٍ الإرسال…' : 'Sending…'}
+        </span>
+      );
+    }
     if (status === 'failed') {
       return (
         <span className="rounded-md bg-rose-50 border border-rose-200 px-2 py-0.5 text-[11px] font-bold text-rose-700">
@@ -257,28 +271,28 @@ export const ParentWhatsAppCard: React.FC<ParentWhatsAppCardProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-emerald-200 bg-white p-5 space-y-5 shadow-xs">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
+    <div className="min-w-0 overflow-hidden rounded-2xl border border-emerald-200 bg-white p-4 sm:p-5 space-y-5 shadow-xs">
+      <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
             <MessageCircle className="h-5 w-5" />
           </div>
-          <div>
-            <h3 className="text-base font-bold text-slate-900">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-base font-bold text-slate-900 break-words">
               {isAr ? 'ربط واتساب والتحديثات التلقائية لولي الأمر' : 'WhatsApp Parent Alerts & Auto-Updates'}
             </h3>
-            <p className="mt-0.5 text-xs text-slate-600">
+            <p className="mt-0.5 text-xs text-slate-600 break-words">
               {isAr
                 ? 'اربط رقم الواتساب الخاص بك بصيغة دولية لتصلك إشعارات تلقائية عند تسجيل الحضور والواجبات والدرجات ورسائل المدرسة والشهادات.'
                 : 'Link your WhatsApp number in international format to receive automatic updates for attendance, homework, quiz marks, school messages, weekly plans, and certificates.'}
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">
           {linkedPhone && (
-            <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-bold text-emerald-800">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span dir="ltr">{linkedPhone}</span>
+            <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-bold text-emerald-800 max-w-full">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span dir="ltr" className="truncate">{linkedPhone}</span>
             </span>
           )}
           {gatewayBadge()}
@@ -428,34 +442,34 @@ export const ParentWhatsAppCard: React.FC<ParentWhatsAppCardProps> = ({
               return (
                 <div
                   key={n.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-1.5"
+                  className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-1.5"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                       <span className="rounded-md bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
                         {categoryLabel(n.category)}
                       </span>
                       {n.student_name && (
-                        <span className="text-xs font-semibold text-slate-700">
+                        <span className="text-xs font-semibold text-slate-700 break-words">
                           {n.student_name}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                       {statusBadge(n.status)}
                       <span className="text-[11px] text-slate-400">
                         {new Date(n.created_at).toLocaleString()}
                       </span>
                     </div>
                   </div>
-                  <p dir="auto" className="text-xs font-bold text-slate-900">
+                  <p dir="auto" className="text-xs font-bold text-slate-900 break-words">
                     {n.title}
                   </p>
-                  <p dir="auto" className="whitespace-pre-line text-xs text-slate-600">
+                  <p dir="auto" className="whitespace-pre-wrap break-words text-xs text-slate-600">
                     {n.message}
                   </p>
                   {n.error_detail && (
-                    <p className="text-[11px] text-rose-600">{n.error_detail}</p>
+                    <p className="text-[11px] text-rose-600 break-words">{n.error_detail}</p>
                   )}
                   {waLink && (
                     <div className="pt-1 flex justify-end">

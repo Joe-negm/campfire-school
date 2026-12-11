@@ -303,12 +303,12 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
 
       {!activeTopicId ? (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 min-w-0">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold text-slate-900 break-words">
                 {lang === 'ar' ? 'تحمية سريعة: الكلمات المتقاطعة الفردية' : 'Quick Warm-Up: Solo Crossword Practice'}
               </h3>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 break-words">
                 {lang === 'ar'
                   ? 'حل حتى 9 أسئلة تفاعلية في شبكة مدتها دقيقتان.'
                   : 'Solve up to 9 visual questions in a 2-minute grid (practice mode).'}
@@ -317,7 +317,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
             <button
               type="button"
               onClick={onStartSoloCrossword}
-              className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
+              className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer shrink-0"
             >
               {lang === 'ar' ? 'ابدأ الكلمات المتقاطعة' : 'Play Solo Crossword'}
             </button>
@@ -411,17 +411,17 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
         </>
       ) : (
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
+            <div className="flex flex-wrap items-center gap-3 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setActiveTopicId(null)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 {lang === 'ar' ? 'كل الدروس' : 'All Topics'}
               </button>
-              <h3 dir="auto" className="text-lg font-bold text-slate-900">
+              <h3 dir="auto" className="text-lg font-bold text-slate-900 min-w-0 break-words">
                 {activeTopic?.icon} {activeTopic?.name}
               </h3>
             </div>

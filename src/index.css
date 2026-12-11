@@ -30,6 +30,27 @@
     min-width: 0;
   }
 
+  form,
+  section,
+  article,
+  aside,
+  main,
+  header {
+    min-width: 0;
+  }
+
+  p,
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  li,
+  blockquote {
+    overflow-wrap: break-word;
+  }
+
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }

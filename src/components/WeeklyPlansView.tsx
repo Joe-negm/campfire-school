@@ -490,7 +490,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                 </div>
 
                 {plan.summary && (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 whitespace-pre-line">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 whitespace-pre-wrap break-words">
                     {plan.summary}
                   </div>
                 )}
@@ -500,7 +500,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                     {plan.days.map((entry, idx) => (
                       <div
                         key={`${plan.id}-day-${idx}`}
-                        className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2"
+                        className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2 min-w-0"
                       >
                         <p className="text-xs font-bold uppercase tracking-wide text-teal-800 border-b border-slate-200 pb-1.5">
                           {entry.day}
@@ -508,19 +508,19 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                         {entry.focus && (
                           <div>
                             <p className="text-[11px] font-semibold text-slate-500">Focus &amp; Objectives</p>
-                            <p className="text-xs font-medium text-slate-900 whitespace-pre-line">{entry.focus}</p>
+                            <p className="text-xs font-medium text-slate-900 whitespace-pre-wrap break-words">{entry.focus}</p>
                           </div>
                         )}
                         {entry.activities && (
                           <div>
                             <p className="text-[11px] font-semibold text-slate-500">Lesson Activities</p>
-                            <p className="text-xs text-slate-700 whitespace-pre-line">{entry.activities}</p>
+                            <p className="text-xs text-slate-700 whitespace-pre-wrap break-words">{entry.activities}</p>
                           </div>
                         )}
                         {entry.homework && (
                           <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5">
                             <p className="text-[11px] font-semibold text-amber-900">Homework / Practice</p>
-                            <p className="text-xs text-amber-950 whitespace-pre-line">{entry.homework}</p>
+                            <p className="text-xs text-amber-950 whitespace-pre-wrap break-words">{entry.homework}</p>
                           </div>
                         )}
                       </div>
@@ -540,10 +540,10 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
   // ==========================================
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Teacher Weekly Plans</h2>
-          <p className="mt-0.5 text-sm text-slate-600">
+      <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-2xl font-bold text-slate-900 break-words">Teacher Weekly Plans</h2>
+          <p className="mt-0.5 text-sm text-slate-600 break-words">
             Create and edit weekly lesson plans by class, year group, or individual students, and share them with students and parents.
           </p>
         </div>

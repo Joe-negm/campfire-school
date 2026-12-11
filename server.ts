@@ -51,10 +51,14 @@ import {
 } from './server/store.ts';
 import {
   findParentsForStudent,
+  getEnvWhatsAppSummary,
   getWhatsAppProviderStatus,
   normalizeWhatsAppPhone,
   normalizeWhatsAppPreferences,
+  toPublicWhatsAppGatewayConfig,
   triggerParentWhatsAppNotifications,
+  triggerParentWhatsAppNotificationsAndWait,
+  validateWhatsAppGatewayInput,
 } from './server/whatsapp.ts';
 
 interface AuthedRequest extends Request {
@@ -1279,7 +1283,18 @@ async function startServer(): Promise<void> {
   function getScopedSchools(actor: StoredUser) {
     const db = getDb();
     if (actor.role === 'owner') return db.schools;
-    return actor.school_id ? db.schools.filter((s) => s.id === actor.school_id) : [];
+    if (actor.school_id) return db.schools.filter((s) => s.id === actor.school_id);
+    if (actor.role === 'parent' && Array.isArray(actor.child_ids) && actor.child_ids.length > 0) {
+      const childSchoolIds = new Set(
+        db.users
+          .filter((u) => actor.child_ids!.includes(u.id) && u.school_id)
+          .map((u) => u.school_id as string),
+      );
+      if (childSchoolIds.size > 0) {
+        return db.schools.filter((s) => childSchoolIds.has(s.id));
+      }
+    }
+    return [];
   }
 
   function getScopedYearGroups(actor: StoredUser) {
@@ -3487,6 +3502,7 @@ async function startServer(): Promise<void> {
       id: `sch-${crypto.randomUUID()}`,
       name,
       district: district || undefined,
+      whatsapp_enabled: true,
       logo_url: null,
       created_at: new Date().toISOString(),
     };
@@ -3582,6 +3598,7 @@ async function startServer(): Promise<void> {
         id: school.id,
         name: school.name,
         district: school.district || undefined,
+        whatsapp_enabled: school.whatsapp_enabled !== false,
         logo_url: school.logo_url || null,
         logo_updated_at: school.logo_updated_at || null,
         background_url: school.background_url || null,
@@ -3783,9 +3800,115 @@ async function startServer(): Promise<void> {
     res.json({ school });
   });
 
+  app.patch('/api/schools/:id/whatsapp', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const school = db.schools.find((s) => s.id === req.params.id);
+    if (!school) {
+      res.status(404).json({ error: 'School not found.' });
+      return;
+    }
+    if (typeof req.body?.whatsapp_enabled !== 'boolean') {
+      res.status(400).json({ error: 'whatsapp_enabled boolean is required.' });
+      return;
+    }
+    school.whatsapp_enabled = req.body.whatsapp_enabled;
+    school.updated_at = new Date().toISOString();
+    saveDb();
+    broadcastEvent('schools:updated', { school });
+    res.json({ school });
+  });
+
+  function buildOwnerWhatsAppOverview(db: StoredDatabase) {
+    const schoolConfigs = db.school_whatsapp_configs || {};
+    return {
+      platform_config: toPublicWhatsAppGatewayConfig(db.platform_whatsapp_config || null),
+      env_summary: getEnvWhatsAppSummary(),
+      effective_platform_status: getWhatsAppProviderStatus(null),
+      schools: db.schools.map((s) => ({
+        id: s.id,
+        name: s.name,
+        whatsapp_enabled: s.whatsapp_enabled !== false,
+        custom_config: toPublicWhatsAppGatewayConfig(schoolConfigs[s.id] || null),
+        effective_status: getWhatsAppProviderStatus(s.id),
+      })),
+    };
+  }
+
+  app.get('/api/owner/whatsapp-config', requireAuth, requireRole('owner'), (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    res.json(buildOwnerWhatsAppOverview(db));
+  });
+
+  app.put('/api/owner/whatsapp-config', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const validated = validateWhatsAppGatewayInput((req.body || {}) as Record<string, unknown>, {
+      existing: db.platform_whatsapp_config || null,
+    });
+    if (validated.ok === false) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+    db.platform_whatsapp_config = validated.config;
+    saveDb();
+    broadcastEvent('schools:updated', { owner_whatsapp_updated: true });
+    res.json(buildOwnerWhatsAppOverview(db));
+  });
+
+  app.delete('/api/owner/whatsapp-config', requireAuth, requireRole('owner'), (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    db.platform_whatsapp_config = null;
+    saveDb();
+    broadcastEvent('schools:updated', { owner_whatsapp_updated: true });
+    res.json(buildOwnerWhatsAppOverview(db));
+  });
+
+  app.put('/api/owner/schools/:id/whatsapp-config', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const school = db.schools.find((s) => s.id === req.params.id);
+    if (!school) {
+      res.status(404).json({ error: 'School not found.' });
+      return;
+    }
+    if (!db.school_whatsapp_configs || typeof db.school_whatsapp_configs !== 'object') {
+      db.school_whatsapp_configs = {};
+    }
+    const validated = validateWhatsAppGatewayInput((req.body || {}) as Record<string, unknown>, {
+      existing: db.school_whatsapp_configs[school.id] || null,
+      platformFallback: db.platform_whatsapp_config || null,
+    });
+    if (validated.ok === false) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+    db.school_whatsapp_configs[school.id] = validated.config;
+    school.updated_at = new Date().toISOString();
+    saveDb();
+    broadcastEvent('schools:updated', { school });
+    res.json(buildOwnerWhatsAppOverview(db));
+  });
+
+  app.delete('/api/owner/schools/:id/whatsapp-config', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const school = db.schools.find((s) => s.id === req.params.id);
+    if (!school) {
+      res.status(404).json({ error: 'School not found.' });
+      return;
+    }
+    if (db.school_whatsapp_configs && db.school_whatsapp_configs[school.id]) {
+      delete db.school_whatsapp_configs[school.id];
+    }
+    school.updated_at = new Date().toISOString();
+    saveDb();
+    broadcastEvent('schools:updated', { school });
+    res.json(buildOwnerWhatsAppOverview(db));
+  });
+
   app.delete('/api/schools/:id', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
     db.schools = db.schools.filter((s) => s.id !== req.params.id);
+    if (db.school_whatsapp_configs && db.school_whatsapp_configs[req.params.id]) {
+      delete db.school_whatsapp_configs[req.params.id];
+    }
     clearSchoolIconCache(String(req.params.id || ''));
     for (const u of db.users) {
       if (u.school_id === req.params.id) {
@@ -5289,18 +5412,50 @@ async function startServer(): Promise<void> {
   });
 
   // --- PARENT WHATSAPP LINKING, PREFERENCES, TEST & LIVE NOTIFICATION FEED ---
+  function isWhatsAppEnabledForParent(db: ReturnType<typeof getDb>, actor: StoredUser): boolean {
+    if (actor.school_id) {
+      const school = db.schools.find((s) => s.id === actor.school_id);
+      if (school) return school.whatsapp_enabled !== false;
+    }
+    if (Array.isArray(actor.child_ids) && actor.child_ids.length > 0) {
+      const childSchoolIds = db.users
+        .filter((u) => actor.child_ids!.includes(u.id) && u.school_id)
+        .map((u) => u.school_id as string);
+      if (childSchoolIds.length > 0) {
+        return childSchoolIds.some((sid) => {
+          const s = db.schools.find((item) => item.id === sid);
+          return !s || s.whatsapp_enabled !== false;
+        });
+      }
+    }
+    return true;
+  }
+
+  function resolveParentSchoolId(db: ReturnType<typeof getDb>, actor: StoredUser): string | null {
+    if (actor.school_id) return actor.school_id;
+    if (Array.isArray(actor.child_ids) && actor.child_ids.length > 0) {
+      const childWithSchool = db.users.find(
+        (u) => actor.child_ids!.includes(u.id) && Boolean(u.school_id),
+      );
+      if (childWithSchool?.school_id) return childWithSchool.school_id;
+    }
+    return null;
+  }
+
   app.get('/api/parent/whatsapp', requireAuth, requireRole('parent'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const actor = req.authUser!;
+    const targetSchoolId = resolveParentSchoolId(db, actor);
     const notifications = (db.whatsapp_notifications || [])
       .filter((n) => n.parent_id === actor.id)
       .slice(0, 50);
     res.json({
+      school_whatsapp_enabled: isWhatsAppEnabledForParent(db, actor),
       whatsapp_phone: actor.whatsapp_phone ?? null,
       whatsapp_enabled: actor.whatsapp_enabled !== false,
       whatsapp_linked_at: actor.whatsapp_linked_at ?? null,
       whatsapp_preferences: normalizeWhatsAppPreferences(actor.whatsapp_preferences),
-      provider_status: getWhatsAppProviderStatus(),
+      provider_status: getWhatsAppProviderStatus(targetSchoolId),
       notifications,
     });
   });
@@ -5310,7 +5465,14 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Read-only staff view cannot modify parent WhatsApp settings.' });
       return;
     }
+    const db = getDb();
     const actor = req.authUser!;
+    if (!isWhatsAppEnabledForParent(db, actor)) {
+      res.status(403).json({
+        error: 'WhatsApp notifications have been disabled for this school by the Platform Owner.',
+      });
+      return;
+    }
     const rawPhone = req.body?.whatsapp_phone ?? req.body?.phone;
     const normalizedPhone = normalizeWhatsAppPhone(rawPhone);
     if (!normalizedPhone) {
@@ -5329,13 +5491,14 @@ async function startServer(): Promise<void> {
     actor.whatsapp_preferences = normalizeWhatsAppPreferences(rawPrefs);
     saveDb();
 
+    const targetSchoolId = resolveParentSchoolId(db, actor);
     res.json({
       user: toPublicUser(actor),
       whatsapp_phone: actor.whatsapp_phone,
       whatsapp_enabled: actor.whatsapp_enabled,
       whatsapp_linked_at: actor.whatsapp_linked_at,
       whatsapp_preferences: actor.whatsapp_preferences,
-      provider_status: getWhatsAppProviderStatus(),
+      provider_status: getWhatsAppProviderStatus(targetSchoolId),
     });
   });
 
@@ -5344,24 +5507,32 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Read-only staff view cannot unlink parent WhatsApp.' });
       return;
     }
+    const db = getDb();
     const actor = req.authUser!;
     actor.whatsapp_phone = null;
     actor.whatsapp_enabled = false;
     actor.whatsapp_linked_at = null;
     saveDb();
+    const targetSchoolId = resolveParentSchoolId(db, actor);
     res.json({
       user: toPublicUser(actor),
-      provider_status: getWhatsAppProviderStatus(),
+      provider_status: getWhatsAppProviderStatus(targetSchoolId),
     });
   });
 
-  app.post('/api/parent/whatsapp/test', requireAuth, requireRole('parent'), (req: AuthedRequest, res: Response) => {
+  app.post('/api/parent/whatsapp/test', requireAuth, requireRole('parent'), async (req: AuthedRequest, res: Response) => {
     if (req.isAddOnlyStaffView) {
       res.status(403).json({ error: 'Read-only staff view cannot send WhatsApp tests.' });
       return;
     }
     const db = getDb();
     const actor = req.authUser!;
+    if (!isWhatsAppEnabledForParent(db, actor)) {
+      res.status(403).json({
+        error: 'WhatsApp notifications have been disabled for this school by the Platform Owner.',
+      });
+      return;
+    }
     if (!actor.whatsapp_phone) {
       res.status(400).json({ error: 'Link and save your WhatsApp phone number first.' });
       return;
@@ -5369,15 +5540,16 @@ async function startServer(): Promise<void> {
     const isAr =
       req.body?.language === 'ar' ||
       String(req.headers['accept-language'] || '').toLowerCase().startsWith('ar');
-    const school = actor.school_id ? db.schools.find((s) => s.id === actor.school_id) : null;
+    const targetSchoolId = resolveParentSchoolId(db, actor);
+    const school = targetSchoolId ? db.schools.find((s) => s.id === targetSchoolId) : null;
     const childNames = db.users
       .filter((u) => u.role === 'student' && actor.child_ids?.includes(u.id))
       .map((u) => u.full_name)
       .join(', ');
 
-    const created = triggerParentWhatsAppNotifications({
+    const created = await triggerParentWhatsAppNotificationsAndWait({
       parents: [actor],
-      schoolId: actor.school_id ?? null,
+      schoolId: targetSchoolId,
       schoolName: school?.name || actor.school_name || 'Campfire',
       category: 'test',
       title: isAr ? 'تأكيد ربط واتساب' : 'WhatsApp Link Verified',
@@ -5388,7 +5560,7 @@ async function startServer(): Promise<void> {
     });
     res.json({
       notification: created[0] || null,
-      provider_status: getWhatsAppProviderStatus(),
+      provider_status: getWhatsAppProviderStatus(targetSchoolId),
     });
   });
 

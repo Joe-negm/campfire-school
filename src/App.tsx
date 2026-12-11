@@ -1148,25 +1148,25 @@ export default function App() {
               <div className="space-y-3">
                 <form
                   onSubmit={handleLinkChild}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-end gap-3 justify-between"
+                  className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-end gap-3 justify-between min-w-0 overflow-hidden"
                 >
-                  <div className="space-y-1">
-                    <p className="text-sm font-bold text-slate-900">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <p className="text-sm font-bold text-slate-900 break-words">
                       {effectiveUser.child_ids && effectiveUser.child_ids.length > 0
                         ? `Linked Students (${effectiveUser.child_ids.length})`
                         : 'Link Your Child’s Student Account'}
                     </p>
-                    <p className="text-xs text-slate-600">
+                    <p className="text-xs text-slate-600 break-words">
                       Enter your child’s existing student username, or create a brand-new student login below if they are not on the system yet.
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
                     <input
                       type="text"
                       value={linkChildUsername}
                       onChange={(e) => setLinkChildUsername(e.target.value)}
                       placeholder="Student username"
-                      className="rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                      className="min-w-0 w-full sm:w-auto rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                     />
                     <button
                       type="submit"
@@ -1239,13 +1239,35 @@ export default function App() {
                     </form>
                   )}
 
-                <ParentWhatsAppCard
-                  currentUser={effectiveUser}
-                  realtimeTick={realtimeTick}
-                  readOnly={isReadOnlyStaffView}
-                  onUserUpdated={(updated) => setCurrentUser(updated)}
-                  onNotify={notify}
-                />
+                {(() => {
+                  const parentSchool =
+                    activeOwnerSchool ||
+                    activeSchool ||
+                    (effectiveUser.school_id
+                      ? schools.find((s) => s.id === effectiveUser.school_id) || null
+                      : null) ||
+                    (() => {
+                      if (!effectiveUser.child_ids?.length) return null;
+                      const linkedChild = users.find(
+                        (u) => effectiveUser.child_ids!.includes(u.id) && u.school_id,
+                      );
+                      return linkedChild?.school_id
+                        ? schools.find((s) => s.id === linkedChild.school_id) || null
+                        : null;
+                    })();
+                  if (parentSchool && parentSchool.whatsapp_enabled === false) {
+                    return null;
+                  }
+                  return (
+                    <ParentWhatsAppCard
+                      currentUser={effectiveUser}
+                      realtimeTick={realtimeTick}
+                      readOnly={isReadOnlyStaffView}
+                      onUserUpdated={(updated) => setCurrentUser(updated)}
+                      onNotify={notify}
+                    />
+                  );
+                })()}
               </div>
             )}
             <QuizMarksAndReportsView
@@ -1528,14 +1550,14 @@ export default function App() {
                       setMobileNavOpen(false);
                     }}
                     style={active && brandedPwaSchool ? { backgroundColor: activeSchoolTheme.secondary } : undefined}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+                    className={`w-full min-w-0 flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
                       active
                         ? 'bg-teal-600 text-white'
                         : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    {item.icon}
-                    <span>{item.label}</span>
+                    <span className="shrink-0">{item.icon}</span>
+                    <span className="min-w-0 flex-1 text-start break-words">{item.label}</span>
                   </button>
                 );
               })}
@@ -1878,12 +1900,12 @@ export default function App() {
         {/* Main Workspace Canvas */}
         <main className="flex-1 min-w-0 p-3 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
           {activeReminder && (
-            <div className="rounded-2xl border border-teal-300 bg-teal-50 px-4 py-3 flex items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5 min-w-0">
+            <div className="rounded-2xl border border-teal-300 bg-teal-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-w-0">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
                 <Bell className="h-4 w-4 text-teal-700 mt-0.5 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs sm:text-sm font-bold text-teal-950">{activeReminder.title}</p>
-                  <p className="text-xs text-teal-800 truncate">{activeReminder.detail}</p>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs sm:text-sm font-bold text-teal-950 break-words">{activeReminder.title}</p>
+                  <p className="text-xs text-teal-800 break-words">{activeReminder.detail}</p>
                 </div>
               </div>
               <button
@@ -1897,23 +1919,23 @@ export default function App() {
           )}
 
           {activeOwnerSchool && !inspectedStaff && currentUser.role === 'owner' && (
-            <div className="rounded-2xl border border-indigo-300 bg-indigo-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5 min-w-0">
+            <div className="rounded-2xl border border-indigo-300 bg-indigo-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-w-0">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
                 <Building2 className="h-4 w-4 text-indigo-800 mt-0.5 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs sm:text-sm font-bold text-indigo-950 truncate">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs sm:text-sm font-bold text-indigo-950 break-words">
                     {lang === 'ar'
                       ? `عرض نظام مدرسة: ${activeOwnerSchool.name} — كيان مستقل`
                       : `Viewing School System: ${activeOwnerSchool.name} — Separate Entity`}
                   </p>
-                  <p className="text-xs text-indigo-800">
+                  <p className="text-xs text-indigo-800 break-words">
                     {lang === 'ar'
                       ? `جميع الطلاب والفصول والواجبات والحضور والدرجات والاختبارات المعروضة هنا تخص ${activeOwnerSchool.name} فقط.`
                       : `Students, classes, homework, attendance, marks, quizzes, and staff shown here belong exclusively to ${activeOwnerSchool.name}.`}
                   </p>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
                 {schools.length > 1 && (
                   <select
                     value={activeOwnerSchool.id}
@@ -1921,7 +1943,7 @@ export default function App() {
                       const next = schools.find((s) => s.id === e.target.value);
                       if (next) void enterSchoolView(next);
                     }}
-                    className="rounded-xl border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
+                    className="min-w-0 max-w-full rounded-xl border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
                   >
                     {schools.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1943,23 +1965,23 @@ export default function App() {
           )}
 
           {inspectedStaff && (
-            <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5 min-w-0">
+            <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-w-0">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
                 <Eye className="h-4 w-4 text-amber-800 mt-0.5 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs sm:text-sm font-bold text-amber-950 truncate">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs sm:text-sm font-bold text-amber-950 break-words">
                     {lang === 'ar'
                       ? `عرض حساب ${inspectedStaff.full_name} (${currentHierarchyLabel}) — إضافة فقط`
                       : `Viewing ${inspectedStaff.full_name}’s Account (${currentHierarchyLabel}) — Add-Only`}
                   </p>
-                  <p className="text-xs text-amber-800">
+                  <p className="text-xs text-amber-800 break-words">
                     {lang === 'ar'
                       ? 'يمكنك إضافة طلاب وفصول وأسئلة واختبارات وخطط ودروس ودرجات جديدة هنا. التعديل أو الحذف وإرسال الرسائل معطل.'
                       : 'You can add new students, classes, questions, quizzes, weekly plans, materials, and marks here. Editing existing items, deleting, and sending messages are disabled.'}
                   </p>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
                 {supervisedStaff.length > 1 && (
                   <select
                     value={inspectedStaff.id}
@@ -1967,7 +1989,7 @@ export default function App() {
                       const next = supervisedStaff.find((s) => s.id === e.target.value);
                       if (next) enterStaffView(next);
                     }}
-                    className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
+                    className="min-w-0 max-w-full rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
                   >
                     {supervisedStaff.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1993,16 +2015,16 @@ export default function App() {
             (effectiveUser.role === 'teacher' ||
               effectiveUser.role === 'parent' ||
               effectiveUser.role === 'student') && (
-              <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0">
+              <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-w-0">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
                   <CreditCard className="h-4 w-4 text-amber-800 mt-0.5 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-xs sm:text-sm font-bold text-amber-950">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs sm:text-sm font-bold text-amber-950 break-words">
                       {lang === 'ar'
                         ? 'اشتراك إنستاباي بانتظار تأكيد المالك'
                         : 'InstaPay Subscription Pending Owner Verification'}
                     </p>
-                    <p className="text-xs text-amber-800">
+                    <p className="text-xs text-amber-800 break-words">
                       {lang === 'ar'
                         ? 'تم تسجيل حسابك وسيتم تفعيل جميع الصلاحيات فور مراجعة تحويل إنستاباي — أو يمكنك تفعيل كود هدية الآن.'
                         : 'Your account is registered and will unlock full access once the Owner verifies your InstaPay transfer—or redeem a Gift Promo Code right now.'}
@@ -2025,8 +2047,8 @@ export default function App() {
             ['practice', 'quiz-maker', 'homework', 'challenges', 'schedule', 'weekly-plans', 'materials'].includes(
               resolvedActiveTab,
             ) && (
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/80 bg-white/95 backdrop-blur-xs px-4 py-3 shadow-xs">
-                <div className="flex flex-wrap items-center gap-3">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/80 bg-white/95 backdrop-blur-xs px-4 py-3 shadow-xs min-w-0">
+                <div className="flex flex-wrap items-center gap-3 min-w-0 w-full sm:w-auto">
                   <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
                     <BookOpen className="h-4 w-4 text-teal-600" />
                     <label htmlFor="global-student-subject-select" className="whitespace-nowrap">
@@ -2037,7 +2059,7 @@ export default function App() {
                     id="global-student-subject-select"
                     value={selectedStudentSubjectId}
                     onChange={(e) => setSelectedStudentSubjectId(e.target.value)}
-                    className="w-full sm:w-auto sm:min-w-[230px] rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
+                    className="w-full min-w-0 sm:w-auto sm:min-w-[230px] rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
                   >
                     <option value="all">
                       {lang === 'ar'
@@ -2052,8 +2074,8 @@ export default function App() {
                   </select>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-medium text-slate-600">
+                <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                  <span className="text-xs font-medium text-slate-600 break-words">
                     {selectedStudentSubjectId === 'all'
                       ? lang === 'ar'
                         ? 'عرض المحتوى والتحديات لجميع موادك المسندة.'
@@ -2066,7 +2088,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setSelectedStudentSubjectId('all')}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
                     >
                       {lang === 'ar' ? 'عرض كل المواد' : 'View All'}
                     </button>
@@ -2343,7 +2365,7 @@ function ToastStack({ toasts }: { toasts: ToastMessage[] }) {
         return (
           <div
             key={t.id}
-            className={`pointer-events-auto rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-lg ${cls}`}
+            className={`pointer-events-auto rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-lg break-words ${cls}`}
           >
             {t.text}
           </div>
