@@ -273,7 +273,7 @@ export const ParentWhatsAppCard: React.FC<ParentWhatsAppCardProps> = ({
   return (
     <div className="min-w-0 overflow-hidden rounded-2xl border border-emerald-200 bg-white p-4 sm:p-5 space-y-5 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
-        <div className="flex items-start gap-3 min-w-0 flex-1">
+        <div className="flex items-start gap-3 flex-1 min-w-[min(100%,220px)]">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
             <MessageCircle className="h-5 w-5" />
           </div>

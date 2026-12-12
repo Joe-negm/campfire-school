@@ -87,6 +87,7 @@ import {
 } from './lib/pushNotifications';
 import type {
   AttemptResult,
+  DemoCredentialsGrouped,
   Department,
   MathQuestion,
   OnlinePresenceUser,
@@ -302,13 +303,7 @@ export default function App() {
   const [ownerAuditAlerts, setOwnerAuditAlerts] = useState<OwnerAuditAlert[]>([]);
   const [restrictedAccounts, setRestrictedAccounts] = useState<RestrictedAccountSummary[]>([]);
   const [demoSchoolPresent, setDemoSchoolPresent] = useState(false);
-  const [demoCredentials, setDemoCredentials] = useState<{
-    password: string;
-    admin: string;
-    teachers: string[];
-    students: string[];
-    parents: string[];
-  } | null>(null);
+  const [demoCredentials, setDemoCredentials] = useState<DemoCredentialsGrouped | null>(null);
   const [solvedIds, setSolvedIds] = useState<Set<string>>(new Set());
   const [unreadCount, setUnreadCount] = useState(0);
   const [realtimeTick, setRealtimeTick] = useState(0);
@@ -436,13 +431,7 @@ export default function App() {
             owner_audit_alerts?: OwnerAuditAlert[];
             restricted_accounts?: RestrictedAccountSummary[];
             demo_school_present?: boolean;
-            demo_credentials?: {
-              password: string;
-              admin: string;
-              teachers: string[];
-              students: string[];
-              parents: string[];
-            } | null;
+            demo_credentials?: DemoCredentialsGrouped | null;
           }>('/api/workspace/bootstrap');
 
           setSchools(data.schools || []);
@@ -2317,7 +2306,7 @@ export default function App() {
         <main className="flex-1 min-w-0 p-3 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
           {activeReminder && (
             <div className="rounded-2xl border border-teal-300 bg-teal-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-w-0">
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <div className="flex items-start gap-2.5 flex-1 min-w-[min(100%,220px)]">
                 <Bell className="h-4 w-4 text-teal-700 mt-0.5 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="text-xs sm:text-sm font-bold text-teal-950 break-words">{activeReminder.title}</p>
@@ -2336,7 +2325,7 @@ export default function App() {
 
           {activeOwnerSchool && !inspectedStaff && currentUser.role === 'owner' && (
             <div className="rounded-2xl border border-indigo-300 bg-indigo-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-w-0">
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <div className="flex items-start gap-2.5 flex-1 min-w-[min(100%,220px)]">
                 <Building2 className="h-4 w-4 text-indigo-800 mt-0.5 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="text-xs sm:text-sm font-bold text-indigo-950 break-words">
@@ -2373,7 +2362,7 @@ export default function App() {
                   onClick={() => void exitSchoolView()}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
                   {lang === 'ar' ? 'العودة إلى كل المدارس' : 'Back to All Schools'}
                 </button>
               </div>
@@ -2382,7 +2371,7 @@ export default function App() {
 
           {inspectedStaff && (
             <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-w-0">
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <div className="flex items-start gap-2.5 flex-1 min-w-[min(100%,220px)]">
                 <Eye className="h-4 w-4 text-amber-800 mt-0.5 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="text-xs sm:text-sm font-bold text-amber-950 break-words">
@@ -2419,7 +2408,7 @@ export default function App() {
                   onClick={exitStaffView}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
                   {t('read_only_exit', 'Exit Staff View')}
                 </button>
               </div>
@@ -2432,7 +2421,7 @@ export default function App() {
               effectiveUser.role === 'parent' ||
               effectiveUser.role === 'student') && (
               <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-w-0">
-                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <div className="flex items-start gap-2.5 flex-1 min-w-[min(100%,220px)]">
                   <CreditCard className="h-4 w-4 text-amber-800 mt-0.5 shrink-0" />
                   <div className="min-w-0 flex-1">
                     <p className="text-xs sm:text-sm font-bold text-amber-950 break-words">

@@ -69,6 +69,7 @@ import {
 } from '../lib/ranking';
 import type {
   AnswerGroup,
+  DemoCredentialsGrouped,
   Department,
   MatchPair,
   MathQuestion,
@@ -124,13 +125,7 @@ interface SchoolAdminOwnerViewProps {
   ownerAuditAlerts?: OwnerAuditAlert[];
   restrictedAccounts?: RestrictedAccountSummary[];
   demoSchoolPresent?: boolean;
-  demoCredentials?: {
-    password: string;
-    admin: string;
-    teachers: string[];
-    students: string[];
-    parents: string[];
-  } | null;
+  demoCredentials?: DemoCredentialsGrouped | null;
   readOnly?: boolean;
   addOnly?: boolean;
   activeOwnerSchool?: School | null;
@@ -576,12 +571,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     setGeneratingDemo(true);
     try {
       const res = await apiRequest<{
-        stats?: { subjects: number; questions: number };
-      }>('/api/owner/demo-school/generate', { method: 'POST' });
+        subjects_count?: number;
+        questions_count?: number;
+        users_count?: number;
+        classes_count?: number;
+      }>('/api/owner/demo-school/generate', {
+        method: 'POST',
+        body: JSON.stringify({ reset: demoSchoolPresent }),
+      });
       onNotify(
         lang === 'ar'
-          ? `تم تجهيز المدرسة التجريبية (${res?.stats?.subjects || 9} مواد و${res?.stats?.questions || 27} سؤالاً) دون المساس بأي بيانات حالية.`
-          : `Demo school ready (${res?.stats?.subjects || 9} subjects, ${res?.stats?.questions || 27} questions) without affecting existing data.`,
+          ? `تم تجهيز المدرسة التجريبية (${res?.subjects_count || 9} مواد، ${res?.questions_count || 36} سؤالاً، ${res?.users_count || 29} حساباً في ${res?.classes_count || 4} فصول) دون المساس بأي بيانات حالية.`
+          : `Demo school ready (${res?.subjects_count || 9} subjects, ${res?.questions_count || 36} questions, ${res?.users_count || 29} accounts across ${res?.classes_count || 4} classes) without affecting live data.`,
         'success',
       );
       setShowDemoCreds(true);
@@ -2828,8 +2829,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   </div>
                   <p className="mt-0.5 text-xs text-slate-600 leading-relaxed break-words">
                     {lang === 'ar'
-                      ? 'تُنشئ مدرسة تجريبية مستقلة تماماً مع 9 مواد (الإنجليزية، العربية، الرياضيات، العلوم، الدين الإسلامي، الدين المسيحي، الدراسات الاجتماعية، الفرنسية، والألمانية) و27 سؤالاً وفصولاً ومعلمين وطلاباً وأولياء أمور دون المساس نهائياً بأي بيانات حالية.'
-                      : 'Generates an isolated test school with all 9 subjects (English, Arabic, Mathematics, Science, Islamic & Christian Religion, Social Studies, French, German), 27 sample questions, staff, students, and parents — without touching any existing platform data.'}
+                      ? 'مدرسة تجريبية واقعية ومعزولة بالكامل تضم مدير مدرسة، مسؤوليْن إدارييْن، 8 معلمين ورؤساء أقسام، 12 طالباً في 4 فصول (5A/5B/7A/7B)، 6 أولياء أمور، 9 مواد، 36 سؤالاً، 4 اختبارات، حضور 5 أيام، تحليل معايير، جداول، خطط أسبوعية ومهام — دون المساس بأي بيانات حقيقية.'
+                      : 'Realistic, fully isolated test school with 1 Principal, 2 School Admins, 8 Teachers & Dept Heads, 12 Students across 4 classes (5A/5B/7A/7B), 6 Parents, all 9 subjects, 36 questions, 4 quizzes, 5-day attendance, standards analysis, timetables, weekly plans & tasks — without touching live data.'}
                   </p>
                 </div>
               </div>
@@ -2876,37 +2877,150 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
 
             {demoSchoolPresent && showDemoCreds && demoCredentials && (
-              <div className="mt-4 rounded-xl border border-indigo-200 bg-white p-3.5 text-xs space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="mt-4 rounded-xl border border-indigo-200 bg-white p-4 text-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                   <p className="font-bold text-indigo-950">
-                    {lang === 'ar' ? 'بيانات الدخول للمدرسة التجريبية' : 'Demo Academy Login Credentials'}
+                    {lang === 'ar' ? 'بيانات الدخول للمدرسة التجريبية (انقر لنسخ أي حساب)' : 'Demo Academy Login Accounts (click any account to copy)'}
                   </p>
-                  <span dir="ltr" className="rounded-md bg-indigo-50 border border-indigo-200 px-2 py-0.5 font-mono font-bold text-indigo-800">
-                    {lang === 'ar' ? 'كلمة المرور للجميع:' : 'Shared Password:'} {demoCredentials.password}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(demoCredentials.password);
+                        onNotify(lang === 'ar' ? 'تم نسخ كلمة المرور.' : 'Demo password copied.', 'success');
+                      } catch {
+                        onNotify('Could not copy password.', 'error');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-50 border border-indigo-200 px-2.5 py-1 font-mono font-bold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    <span dir="ltr">
+                      {lang === 'ar' ? 'كلمة المرور للجميع:' : 'Shared Password:'} {demoCredentials.password}
+                    </span>
+                    <Copy className="h-3 w-3 shrink-0" />
+                  </button>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 min-w-0">
-                    <p className="font-bold text-slate-700 mb-1">{lang === 'ar' ? 'مدير المدرسة' : 'School Admin'}</p>
-                    <p dir="ltr" className="font-mono text-[11px] text-teal-800 break-all">{demoCredentials.admin}</p>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {/* Principal & School Admins */}
+                  <div className="rounded-lg border border-teal-200 bg-teal-50/40 p-3 space-y-2.5 min-w-0">
+                    <div>
+                      <p className="font-bold text-teal-900 mb-1">
+                        {lang === 'ar' ? 'مدير المدرسة (Principal)' : 'School Principal'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(demoCredentials.principal.identifier);
+                            onNotify(lang === 'ar' ? 'تم نسخ حساب المدير.' : 'Copied Principal login.', 'success');
+                          } catch {}
+                        }}
+                        className="w-full text-start rounded-md border border-teal-200 bg-white px-2.5 py-1.5 hover:bg-teal-50 cursor-pointer"
+                      >
+                        <p className="font-bold text-slate-900">{demoCredentials.principal.full_name} · <span className="font-medium text-teal-700">{demoCredentials.principal.title}</span></p>
+                        <p dir="ltr" className="font-mono text-[11px] text-teal-800 break-all">{demoCredentials.principal.identifier}</p>
+                      </button>
+                    </div>
+
+                    <div>
+                      <p className="font-bold text-slate-800 mb-1">
+                        {lang === 'ar' ? `مسؤولو الإدارة (${demoCredentials.admins.length})` : `School Admins (${demoCredentials.admins.length})`}
+                      </p>
+                      <div className="space-y-1.5">
+                        {demoCredentials.admins.map((a) => (
+                          <button
+                            key={a.identifier}
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(a.identifier);
+                                onNotify(lang === 'ar' ? `تم نسخ حساب ${a.full_name}` : `Copied ${a.full_name} login.`, 'success');
+                              } catch {}
+                            }}
+                            className="w-full text-start rounded-md border border-slate-200 bg-white px-2.5 py-1.5 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <p className="font-semibold text-slate-900">{a.full_name} · <span className="font-normal text-slate-500">{a.title}</span></p>
+                            <p dir="ltr" className="font-mono text-[11px] text-slate-700 break-all">{a.identifier}</p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 min-w-0">
-                    <p className="font-bold text-slate-700 mb-1">{lang === 'ar' ? 'المعلمون (بريد)' : 'Teachers (Email)'}</p>
-                    {demoCredentials.teachers.map((em) => (
-                      <p key={em} dir="ltr" className="font-mono text-[11px] text-slate-800 break-all">{em}</p>
-                    ))}
+
+                  {/* Teachers */}
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 min-w-0">
+                    <p className="font-bold text-slate-800 mb-1.5">
+                      {lang === 'ar' ? `المعلمون ورؤساء الأقسام (${demoCredentials.teachers.length})` : `Teachers & Dept Heads (${demoCredentials.teachers.length})`}
+                    </p>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto pe-1">
+                      {demoCredentials.teachers.map((tc) => (
+                        <button
+                          key={tc.identifier}
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(tc.identifier);
+                              onNotify(lang === 'ar' ? `تم نسخ حساب ${tc.full_name}` : `Copied ${tc.full_name} login.`, 'success');
+                            } catch {}
+                          }}
+                          className="w-full text-start rounded-md border border-slate-200 bg-white px-2.5 py-1.5 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <p className="font-semibold text-slate-900">{tc.full_name} · <span className="font-normal text-indigo-700">{tc.title}</span></p>
+                          <p dir="ltr" className="font-mono text-[11px] text-slate-700 break-all">{tc.identifier}</p>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 min-w-0">
-                    <p className="font-bold text-slate-700 mb-1">{lang === 'ar' ? 'الطلاب (اسم المستخدم)' : 'Students (Username)'}</p>
-                    {demoCredentials.students.map((un) => (
-                      <p key={un} dir="ltr" className="font-mono text-[11px] text-slate-800 break-all">{un}</p>
-                    ))}
+
+                  {/* Students */}
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 min-w-0">
+                    <p className="font-bold text-slate-800 mb-1.5">
+                      {lang === 'ar' ? `الطلاب (${demoCredentials.students.length} طالباً في 4 فصول)` : `Students (${demoCredentials.students.length} across 4 classes)`}
+                    </p>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto pe-1">
+                      {demoCredentials.students.map((st) => (
+                        <button
+                          key={st.identifier}
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(st.identifier);
+                              onNotify(lang === 'ar' ? `تم نسخ حساب ${st.full_name}` : `Copied ${st.full_name} login.`, 'success');
+                            } catch {}
+                          }}
+                          className="w-full text-start rounded-md border border-slate-200 bg-white px-2.5 py-1.5 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <p className="font-semibold text-slate-900">{st.full_name} · <span className="font-normal text-slate-500">{st.class_name || st.title}</span></p>
+                          <p dir="ltr" className="font-mono text-[11px] text-slate-700 break-all">{st.identifier}</p>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 min-w-0">
-                    <p className="font-bold text-slate-700 mb-1">{lang === 'ar' ? 'أولياء الأمور (بريد)' : 'Parents (Email)'}</p>
-                    {demoCredentials.parents.map((em) => (
-                      <p key={em} dir="ltr" className="font-mono text-[11px] text-slate-800 break-all">{em}</p>
-                    ))}
+
+                  {/* Parents */}
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 min-w-0">
+                    <p className="font-bold text-slate-800 mb-1.5">
+                      {lang === 'ar' ? `أولياء الأمور (${demoCredentials.parents.length})` : `Parents (${demoCredentials.parents.length})`}
+                    </p>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto pe-1">
+                      {demoCredentials.parents.map((pr) => (
+                        <button
+                          key={pr.identifier}
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(pr.identifier);
+                              onNotify(lang === 'ar' ? `تم نسخ حساب ${pr.full_name}` : `Copied ${pr.full_name} login.`, 'success');
+                            } catch {}
+                          }}
+                          className="w-full text-start rounded-md border border-slate-200 bg-white px-2.5 py-1.5 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <p className="font-semibold text-slate-900">{pr.full_name} · <span className="font-normal text-slate-500">{pr.title}</span></p>
+                          <p dir="ltr" className="font-mono text-[11px] text-slate-700 break-all">{pr.identifier}</p>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3030,7 +3144,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
               {ownerAuditAlerts.slice(0, 12).map((al) => (
                 <div key={al.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs min-w-0">
-                  <div className="min-w-0 flex-1">
+                  <div className="flex-1 min-w-[min(100%,200px)]">
                     <p className="font-semibold text-slate-800 break-words">{al.summary}</p>
                     <p className="text-[11px] text-slate-500 break-words">
                       {lang === 'ar' ? 'بواسطة:' : 'Actor:'} {al.actor_name} ({al.actor_role})
@@ -3519,7 +3633,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               {/* Background Image Upload */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1">
+                  <div className="flex-1 min-w-[min(100%,220px)]">
                     <p className="text-sm font-bold text-slate-900 break-words">
                       {lang === 'ar' ? 'صورة خلفية تطبيق المدرسة' : 'School App Background Image'}
                     </p>
@@ -4170,7 +4284,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         {/* School Leadership Hierarchy Chain */}
         <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
+            <div className="flex-1 min-w-[min(100%,240px)]">
               <p className="text-xs font-bold uppercase tracking-wide text-teal-800 break-words">
                 {lang === 'ar' ? 'التسلسل القيادي للمدرسة' : 'School Leadership Hierarchy'}
               </p>
@@ -4250,7 +4364,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         {canAdd && isOwnerOrAdmin && (
           <div className="rounded-xl border border-emerald-200 bg-white p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
+              <div className="flex-1 min-w-[min(100%,240px)]">
                 <div className="flex items-center gap-2 text-base font-bold text-slate-900">
                   <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
                   <span className="break-words">
@@ -8100,7 +8214,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               value={draftStdInput}
                               onChange={(e) => setDraftStdInput(e.target.value)}
                               placeholder={lang === 'ar' ? 'مثال: 5.NF.A.1, MP.2' : 'e.g. 5.NF.A.1, MP.2'}
-                              className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                              className="flex-1 min-w-[min(100%,180px)] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                             />
                             <button
                               type="button"
@@ -9008,9 +9122,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-2xl font-bold text-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
+        <div className="flex-1 min-w-[min(100%,240px)]">
+          <h2 className="text-2xl font-bold text-slate-900 break-words">
             {lang === 'ar' ? 'إدارة الفصول والطلاب والمستخدمين' : 'Classroom & User Management'}
           </h2>
           <p className="mt-0.5 text-sm text-slate-600 break-words">
@@ -9400,7 +9514,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           {/* Excel / PDF Student Bulk Import */}
           <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
+              <div className="flex-1 min-w-[min(100%,240px)]">
                 <div className="flex items-center gap-2 text-base font-bold text-slate-900">
                   <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
                   {lang === 'ar' ? 'استيراد الطلاب من ملف إكسل أو PDF' : 'Import Students from Excel or PDF'}

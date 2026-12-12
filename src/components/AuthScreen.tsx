@@ -565,7 +565,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               {!isSchoolPortal && (
                 <div className="mt-6 rounded-xl border border-teal-200 bg-teal-50/70 p-4 min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                    <div className="min-w-0 flex-1">
+                    <div className="flex-1 min-w-[min(100%,220px)]">
                       <p className="flex items-center gap-1.5 text-sm font-bold text-teal-950 break-words">
                         <CreditCard className="h-4 w-4 text-teal-700 shrink-0" />
                         <span>
@@ -597,7 +597,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 text-xs text-slate-500 min-w-0">
-              <span className="min-w-0 flex-1 break-words">
+              <span className="flex-1 min-w-[min(100%,200px)] break-words">
                 {portalSchool
                   ? lang === 'ar'
                     ? `ثبّت تطبيق ${portalSchool.name} بشعاره الخاص على أندرويد وآيفون وماك وويندوز`

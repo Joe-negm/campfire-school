@@ -17,8 +17,9 @@ import {
 import { deleteCloudAsset, downloadCloudAsset, uploadCloudAsset } from './server/cloudSync.ts';
 import {
   DEMO_SCHOOL_ID,
+  DEMO_SEED_VERSION,
   ensureDemoSchoolSeeded,
-  getDemoCredentialsOverview,
+  getDemoCredentialsGrouped,
   isDemoSchoolPresent,
   removeDemoSchool,
 } from './server/demoSeed.ts';
@@ -1207,11 +1208,14 @@ function computeStudentReport(student: StoredUser, allowedSubjectIds?: Set<strin
 async function startServer(): Promise<void> {
   await initStore();
   {
-    const bootDb = getDb() as StoredDatabase & { demo_school_initialized?: boolean };
-    if (!bootDb.demo_school_initialized && !isDemoSchoolPresent(bootDb)) {
-      ensureDemoSchoolSeeded({ reset: false });
-      bootDb.demo_school_initialized = true;
-      saveDb();
+    const bootDb = getDb() as StoredDatabase & {
+      demo_school_initialized?: boolean;
+      demo_school_version?: number;
+      demo_school_removed?: boolean;
+    };
+    const demoPresent = isDemoSchoolPresent(bootDb);
+    if (!bootDb.demo_school_removed && (!demoPresent || (bootDb.demo_school_version || 1) < DEMO_SEED_VERSION)) {
+      ensureDemoSchoolSeeded({ reset: demoPresent });
     }
   }
   const app = express();
@@ -2043,7 +2047,7 @@ async function startServer(): Promise<void> {
       owner_audit_alerts: actor.role === 'owner' ? (db.owner_audit_alerts || []).slice(0, 100) : [],
       restricted_accounts: restrictedAccounts,
       demo_school_present: isDemoSchoolPresent(db),
-      ...(actor.role === 'owner' ? { demo_credentials: getDemoCredentialsOverview() } : {}),
+      ...(actor.role === 'owner' ? { demo_credentials: getDemoCredentialsGrouped() } : {}),
     });
   });
 

@@ -422,7 +422,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
-          <div className="min-w-0 flex-1">
+          <div className="flex-1 min-w-[min(100%,240px)]">
             <h2 className="text-2xl font-bold text-slate-900 break-words">
               {currentUser.role === 'parent'
                 ? (ar ? 'الخطط الأسبوعية للأبناء' : 'Child Weekly Plans')
@@ -566,7 +566,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
-        <div className="min-w-0 flex-1">
+        <div className="flex-1 min-w-[min(100%,240px)]">
           <h2 className="text-2xl font-bold text-slate-900 break-words">
             {ar ? 'الخطط الأسبوعية للمعلمين' : 'Teacher Weekly Plans'}
           </h2>
@@ -719,8 +719,8 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
           onSubmit={handleSavePlan}
           className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-8 space-y-5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 min-w-0">
+            <div className="flex-1 min-w-[min(100%,240px)]">
               <h3 dir="auto" className="text-base font-bold text-slate-900 break-words">
                 {selectedPlan
                   ? (ar ? `تعديل الخطة الأسبوعية: ${selectedPlan.title}` : `Edit Weekly Plan: ${selectedPlan.title}`)

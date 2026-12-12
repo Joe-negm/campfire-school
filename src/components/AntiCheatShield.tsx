@@ -362,7 +362,7 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs text-teal-900 min-w-0">
-        <span className="flex items-start sm:items-center gap-1.5 font-semibold min-w-0 flex-1 break-words">
+        <span className="flex items-start sm:items-center gap-1.5 font-semibold flex-1 min-w-[min(100%,200px)] break-words">
           <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5 sm:mt-0" />
           <span className="min-w-0 break-words">{resolvedBadgeLabel}</span>
         </span>

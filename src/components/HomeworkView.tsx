@@ -827,7 +827,7 @@ export function HomeworkView({
             {selectedHw ? (
               <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden min-w-0">
                 <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 min-w-0">
-                  <div className="min-w-0 flex-1">
+                  <div className="flex-1 min-w-[min(100%,220px)]">
                     <h3 dir="auto" className="text-lg font-bold text-slate-900 break-words">{selectedHw.title}</h3>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-0.5">
                       <span className="break-words">{selectedHw.class_name}</span>

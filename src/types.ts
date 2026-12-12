@@ -1085,3 +1085,21 @@ export interface OwnerWhatsAppConfigOverview {
   }>;
 }
 
+export interface DemoCredentialGroupItem {
+  full_name: string;
+  title: string;
+  identifier: string;
+  class_name?: string;
+  notes: string;
+}
+
+export interface DemoCredentialsGrouped {
+  school_id: string;
+  school_name: string;
+  password: string;
+  principal: DemoCredentialGroupItem;
+  admins: DemoCredentialGroupItem[];
+  teachers: DemoCredentialGroupItem[];
+  students: DemoCredentialGroupItem[];
+  parents: DemoCredentialGroupItem[];
+}

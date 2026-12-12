@@ -395,8 +395,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           : 'border-slate-200'
                     }`}
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
+                      <div className="space-y-1 flex-1 min-w-[min(100%,220px)]">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           <span
                             className={`rounded-md border px-2 py-0.5 font-semibold ${urgencyInfo.style}`}

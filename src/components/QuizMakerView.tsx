@@ -909,8 +909,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
 
     return (
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
+          <div className="flex-1 min-w-[min(100%,240px)]">
             <h2 className="text-2xl font-bold text-slate-900 break-words">
               {lang === 'ar' ? 'الاختبارات الإلكترونية' : 'Online Quizzes'}
             </h2>
@@ -1454,8 +1454,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
+        <div className="flex-1 min-w-[min(100%,240px)]">
           <h2 className="text-2xl font-bold text-slate-900 break-words">
             {lang === 'ar' ? 'صانع الاختبارات والتقييمات الإلكترونية' : 'Quiz Maker & Online Assessments'}
           </h2>

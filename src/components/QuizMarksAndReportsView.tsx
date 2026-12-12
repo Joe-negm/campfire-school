@@ -801,8 +801,8 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
     return (
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
+          <div className="flex-1 min-w-[min(100%,240px)]">
             <h2 className="text-2xl font-bold text-slate-900 break-words">
               {lang === 'ar' ? 'الدرجات والمعايير وملاحظات الطلاب' : 'Marks, Criteria & Student Notes'}
             </h2>
@@ -1056,8 +1056,8 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                   </p>
                 ) : (
                   <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-                      <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 min-w-0">
+                      <div className="flex-1 min-w-[min(100%,240px)]">
                         <h3 dir="auto" className="text-lg font-bold text-slate-900 break-words">{selectedQuiz.title}</h3>
                         <p className="text-xs text-slate-500 tabular-nums">
                           {selectedQuiz.quiz_date} · {lang === 'ar' ? `من ${selectedQuiz.max_mark}` : `Out of ${selectedQuiz.max_mark}`}
@@ -1240,8 +1240,8 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
             {/* Equivalent Marks Calculator for Combined Quizzes & Assessments */}
             <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
+                <div className="flex-1 min-w-[min(100%,240px)]">
                   <h3 className="text-base font-bold text-slate-900 break-words">
                     {lang === 'ar'
                       ? 'حاسبة الدرجات المكافئة (الاختبارات وتقييمات المعايير)'
@@ -1440,7 +1440,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
             {canAdd && (
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 min-w-0">
-                <div className="min-w-0 flex-1">
+                <div className="flex-1 min-w-[min(100%,240px)]">
                   <h3 className="text-base font-bold text-slate-900 break-words">
                     {lang === 'ar'
                       ? 'تسجيل درجات السلوك والمشاركة والمتغيرات المخصصة'
@@ -2379,8 +2379,8 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
+        <div className="flex-1 min-w-[min(100%,240px)]">
           <h2 className="text-2xl font-bold text-slate-900 break-words">
             {lang === 'ar' ? 'التقارير والتشخيصات التلقائية' : 'Automated Reports & Diagnostics'}
           </h2>

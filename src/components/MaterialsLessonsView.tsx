@@ -381,7 +381,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4 min-w-0">
-        <div className="min-w-0 flex-1">
+        <div className="flex-1 min-w-[min(100%,240px)]">
           <h2 className="text-2xl font-bold text-slate-900 break-words">
             {ar ? 'المواد التعليمية والدروس الافتراضية' : 'Course Materials & Virtual Lessons'}
           </h2>

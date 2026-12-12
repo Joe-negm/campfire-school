@@ -1003,7 +1003,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
-        <div className="min-w-0 flex-1">
+        <div className="flex-1 min-w-[min(100%,240px)]">
           <h2 className="text-2xl font-bold text-slate-900 font-['Outfit'] break-words">
             {ar ? 'تحليل البيانات وإتقان المعايير' : 'Data Analysis & Standards Mastery'}
           </h2>
@@ -2695,9 +2695,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   return (
                     <div
                       key={item.code}
-                      className="flex flex-wrap items-center justify-between gap-4 py-3 first:pt-0"
+                      className="flex flex-wrap items-center justify-between gap-4 py-3 first:pt-0 min-w-0"
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="flex-1 min-w-[min(100%,220px)]">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           <span dir="ltr" className="font-bold text-slate-900">{item.code}</span>
                           <span aria-hidden="true" className="text-slate-300">·</span>

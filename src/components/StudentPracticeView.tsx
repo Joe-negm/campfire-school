@@ -304,7 +304,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
       {!activeTopicId ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 min-w-0">
-            <div className="min-w-0 flex-1">
+            <div className="flex-1 min-w-[min(100%,220px)]">
               <h3 className="text-sm font-bold text-slate-900 break-words">
                 {lang === 'ar' ? 'تحمية سريعة: الكلمات المتقاطعة الفردية' : 'Quick Warm-Up: Solo Crossword Practice'}
               </h3>
@@ -412,13 +412,13 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
       ) : (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
-            <div className="flex flex-wrap items-center gap-3 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[min(100%,220px)]">
               <button
                 type="button"
                 onClick={() => setActiveTopicId(null)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
                 {lang === 'ar' ? 'كل الدروس' : 'All Topics'}
               </button>
               <h3 dir="auto" className="text-lg font-bold text-slate-900 min-w-0 break-words">

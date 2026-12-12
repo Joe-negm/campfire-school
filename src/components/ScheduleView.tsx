@@ -1193,7 +1193,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           className="rounded-2xl border border-teal-200 bg-gradient-to-br from-teal-50/70 via-white to-slate-50 p-5 space-y-4"
         >
           <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
-            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <div className="flex items-start gap-2.5 flex-1 min-w-[min(100%,220px)]">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white">
                 <FileUp className="h-5 w-5" />
               </div>
