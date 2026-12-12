@@ -1,4 +1,4 @@
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { getDb, saveDb } from './store.ts';
 
 export interface DevicePushPayload {
