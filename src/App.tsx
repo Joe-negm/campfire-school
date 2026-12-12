@@ -12,6 +12,9 @@ import {
   CalendarDays,
   Camera,
   CheckSquare,
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ClipboardCheck,
   ClipboardList,
   CreditCard,
@@ -26,6 +29,8 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   ShieldCheck,
   Sparkles,
   Swords,
@@ -38,6 +43,11 @@ import {
 import { AttendanceView } from './components/AttendanceView';
 import { AuthScreen } from './components/AuthScreen';
 import { BillingManagementView } from './components/BillingManagementView';
+import {
+  CollapsibleSection,
+  FoldControlsProvider,
+  useFoldControls,
+} from './components/CollapsibleSection';
 import { ChallengesView } from './components/ChallengesView';
 import { CommunityViews } from './components/CommunityViews';
 import { DataAnalysisView } from './components/DataAnalysisView';
@@ -277,6 +287,94 @@ function getTabsForRole(
   }
 }
 
+type NavGroupId = 'management' | 'teaching' | 'schedule' | 'analytics' | 'community';
+
+interface NavGroupConfig {
+  id: NavGroupId;
+  labelEn: string;
+  labelAr: string;
+  tabs: AppTab[];
+}
+
+const NAV_GROUPS: NavGroupConfig[] = [
+  {
+    id: 'management',
+    labelEn: 'Overview & Management',
+    labelAr: 'الإدارة والتنظيم',
+    tabs: ['schools', 'billing', 'teachers', 'classroom', 'tasks'],
+  },
+  {
+    id: 'teaching',
+    labelEn: 'Teaching & Learning',
+    labelAr: 'التعليم والمحتوى',
+    tabs: ['practice', 'questions', 'quiz-maker', 'materials', 'homework', 'weekly-plans'],
+  },
+  {
+    id: 'schedule',
+    labelEn: 'Schedule & Attendance',
+    labelAr: 'الجدول والحضور',
+    tabs: ['schedule', 'attendance'],
+  },
+  {
+    id: 'analytics',
+    labelEn: 'Marks & Analytics',
+    labelAr: 'الدرجات والتحليلات',
+    tabs: ['marks', 'reports', 'data-analysis', 'parent-progress'],
+  },
+  {
+    id: 'community',
+    labelEn: 'Community & Rewards',
+    labelAr: 'المجتمع والتفاعل',
+    tabs: ['feed', 'challenges', 'games', 'certificates', 'class-leaderboard', 'leaderboard'],
+  },
+];
+
+function FoldAllToolbarButton({ lang }: { lang: 'en' | 'ar' }) {
+  const foldCtx = useFoldControls();
+  if (!foldCtx) return null;
+  const { allFolded, toggleAll } = foldCtx;
+  return (
+    <button
+      type="button"
+      onClick={toggleAll}
+      className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+      title={
+        allFolded
+          ? lang === 'ar'
+            ? 'توسيع كل الأقسام في هذه الصفحة'
+            : 'Unfold all sections on this page'
+          : lang === 'ar'
+            ? 'طي كل الأقسام في هذه الصفحة'
+            : 'Fold all sections on this page'
+      }
+      aria-label={
+        allFolded
+          ? lang === 'ar'
+            ? 'توسيع الكل'
+            : 'Unfold All'
+          : lang === 'ar'
+            ? 'طي الكل'
+            : 'Fold All'
+      }
+    >
+      {allFolded ? (
+        <ChevronsUpDown className="h-3.5 w-3.5 text-teal-600" />
+      ) : (
+        <ChevronsDownUp className="h-3.5 w-3.5 text-teal-600" />
+      )}
+      <span className="hidden md:inline">
+        {allFolded
+          ? lang === 'ar'
+            ? 'توسيع الكل'
+            : 'Unfold All'
+          : lang === 'ar'
+            ? 'طي الكل'
+            : 'Fold All'}
+      </span>
+    </button>
+  );
+}
+
 export default function App() {
   const { lang, dir, t } = useI18n();
   const [booting, setBooting] = useState(true);
@@ -287,6 +385,16 @@ export default function App() {
   const [supervisedStaff, setSupervisedStaff] = useState<UserProfile[]>([]);
   const [activeTab, setActiveTab] = useState<AppTab>('practice');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('campfire_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [openNavGroups, setOpenNavGroups] = useState<Record<string, boolean>>({});
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+  const quickJumpRef = useRef<HTMLDivElement | null>(null);
 
   const [schools, setSchools] = useState<School[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
@@ -1168,6 +1276,99 @@ export default function App() {
   const activeNavMeta = navItems.find((n) => n.id === activeTab) || navItems[0];
   const resolvedActiveTab = activeNavMeta?.id || activeTab;
 
+  const groupedNav = useMemo(() => {
+    const byId = new Map(navItems.map((item) => [item.id, item]));
+    const assigned = new Set<AppTab>();
+    const groups = NAV_GROUPS.map((group) => {
+      const items = group.tabs
+        .map((id) => byId.get(id))
+        .filter((item): item is NonNullable<typeof item> => Boolean(item));
+      items.forEach((item) => assigned.add(item.id));
+      return {
+        id: group.id,
+        label: lang === 'ar' ? group.labelAr : group.labelEn,
+        items,
+      };
+    }).filter((group) => group.items.length > 0);
+
+    const remaining = navItems.filter((item) => !assigned.has(item.id));
+    if (remaining.length > 0) {
+      groups.push({
+        id: 'community',
+        label: lang === 'ar' ? 'المزيد' : 'More',
+        items: remaining,
+      });
+    }
+    return groups;
+  }, [navItems, lang]);
+
+  const activeGroupId = useMemo(
+    () => groupedNav.find((g) => g.items.some((i) => i.id === resolvedActiveTab))?.id || groupedNav[0]?.id || 'management',
+    [groupedNav, resolvedActiveTab],
+  );
+
+  // Ensure active section's navigation dropdown stays expanded whenever the active tab changes
+  useEffect(() => {
+    if (!activeGroupId) return;
+    setOpenNavGroups((prev) => {
+      if (prev[activeGroupId] === true) return prev;
+      return { ...prev, [activeGroupId]: true };
+    });
+  }, [activeGroupId]);
+
+  // Persist desktop sidebar collapsed preference
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('campfire_sidebar_collapsed', sidebarCollapsed ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [sidebarCollapsed]);
+
+  // Close Quick-Jump dropdown on outside click or Escape
+  useEffect(() => {
+    if (!quickJumpOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (quickJumpRef.current && !quickJumpRef.current.contains(event.target as Node)) {
+        setQuickJumpOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setQuickJumpOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [quickJumpOpen]);
+
+  const isNavGroupOpen = (groupId: string) => {
+    if (typeof openNavGroups[groupId] === 'boolean') return openNavGroups[groupId];
+    return groupedNav.length <= 2 || groupId === activeGroupId;
+  };
+
+  const toggleNavGroup = (groupId: string) => {
+    setOpenNavGroups((prev) => {
+      const current =
+        typeof prev[groupId] === 'boolean'
+          ? prev[groupId]
+          : groupedNav.length <= 2 || groupId === activeGroupId;
+      return { ...prev, [groupId]: !current };
+    });
+  };
+
+  const allNavGroupsOpen = groupedNav.length > 0 && groupedNav.every((g) => isNavGroupOpen(g.id));
+  const toggleAllNavGroups = () => {
+    const nextState = !allNavGroupsOpen;
+    const updated: Record<string, boolean> = {};
+    groupedNav.forEach((g) => {
+      updated[g.id] = nextState;
+    });
+    setOpenNavGroups(updated);
+  };
+
   if (booting) {
     return (
       <div className="min-h-screen math-grid-bg flex items-center justify-center p-6" dir={dir}>
@@ -1416,126 +1617,138 @@ export default function App() {
           <div className="space-y-6">
             {effectiveUser.role === 'parent' && !isReadOnlyStaffView && (
               <div className="space-y-3">
-                <form
-                  onSubmit={handleLinkChild}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-end gap-3 justify-between min-w-0 overflow-hidden"
+                <CollapsibleSection
+                  title={
+                    effectiveUser.child_ids && effectiveUser.child_ids.length > 0
+                      ? lang === 'ar'
+                        ? 'إدارة حسابات الأبناء'
+                        : 'Manage Linked Children'
+                      : lang === 'ar'
+                        ? 'ربط حساب الطالب الخاص بابنك'
+                        : 'Link Your Child’s Student Account'
+                  }
+                  meta={
+                    effectiveUser.child_ids && effectiveUser.child_ids.length > 0
+                      ? lang === 'ar'
+                        ? `${effectiveUser.child_ids.length} مرتبط`
+                        : `${effectiveUser.child_ids.length} linked`
+                      : undefined
+                  }
+                  subtitle={
+                    lang === 'ar'
+                      ? 'أدخل اسم مستخدم الطالب لربطه أو أنشئ حساب طالب جديداً.'
+                      : 'Link an existing student username or create a new student login.'
+                  }
+                  icon={<UserPlus className="h-4 w-4" />}
+                  tone="teal"
+                  compact
+                  defaultOpen={!effectiveUser.child_ids || effectiveUser.child_ids.length === 0}
                 >
-                  <div className="space-y-1 min-w-0 flex-1">
-                    <p className="text-sm font-bold text-slate-900 break-words">
-                      {effectiveUser.child_ids && effectiveUser.child_ids.length > 0
-                        ? lang === 'ar'
-                          ? `الطلاب المرتبطون (${effectiveUser.child_ids.length})`
-                          : `Linked Students (${effectiveUser.child_ids.length})`
-                        : lang === 'ar'
-                          ? 'ربط حساب الطالب الخاص بابنك'
-                          : 'Link Your Child’s Student Account'}
-                    </p>
-                    <p className="text-xs text-slate-600 break-words">
-                      {lang === 'ar'
-                        ? 'أدخل اسم مستخدم الطالب الحالي لابنك، أو أنشئ حساب طالب جديداً أدناه إذا لم يكن مسجلاً على المنصة بعد.'
-                        : 'Enter your child’s existing student username, or create a brand-new student login below if they are not on the system yet.'}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
-                    <input
-                      type="text"
-                      dir="ltr"
-                      value={linkChildUsername}
-                      onChange={(e) => setLinkChildUsername(e.target.value)}
-                      placeholder={lang === 'ar' ? 'اسم مستخدم الطالب' : 'Student username'}
-                      className="min-w-0 w-full sm:w-auto rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      disabled={linkingChild || !linkChildUsername.trim()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                    >
-                      <UserPlus className="h-4 w-4" />
-                      {lang === 'ar' ? 'ربط الطالب' : 'Link Student'}
-                    </button>
-                    {(effectiveUser.child_ids?.length || 0) < (effectiveUser.subscription_student_limit || 1) && (
-                      <button
-                        type="button"
-                        onClick={() => setShowCreateChildForm((v) => !v)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100 cursor-pointer whitespace-nowrap"
-                      >
-                        {showCreateChildForm
-                          ? lang === 'ar'
-                            ? 'إخفاء نموذج الإنشاء'
-                            : 'Hide Create Form'
-                          : lang === 'ar'
-                            ? 'إنشاء حساب طالب جديد'
-                            : 'Create New Child Login'}
-                      </button>
-                    )}
-                  </div>
-                </form>
-
-                {showCreateChildForm &&
-                  (effectiveUser.child_ids?.length || 0) < (effectiveUser.subscription_student_limit || 1) && (
+                  <div className="space-y-3">
                     <form
-                      onSubmit={handleCreateChild}
-                      className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+                      onSubmit={handleLinkChild}
+                      className="flex flex-wrap items-center gap-2"
                     >
-                      <div className="min-w-0">
-                        <label className="block text-xs font-bold text-slate-700 mb-1 break-words">
-                          {lang === 'ar' ? 'الاسم الكامل للطالب' : 'Child Full Name'}
-                        </label>
-                        <input
-                          type="text"
-                          dir="auto"
-                          value={newChildFullName}
-                          onChange={(e) => setNewChildFullName(e.target.value)}
-                          placeholder={lang === 'ar' ? 'مثال: آدم يوسف' : 'e.g. Adam Youssef'}
-                          required
-                          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <label className="block text-xs font-bold text-slate-700 mb-1 break-words">
-                          {lang === 'ar' ? 'اسم مستخدم الطالب الجديد' : 'New Student Username'}
-                        </label>
-                        <input
-                          type="text"
-                          dir="ltr"
-                          value={newChildUsername}
-                          onChange={(e) => setNewChildUsername(e.target.value)}
-                          placeholder="e.g. adam_youssef"
-                          required
-                          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <label className="block text-xs font-bold text-slate-700 mb-1 break-words">
-                          {lang === 'ar' ? 'كلمة مرور الطالب' : 'Child Password'}
-                        </label>
-                        <input
-                          type="password"
-                          dir="ltr"
-                          value={newChildPassword}
-                          onChange={(e) => setNewChildPassword(e.target.value)}
-                          placeholder={lang === 'ar' ? '6 أحرف على الأقل' : 'Min 6 characters'}
-                          minLength={6}
-                          required
-                          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                        />
-                      </div>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={linkChildUsername}
+                        onChange={(e) => setLinkChildUsername(e.target.value)}
+                        placeholder={lang === 'ar' ? 'اسم مستخدم الطالب' : 'Student username'}
+                        className="flex-1 min-w-[min(100%,200px)] rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                      />
                       <button
                         type="submit"
-                        disabled={creatingChild}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                        disabled={linkingChild || !linkChildUsername.trim()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                       >
                         <UserPlus className="h-4 w-4" />
-                        {creatingChild
-                          ? lang === 'ar'
-                            ? 'جاري الإنشاء…'
-                            : 'Creating…'
-                          : lang === 'ar'
-                            ? 'إنشاء وربط الطالب'
-                            : 'Create & Link Child'}
+                        {lang === 'ar' ? 'ربط الطالب' : 'Link Student'}
                       </button>
+                      {(effectiveUser.child_ids?.length || 0) < (effectiveUser.subscription_student_limit || 1) && (
+                        <button
+                          type="button"
+                          onClick={() => setShowCreateChildForm((v) => !v)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100 cursor-pointer whitespace-nowrap"
+                        >
+                          {showCreateChildForm
+                            ? lang === 'ar'
+                              ? 'إخفاء نموذج الإنشاء'
+                              : 'Hide Create Form'
+                            : lang === 'ar'
+                              ? 'إنشاء حساب طالب جديد'
+                              : 'Create New Child Login'}
+                        </button>
+                      )}
                     </form>
-                  )}
+
+                    {showCreateChildForm &&
+                      (effectiveUser.child_ids?.length || 0) < (effectiveUser.subscription_student_limit || 1) && (
+                        <form
+                          onSubmit={handleCreateChild}
+                          className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+                        >
+                          <div className="min-w-0">
+                            <label className="block text-xs font-bold text-slate-700 mb-1 break-words">
+                              {lang === 'ar' ? 'الاسم الكامل للطالب' : 'Child Full Name'}
+                            </label>
+                            <input
+                              type="text"
+                              dir="auto"
+                              value={newChildFullName}
+                              onChange={(e) => setNewChildFullName(e.target.value)}
+                              placeholder={lang === 'ar' ? 'مثال: آدم يوسف' : 'e.g. Adam Youssef'}
+                              required
+                              className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <label className="block text-xs font-bold text-slate-700 mb-1 break-words">
+                              {lang === 'ar' ? 'اسم مستخدم الطالب الجديد' : 'New Student Username'}
+                            </label>
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={newChildUsername}
+                              onChange={(e) => setNewChildUsername(e.target.value)}
+                              placeholder="e.g. adam_youssef"
+                              required
+                              className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <label className="block text-xs font-bold text-slate-700 mb-1 break-words">
+                              {lang === 'ar' ? 'كلمة مرور الطالب' : 'Child Password'}
+                            </label>
+                            <input
+                              type="password"
+                              dir="ltr"
+                              value={newChildPassword}
+                              onChange={(e) => setNewChildPassword(e.target.value)}
+                              placeholder={lang === 'ar' ? '6 أحرف على الأقل' : 'Min 6 characters'}
+                              minLength={6}
+                              required
+                              className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                            />
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={creatingChild}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                          >
+                            <UserPlus className="h-4 w-4" />
+                            {creatingChild
+                              ? lang === 'ar'
+                                ? 'جاري الإنشاء…'
+                                : 'Creating…'
+                              : lang === 'ar'
+                                ? 'إنشاء وربط الطالب'
+                                : 'Create & Link Child'}
+                          </button>
+                        </form>
+                      )}
+                  </div>
+                </CollapsibleSection>
 
                 {(() => {
                   const parentSchool =
@@ -1557,13 +1770,27 @@ export default function App() {
                     return null;
                   }
                   return (
-                    <ParentWhatsAppCard
-                      currentUser={effectiveUser}
-                      realtimeTick={realtimeTick}
-                      readOnly={isReadOnlyStaffView}
-                      onUserUpdated={(updated) => setCurrentUser(updated)}
-                      onNotify={notify}
-                    />
+                    <CollapsibleSection
+                      title={lang === 'ar' ? 'تنبيهات واتساب لولي الأمر' : 'WhatsApp Parent Alerts'}
+                      subtitle={
+                        lang === 'ar'
+                          ? 'فعّل أو عدّل إشعارات واتساب للحضور والواجبات والدرجات.'
+                          : 'Configure automatic WhatsApp alerts for attendance, homework, and marks.'
+                      }
+                      icon={<MessageSquare className="h-4 w-4" />}
+                      tone="emerald"
+                      compact
+                      defaultOpen={false}
+                      bodyClassName="p-0 sm:p-0 border-t-0"
+                    >
+                      <ParentWhatsAppCard
+                        currentUser={effectiveUser}
+                        realtimeTick={realtimeTick}
+                        readOnly={isReadOnlyStaffView}
+                        onUserUpdated={(updated) => setCurrentUser(updated)}
+                        onNotify={notify}
+                      />
+                    </CollapsibleSection>
                   );
                 })()}
               </div>
@@ -1621,6 +1848,7 @@ export default function App() {
   };
 
   return (
+    <FoldControlsProvider activeKey={resolvedActiveTab}>
     <div dir={dir} className="relative min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
       {activeSchoolBgUrl && (
         <div className="pointer-events-none fixed inset-0 z-0">
@@ -1640,8 +1868,12 @@ export default function App() {
         </div>
       )}
 
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 lg:start-0 bg-white/95 backdrop-blur-xs border-e border-slate-200 z-30">
+      {/* Desktop Sidebar (Collapsible + Grouped Dropdown Menus) */}
+      <aside
+        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:start-0 bg-white/95 backdrop-blur-xs border-e border-slate-200 z-30 transition-[width] duration-200 ${
+          sidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-64'
+        }`}
+      >
         {brandedPwaSchool && (
           <div
             className="h-1.5 w-full shrink-0"
@@ -1650,67 +1882,171 @@ export default function App() {
             }}
           />
         )}
-        <div className="px-5 py-5 border-b border-slate-200 flex items-center gap-3">
-          {activeSchool?.logo_url ? (
-            <img
-              src={activeSchool.logo_url}
-              alt={`${activeSchool.name} logo`}
-              referrerPolicy="no-referrer"
-              className="h-9 w-9 rounded-xl border border-slate-200 bg-white object-contain p-0.5 shrink-0"
-            />
-          ) : (
-            <img
-              src="/icon.svg"
-              alt="Campfire icon"
-              className="h-9 w-9 rounded-xl border border-slate-200 bg-white object-cover shrink-0"
-            />
-          )}
-          <div className="min-w-0">
-            <p className="text-sm font-extrabold text-slate-900 truncate font-['Outfit']">
-              {activeSchool ? activeSchool.name : t('brand_name', 'Campfire')}
-            </p>
-            <p className="text-[11px] font-medium text-slate-500 truncate">
-              {activeSchool
-                ? activeSchool.district || t('school_ai_hub', 'School & AI Hub')
-                : activeOwnerSchool?.name || effectiveUser.school_name || t('school_ai_hub', 'School & AI Hub')}
-            </p>
+        <div
+          className={`border-b border-slate-200 flex items-center ${
+            sidebarCollapsed ? 'px-3 py-4 justify-center' : 'px-4 py-4 justify-between gap-2.5'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {activeSchool?.logo_url ? (
+              <img
+                src={activeSchool.logo_url}
+                alt={`${activeSchool.name} logo`}
+                referrerPolicy="no-referrer"
+                className="h-9 w-9 rounded-xl border border-slate-200 bg-white object-contain p-0.5 shrink-0"
+              />
+            ) : (
+              <img
+                src="/icon.svg"
+                alt="Campfire icon"
+                className="h-9 w-9 rounded-xl border border-slate-200 bg-white object-cover shrink-0"
+              />
+            )}
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <p className="text-sm font-extrabold text-slate-900 truncate font-['Outfit']">
+                  {activeSchool ? activeSchool.name : t('brand_name', 'Campfire')}
+                </p>
+                <p className="text-[11px] font-medium text-slate-500 truncate">
+                  {activeSchool
+                    ? activeSchool.district || t('school_ai_hub', 'School & AI Hub')
+                    : activeOwnerSchool?.name || effectiveUser.school_name || t('school_ai_hub', 'School & AI Hub')}
+                </p>
+              </div>
+            )}
           </div>
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+              title={lang === 'ar' ? 'طي القائمة الجانبية' : 'Fold sidebar'}
+              aria-label={lang === 'ar' ? 'طي القائمة الجانبية' : 'Fold sidebar'}
+            >
+              <PanelLeftClose className="h-4 w-4 rtl:rotate-180" />
+            </button>
+          )}
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Workspace navigation">
-          {navItems.map((item) => {
-            const active = resolvedActiveTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                style={active && brandedPwaSchool ? { backgroundColor: activeSchoolTheme.secondary } : undefined}
-                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
-                  active
-                    ? 'bg-teal-600 text-white shadow-sm'
-                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                <span className="flex items-center gap-3 min-w-0">
+        {!sidebarCollapsed && groupedNav.length > 1 && (
+          <div className="px-3.5 pt-2.5 pb-1 flex items-center justify-between text-[11px] text-slate-400">
+            <span className="font-semibold uppercase tracking-wider">
+              {lang === 'ar' ? 'القوائم' : 'Menus'}
+            </span>
+            <button
+              type="button"
+              onClick={toggleAllNavGroups}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+            >
+              {allNavGroupsOpen
+                ? lang === 'ar'
+                  ? 'طي الكل'
+                  : 'Fold all'
+                : lang === 'ar'
+                  ? 'توسيع الكل'
+                  : 'Unfold all'}
+            </button>
+          </div>
+        )}
+
+        <nav
+          className={`flex-1 overflow-y-auto ${sidebarCollapsed ? 'px-2 py-3 space-y-1.5' : 'px-3 py-2 space-y-2'}`}
+          aria-label="Workspace navigation"
+        >
+          {sidebarCollapsed ? (
+            navItems.map((item) => {
+              const active = resolvedActiveTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  title={item.label}
+                  aria-label={item.label}
+                  style={active && brandedPwaSchool ? { backgroundColor: activeSchoolTheme.secondary } : undefined}
+                  className={`relative w-full flex items-center justify-center p-2.5 rounded-xl transition cursor-pointer ${
+                    active
+                      ? 'bg-teal-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
                   {item.icon}
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {item.id === 'tasks' && pendingMyTasksCount > 0 && (
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                      active ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                  {item.id === 'tasks' && pendingMyTasksCount > 0 && (
+                    <span className="absolute top-1 end-1 h-2 w-2 rounded-full bg-amber-500" />
+                  )}
+                </button>
+              );
+            })
+          ) : (
+            groupedNav.map((group) => {
+              const groupOpen = isNavGroupOpen(group.id);
+              const hasActive = group.items.some((item) => item.id === resolvedActiveTab);
+              return (
+                <div key={group.id} className="space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleNavGroup(group.id)}
+                    aria-expanded={groupOpen}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider transition cursor-pointer ${
+                      hasActive && !groupOpen
+                        ? 'text-teal-700 bg-teal-50/70 hover:bg-teal-50'
+                        : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100/70'
                     }`}
                   >
-                    {pendingMyTasksCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+                    <span className="truncate flex items-center gap-1.5">
+                      <span>{group.label}</span>
+                      <span className="text-[10px] font-medium text-slate-400 tabular-nums">
+                        ({group.items.length})
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                        groupOpen ? 'rotate-180 text-slate-600' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {groupOpen && (
+                    <div className="space-y-0.5 pt-0.5">
+                      {group.items.map((item) => {
+                        const active = resolvedActiveTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setActiveTab(item.id)}
+                            style={active && brandedPwaSchool ? { backgroundColor: activeSchoolTheme.secondary } : undefined}
+                            className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[13px] font-semibold transition cursor-pointer ${
+                              active
+                                ? 'bg-teal-600 text-white shadow-sm'
+                                : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <span className="shrink-0">{item.icon}</span>
+                              <span className="truncate">{item.label}</span>
+                            </span>
+                            {item.id === 'tasks' && pendingMyTasksCount > 0 && (
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                                  active ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {pendingMyTasksCount}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </nav>
 
-        {currentUser.role === 'owner' && !inspectedStaff && schools.length > 0 && (
+        {!sidebarCollapsed && currentUser.role === 'owner' && !inspectedStaff && schools.length > 0 && (
           <div className="px-3 py-3 border-t border-slate-200 bg-indigo-50/50 space-y-1.5">
             <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-indigo-900">
               <Building2 className="h-3.5 w-3.5" />
@@ -1739,7 +2075,7 @@ export default function App() {
           </div>
         )}
 
-        {supervisedStaff.length > 0 && (
+        {!sidebarCollapsed && supervisedStaff.length > 0 && (
           <div className="px-3 py-3 border-t border-slate-200 bg-teal-50/40 space-y-1.5">
             <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-teal-800">
               <Eye className="h-3.5 w-3.5" />
@@ -1768,7 +2104,11 @@ export default function App() {
           </div>
         )}
 
-        <div className="p-4 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2.5">
+        <div
+          className={`border-t border-slate-200 bg-slate-50/70 flex items-center ${
+            sidebarCollapsed ? 'p-3 justify-center' : 'p-4 justify-between gap-2.5'
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <UserAvatar
               name={effectiveUser.full_name}
@@ -1776,16 +2116,18 @@ export default function App() {
               size="sm"
               online={!isReadOnlyStaffView}
             />
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-slate-900 truncate">{effectiveUser.full_name}</p>
-              <p className="text-[11px] text-slate-600 mt-0.5 truncate">
-                {currentHierarchyLabel}
-                {effectiveUser.role === 'student' ? ` · ${effectiveUser.score} ${t('pts', 'pts')}` : ''}
-                {isReadOnlyStaffView ? ` · ${lang === 'ar' ? 'إضافة فقط' : 'Add-Only'}` : ''}
-              </p>
-            </div>
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">{effectiveUser.full_name}</p>
+                <p className="text-[11px] text-slate-600 mt-0.5 truncate">
+                  {currentHierarchyLabel}
+                  {effectiveUser.role === 'student' ? ` · ${effectiveUser.score} ${t('pts', 'pts')}` : ''}
+                  {isReadOnlyStaffView ? ` · ${lang === 'ar' ? 'إضافة فقط' : 'Add-Only'}` : ''}
+                </p>
+              </div>
+            )}
           </div>
-          {!isReadOnlyStaffView && (
+          {!sidebarCollapsed && !isReadOnlyStaffView && (
             <button
               type="button"
               onClick={() => setAvatarModalOpen(true)}
@@ -1799,7 +2141,7 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Drawer (Grouped Collapsible Menus) */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
@@ -1836,27 +2178,82 @@ export default function App() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-              {navItems.map((item) => {
-                const active = resolvedActiveTab === item.id;
+            {groupedNav.length > 1 && (
+              <div className="px-4 pt-2.5 pb-1 flex items-center justify-between text-[11px] text-slate-400">
+                <span className="font-semibold uppercase tracking-wider">
+                  {lang === 'ar' ? 'القوائم' : 'Menus'}
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleAllNavGroups}
+                  className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+                >
+                  {allNavGroupsOpen
+                    ? lang === 'ar'
+                      ? 'طي الكل'
+                      : 'Fold all'
+                    : lang === 'ar'
+                      ? 'توسيع الكل'
+                      : 'Unfold all'}
+                </button>
+              </div>
+            )}
+            <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-2">
+              {groupedNav.map((group) => {
+                const groupOpen = isNavGroupOpen(group.id);
+                const hasActive = group.items.some((item) => item.id === resolvedActiveTab);
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileNavOpen(false);
-                    }}
-                    style={active && brandedPwaSchool ? { backgroundColor: activeSchoolTheme.secondary } : undefined}
-                    className={`w-full min-w-0 flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
-                      active
-                        ? 'bg-teal-600 text-white'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span className="shrink-0">{item.icon}</span>
-                    <span className="min-w-0 flex-1 text-start break-words">{item.label}</span>
-                  </button>
+                  <div key={group.id} className="space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleNavGroup(group.id)}
+                      aria-expanded={groupOpen}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider transition cursor-pointer ${
+                        hasActive && !groupOpen
+                          ? 'text-teal-700 bg-teal-50/70'
+                          : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100/70'
+                      }`}
+                    >
+                      <span className="truncate flex items-center gap-1.5">
+                        <span>{group.label}</span>
+                        <span className="text-[10px] font-medium text-slate-400 tabular-nums">
+                          ({group.items.length})
+                        </span>
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                          groupOpen ? 'rotate-180 text-slate-600' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {groupOpen && (
+                      <div className="space-y-0.5 pt-0.5">
+                        {group.items.map((item) => {
+                          const active = resolvedActiveTab === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveTab(item.id);
+                                setMobileNavOpen(false);
+                              }}
+                              style={active && brandedPwaSchool ? { backgroundColor: activeSchoolTheme.secondary } : undefined}
+                              className={`w-full min-w-0 flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+                                active
+                                  ? 'bg-teal-600 text-white'
+                                  : 'text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              <span className="shrink-0">{item.icon}</span>
+                              <span className="min-w-0 flex-1 text-start break-words">{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </nav>
@@ -1974,7 +2371,11 @@ export default function App() {
       )}
 
       {/* Main Column */}
-      <div className="relative z-10 flex-1 min-w-0 max-w-full lg:ps-64 flex flex-col min-h-screen">
+      <div
+        className={`relative z-10 flex-1 min-w-0 max-w-full flex flex-col min-h-screen transition-[padding] duration-200 ${
+          sidebarCollapsed ? 'lg:ps-[72px]' : 'lg:ps-64'
+        }`}
+      >
         {/* 3-Zone Top Bar */}
         <header
           className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3"
@@ -1984,8 +2385,8 @@ export default function App() {
               : undefined
           }
         >
-          {/* Zone 1: Menu + Active Section */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+          {/* Zone 1: Menu + Quick-Jump Dropdown */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
@@ -1994,9 +2395,85 @@ export default function App() {
             >
               <Menu className="h-5 w-5" />
             </button>
-            <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate font-['Outfit'] min-w-0">
-              {activeNavMeta?.label || t('workspace', 'Workspace')}
-            </h1>
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(false)}
+                className="hidden lg:inline-flex p-2 -ms-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer shrink-0"
+                title={lang === 'ar' ? 'توسيع القائمة الجانبية' : 'Expand sidebar'}
+                aria-label={lang === 'ar' ? 'توسيع القائمة الجانبية' : 'Expand sidebar'}
+              >
+                <PanelLeftOpen className="h-4 w-4 rtl:rotate-180" />
+              </button>
+            )}
+
+            <div className="relative min-w-0" ref={quickJumpRef}>
+              <button
+                type="button"
+                onClick={() => setQuickJumpOpen((v) => !v)}
+                aria-expanded={quickJumpOpen}
+                aria-haspopup="menu"
+                className="inline-flex items-center gap-1.5 max-w-full rounded-xl px-2 py-1.5 -ms-1 text-slate-900 hover:bg-slate-100 transition cursor-pointer"
+                title={lang === 'ar' ? 'انتقال سريع بين الصفحات' : 'Quick jump between pages'}
+              >
+                <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate font-['Outfit'] min-w-0">
+                  {activeNavMeta?.label || t('workspace', 'Workspace')}
+                </h1>
+                <ChevronDown
+                  className={`h-4 w-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                    quickJumpOpen ? 'rotate-180 text-slate-700' : ''
+                  }`}
+                />
+              </button>
+
+              {quickJumpOpen && (
+                <div
+                  role="menu"
+                  className="absolute start-0 mt-2 w-72 max-w-[88vw] max-h-[70vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-xl z-40 space-y-2"
+                >
+                  {groupedNav.map((group) => (
+                    <div key={group.id} className="space-y-0.5">
+                      <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        {group.label}
+                      </p>
+                      {group.items.map((item) => {
+                        const active = resolvedActiveTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setActiveTab(item.id);
+                              setQuickJumpOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                              active
+                                ? 'bg-teal-600 text-white'
+                                : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span className="shrink-0">{item.icon}</span>
+                              <span className="truncate">{item.label}</span>
+                            </span>
+                            {item.id === 'tasks' && pendingMyTasksCount > 0 && (
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                                  active ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {pendingMyTasksCount}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Zone 2: Inline Context Metadata */}
@@ -2020,8 +2497,9 @@ export default function App() {
             )}
           </div>
 
-          {/* Zone 3: Language Switcher + Online Presence + Real-time Inbox + Profile Photo + Sign Out */}
+          {/* Zone 3: Fold/Unfold All + Language Switcher + Online Presence + Real-time Inbox + Profile Photo + Sign Out */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
+            <FoldAllToolbarButton lang={lang} />
             <LanguageSwitcher compact className="hidden sm:inline-flex" />
 
             {effectiveUser.role !== 'parent' && (
@@ -2760,6 +3238,7 @@ export default function App() {
       <OfflineIndicator />
       <ToastStack toasts={toasts} />
     </div>
+    </FoldControlsProvider>
   );
 }
 

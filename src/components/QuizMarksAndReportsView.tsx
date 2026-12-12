@@ -13,6 +13,7 @@ import {
 import { apiRequest, trackContentViewsBatch } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { exportJsonToExcel } from '../lib/ranking';
+import { CollapsibleSection } from './CollapsibleSection';
 import type {
   AssignmentScope,
   Department,
@@ -1239,21 +1240,24 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
             </div>
 
             {/* Equivalent Marks Calculator for Combined Quizzes & Assessments */}
-            <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
-                <div className="flex-1 min-w-[min(100%,240px)]">
-                  <h3 className="text-base font-bold text-slate-900 break-words">
-                    {lang === 'ar'
-                      ? 'حاسبة الدرجات المكافئة (الاختبارات وتقييمات المعايير)'
-                      : 'Equivalent Marks Calculator (Quizzes & Criteria Assessments)'}
-                  </h3>
-                  <p className="text-xs text-slate-500 break-words">
-                    {lang === 'ar'
-                      ? 'اجمع أي اختبارات ودرجات السلوك/المشاركة/المعايير المخصصة وحوّلها إلى درجة مكافئة من أي مجموع مستهدف.'
-                      : 'Combine any quizzes and behavior/participation/custom criteria marks and convert them into an equivalent score out of any target total.'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
+            <CollapsibleSection
+              title={
+                lang === 'ar'
+                  ? 'حاسبة الدرجات المكافئة (الاختبارات وتقييمات المعايير)'
+                  : 'Equivalent Marks Calculator (Quizzes & Criteria Assessments)'
+              }
+              subtitle={
+                lang === 'ar'
+                  ? 'اجمع أي اختبارات وتقييمات مخصصة وحوّلها إلى درجة مكافئة من أي مجموع مستهدف.'
+                  : 'Combine quizzes & custom criteria marks and scale them to any target total.'
+              }
+              icon={<Calculator className="h-4 w-4" />}
+              tone="teal"
+              compact
+              defaultOpen={false}
+              bodyClassName="space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-end gap-2">
                   {yearGroupOptions.length > 0 && (
                     <select
                       value={calcYearGroup}
@@ -1318,7 +1322,6 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                   >
                     <Download className="h-3.5 w-3.5" /> {lang === 'ar' ? 'تصدير إكسل' : 'Export Excel'}
                   </button>
-                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1431,7 +1434,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                   </tbody>
                 </table>
               </div>
-            </div>
+            </CollapsibleSection>
           </div>
         )}
 

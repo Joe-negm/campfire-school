@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, trackContentView, uploadFile } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { CollapsibleSection } from './CollapsibleSection';
 import type {
   CourseMaterial,
   Department,
@@ -431,16 +432,21 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-4">
           {canAddStaff && (
-            <form
-              onSubmit={handleCreateLesson}
-              className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5"
+            <CollapsibleSection
+              title={ar ? 'ربط جلسة فصل افتراضي جديدة' : 'Link a Virtual Classroom Session'}
+              subtitle={
+                ar
+                  ? 'أضف رابط Zoom أو Teams أو Google Classroom وحدد الموعد والفصل.'
+                  : 'Schedule a Zoom, Microsoft Teams, or Google Classroom session for students.'
+              }
+              icon={<Video className="h-4 w-4" />}
+              tone="indigo"
+              compact
+              defaultOpen={false}
             >
-              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <Video className="h-4 w-4 text-blue-700" />
-                {ar ? 'ربط جلسة فصل افتراضي' : 'Link a Virtual Classroom Session'}
-              </div>
+              <form onSubmit={handleCreateLesson} className="space-y-3 min-w-0">
               <input
                 type="text"
                 required
@@ -545,16 +551,17 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
               >
                 {savingLesson ? (ar ? 'جارٍ الجدولة…' : 'Scheduling…') : (ar ? 'جدولة الدرس الافتراضي' : 'Schedule Virtual Lesson')}
               </button>
-            </form>
+              </form>
+            </CollapsibleSection>
           )}
 
-          <div className={`space-y-3 min-w-0 ${canAddStaff ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
+          <div className="space-y-3 min-w-0">
             {filteredLessons.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
                 {ar ? 'لا توجد دروس افتراضية مجدولة لهذا الفلتر بعد.' : 'No virtual lessons scheduled for this filter yet.'}
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {filteredLessons.map((l) => (
                   <div
                     key={l.id}
@@ -631,16 +638,21 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-4">
           {canAddStaff && (
-            <form
-              onSubmit={handleCreateMaterial}
-              className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5"
+            <CollapsibleSection
+              title={ar ? 'إضافة مادة تعليمية / ورقة استماع' : 'Add Course Material / Listening Worksheet'}
+              subtitle={
+                ar
+                  ? 'ارفع ملفات PDF أو عروض PowerPoint أو دروس استماع صوتية أو شرائح تفاعلية.'
+                  : 'Upload PDF worksheets, PowerPoint decks, audio lessons, or interactive slides.'
+              }
+              icon={<BookOpen className="h-4 w-4" />}
+              tone="amber"
+              compact
+              defaultOpen={false}
             >
-              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <BookOpen className="h-4 w-4 text-amber-600" />
-                {ar ? 'إضافة مادة تعليمية / ورقة استماع' : 'Add Course Material / Listening Worksheet'}
-              </div>
+              <form onSubmit={handleCreateMaterial} className="space-y-3 min-w-0">
               <input
                 type="text"
                 required
@@ -862,10 +874,11 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
               >
                 {uploadingMat ? (ar ? 'جارٍ النشر…' : 'Publishing…') : (ar ? 'نشر المادة' : 'Publish Material')}
               </button>
-            </form>
+              </form>
+            </CollapsibleSection>
           )}
 
-          <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 min-w-0 ${canAddStaff ? 'lg:col-span-7' : 'lg:col-span-12 xl:grid-cols-3'}`}>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 min-w-0">
             {filteredMaterials.map((m) => {
               const attachedAudio = m.audio_url || (m.type === 'audio' ? m.file_url : undefined);
               return (

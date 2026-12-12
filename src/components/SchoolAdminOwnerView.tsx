@@ -47,6 +47,7 @@ import {
   resolveSchoolTheme,
 } from '../lib/schoolPwa';
 import { generateStudentCardsPdf, type StudentLoginCardItem } from '../lib/studentCardsPdf';
+import { CollapsibleSection } from './CollapsibleSection';
 import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';
 import { SchoolPortalModal } from './SchoolPortalModal';
 import { UserAvatar } from './UserAvatar';
@@ -2763,77 +2764,101 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         </div>
 
         {canAdd && (
-          <form onSubmit={handleCreateSchool} className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 sm:grid-cols-12">
-            <input
-              type="text"
-              dir="auto"
-              required
-              placeholder={lang === 'ar' ? 'اسم المدرسة' : 'School Name'}
-              value={schoolName}
-              onChange={(e) => setSchoolName(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-5"
-            />
-            <input
-              type="text"
-              dir="auto"
-              placeholder={lang === 'ar' ? 'الإدارة / الفرع (اختياري)' : 'District / Campus (optional)'}
-              value={schoolDistrict}
-              onChange={(e) => setSchoolDistrict(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-4"
-            />
-            <button
-              type="submit"
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 sm:col-span-3 cursor-pointer"
-            >
-              <Building2 className="h-4 w-4 shrink-0" />
-              {isOwner
-                ? lang === 'ar' ? 'إضافة مدرسة' : 'Add School'
-                : lang === 'ar' ? 'طلب موافقة إنشاء مدرسة' : 'Request School Approval'}
-            </button>
-            {!isOwner && (
-              <p className="sm:col-span-12 text-xs font-medium text-amber-700 break-words">
-                {lang === 'ar'
-                  ? 'لأمان المنصة: يُرسل طلب إنشاء أي مدرسة جديدة إلى مالك المنصة أولاً ولا تُنشأ المدرسة إلا بعد موافقته.'
-                  : 'Security gate: new schools are sent to the Platform Owner for approval and are not created until approved.'}
-              </p>
-            )}
-          </form>
+          <CollapsibleSection
+            title={
+              isOwner
+                ? lang === 'ar'
+                  ? 'إضافة مدرسة جديدة'
+                  : 'Add New School'
+                : lang === 'ar'
+                  ? 'طلب موافقة إنشاء مدرسة'
+                  : 'Request New School'
+            }
+            subtitle={
+              !isOwner
+                ? lang === 'ar'
+                  ? 'تُرسل الطلبات لمالك المنصة للموافقة قبل إنشاء المدرسة.'
+                  : 'Requests are sent to the Platform Owner for approval before creation.'
+                : lang === 'ar'
+                  ? 'أضف مدرسة جديدة وحدد الإدارة أو الفرع.'
+                  : 'Register a new school and optional district or campus.'
+            }
+            icon={<Building2 className="h-4 w-4" />}
+            tone="teal"
+            compact
+            defaultOpen={false}
+          >
+            <form onSubmit={handleCreateSchool} className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <input
+                type="text"
+                dir="auto"
+                required
+                placeholder={lang === 'ar' ? 'اسم المدرسة' : 'School Name'}
+                value={schoolName}
+                onChange={(e) => setSchoolName(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-5"
+              />
+              <input
+                type="text"
+                dir="auto"
+                placeholder={lang === 'ar' ? 'الإدارة / الفرع (اختياري)' : 'District / Campus (optional)'}
+                value={schoolDistrict}
+                onChange={(e) => setSchoolDistrict(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-4"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 sm:col-span-3 cursor-pointer"
+              >
+                <Building2 className="h-4 w-4 shrink-0" />
+                {isOwner
+                  ? lang === 'ar' ? 'إضافة مدرسة' : 'Add School'
+                  : lang === 'ar' ? 'طلب موافقة إنشاء مدرسة' : 'Request School Approval'}
+              </button>
+              {!isOwner && (
+                <p className="sm:col-span-12 text-xs font-medium text-amber-700 break-words">
+                  {lang === 'ar'
+                    ? 'لأمان المنصة: يُرسل طلب إنشاء أي مدرسة جديدة إلى مالك المنصة أولاً ولا تُنشأ المدرسة إلا بعد موافقته.'
+                    : 'Security gate: new schools are sent to the Platform Owner for approval and are not created until approved.'}
+                </p>
+              )}
+            </form>
+          </CollapsibleSection>
         )}
 
         {/* Owner Isolated Demo School Generator (9 Subjects, Zero Live Impact) */}
         {isOwner && !readOnly && (
-          <div className="rounded-xl border border-indigo-200 bg-gradient-to-br from-indigo-50/80 via-white to-sky-50/60 p-4 sm:p-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-3 min-w-0 flex-1">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white">
-                  <Sparkles className="h-5 w-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-bold text-slate-900 break-words">
-                      {lang === 'ar'
-                        ? 'المدرسة التجريبية الشاملة (Campfire Demo Academy)'
-                        : 'Isolated Demo School (Campfire Demo Academy)'}
-                    </h3>
-                    <span
-                      className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
-                        demoSchoolPresent
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {demoSchoolPresent
-                        ? lang === 'ar' ? 'مُنشأة وجاهزة' : 'Active & Isolated'
-                        : lang === 'ar' ? 'غير مُنشأة' : 'Not Generated'}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-xs text-slate-600 leading-relaxed break-words">
-                    {lang === 'ar'
-                      ? 'مدرسة تجريبية واقعية ومعزولة بالكامل تضم مدير مدرسة، مسؤوليْن إدارييْن، 8 معلمين ورؤساء أقسام، 12 طالباً في 4 فصول (5A/5B/7A/7B)، 6 أولياء أمور، 9 مواد، 36 سؤالاً، 4 اختبارات، حضور 5 أيام، تحليل معايير، جداول، خطط أسبوعية ومهام — دون المساس بأي بيانات حقيقية.'
-                      : 'Realistic, fully isolated test school with 1 Principal, 2 School Admins, 8 Teachers & Dept Heads, 12 Students across 4 classes (5A/5B/7A/7B), 6 Parents, all 9 subjects, 36 questions, 4 quizzes, 5-day attendance, standards analysis, timetables, weekly plans & tasks — without touching live data.'}
-                  </p>
-                </div>
-              </div>
+          <CollapsibleSection
+            title={
+              lang === 'ar'
+                ? 'المدرسة التجريبية الشاملة (Campfire Demo Academy)'
+                : 'Isolated Demo School (Campfire Demo Academy)'
+            }
+            meta={
+              demoSchoolPresent
+                ? lang === 'ar'
+                  ? 'مُنشأة وجاهزة'
+                  : 'Active & Isolated'
+                : lang === 'ar'
+                  ? 'غير مُنشأة'
+                  : 'Not Generated'
+            }
+            subtitle={
+              lang === 'ar'
+                ? 'مدرسة تجريبية واقعية ومعزولة بالكامل بجميع المواد التسع دون المساس ببياناتك الحقيقية.'
+                : 'Full isolated sandbox with Principal, Admins, 8 Teachers, 12 Students, 6 Parents & all 9 subjects.'
+            }
+            icon={<Sparkles className="h-4 w-4" />}
+            tone="indigo"
+            compact
+            defaultOpen={false}
+          >
+            <div className="space-y-3">
+              <p className="text-xs text-slate-600 leading-relaxed break-words">
+                {lang === 'ar'
+                  ? 'مدرسة تجريبية واقعية ومعزولة بالكامل تضم مدير مدرسة، مسؤوليْن إدارييْن، 8 معلمين ورؤساء أقسام، 12 طالباً في 4 فصول (5A/5B/7A/7B)، 6 أولياء أمور، 9 مواد، 36 سؤالاً، 4 اختبارات، حضور 5 أيام، تحليل معايير، جداول، خطط أسبوعية ومهام — دون المساس بأي بيانات حقيقية.'
+                  : 'Realistic, fully isolated test school with 1 Principal, 2 School Admins, 8 Teachers & Dept Heads, 12 Students across 4 classes (5A/5B/7A/7B), 6 Parents, all 9 subjects, 36 questions, 4 quizzes, 5-day attendance, standards analysis, timetables, weekly plans & tasks — without touching live data.'}
+              </p>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
@@ -3025,26 +3050,27 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </div>
               </div>
             )}
-          </div>
+          </CollapsibleSection>
         )}
 
         {/* School Creation Approval Requests (Owner Approval Gate) */}
         {(pendingSchoolRequests.length > 0 || (!isOwner && schoolRequests.length > 0)) && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Clock className="h-4 w-4 text-amber-700 shrink-0" />
-                <h3 className="text-sm font-bold text-amber-950 break-words">
-                  {isOwner
-                    ? lang === 'ar'
-                      ? `طلبات إنشاء المدارس بانتظار موافقتك (${pendingSchoolRequests.length})`
-                      : `Pending School Approval Requests (${pendingSchoolRequests.length})`
-                    : lang === 'ar'
-                      ? 'حالة طلبات المدارس المقدمة منك'
-                      : 'Your School Creation Requests'}
-                </h3>
-              </div>
-            </div>
+          <CollapsibleSection
+            title={
+              isOwner
+                ? lang === 'ar'
+                  ? 'طلبات إنشاء المدارس بانتظار موافقتك'
+                  : 'Pending School Approval Requests'
+                : lang === 'ar'
+                  ? 'حالة طلبات المدارس المقدمة منك'
+                  : 'Your School Creation Requests'
+            }
+            meta={String((isOwner ? pendingSchoolRequests : schoolRequests).length)}
+            icon={<Clock className="h-4 w-4" />}
+            tone="amber"
+            compact
+            defaultOpen
+          >
             <div className="space-y-2.5">
               {(isOwner ? pendingSchoolRequests : schoolRequests).map((req) => (
                 <div
@@ -3122,25 +3148,23 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </div>
               ))}
             </div>
-          </div>
+          </CollapsibleSection>
         )}
 
         {/* Owner Activity & Addition Audit Feed */}
         {isOwner && !readOnly && ownerAuditAlerts.length > 0 && (
-          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0" />
-                <h3 className="text-sm font-bold text-slate-900 break-words">
-                  {lang === 'ar'
-                    ? 'سجل رقابة المالك (من أضاف مدرسة أو معلماً)'
-                    : 'Owner Security & Addition Audit Log'}
-                </h3>
-              </div>
-              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
-                {ownerAuditAlerts.slice(0, 12).length}
-              </span>
-            </div>
+          <CollapsibleSection
+            title={
+              lang === 'ar'
+                ? 'سجل رقابة المالك (من أضاف مدرسة أو معلماً)'
+                : 'Owner Security & Addition Audit Log'
+            }
+            meta={String(ownerAuditAlerts.slice(0, 12).length)}
+            icon={<ShieldCheck className="h-4 w-4" />}
+            tone="teal"
+            compact
+            defaultOpen={false}
+          >
             <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
               {ownerAuditAlerts.slice(0, 12).map((al) => (
                 <div key={al.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs min-w-0">
@@ -3157,27 +3181,34 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </div>
               ))}
             </div>
-          </div>
+          </CollapsibleSection>
         )}
 
         {isOwner && !readOnly && (
-          <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50/80 via-white to-teal-50/60 p-4 sm:p-5">
+          <CollapsibleSection
+            title={
+              lang === 'ar'
+                ? 'متغيرات بوابة واتساب الافتراضية للمنصة'
+                : 'Platform WhatsApp Gateway & Sender Number'
+            }
+            meta={ownerWaOverview?.effective_platform_status?.label}
+            subtitle={
+              lang === 'ar'
+                ? 'أضف رقم واتساب ومتغيرات الإرسال الافتراضية أو خصص رقماً لكل مدرسة.'
+                : 'Configure default WhatsApp Cloud / Twilio variables or assign custom numbers per school.'
+            }
+            icon={<MessageCircle className="h-4 w-4" />}
+            tone="emerald"
+            compact
+            defaultOpen={false}
+          >
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-3 min-w-0 flex-1">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
-                  <MessageCircle className="h-5 w-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-bold text-slate-900 break-words">
-                    {lang === 'ar'
-                      ? 'متغيرات بوابة واتساب الافتراضية للمنصة'
-                      : 'Platform WhatsApp Gateway & Sender Number'}
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-600 leading-relaxed break-words">
-                    {lang === 'ar'
-                      ? 'أضف رقم واتساب ومعرف رقم الهاتف ورمز الوصول (Token) هنا مباشرة، أو خصص رقماً مختلفاً لكل مدرسة من العمود أدناه.'
-                      : 'Configure your default WhatsApp Cloud / Twilio variables directly on the platform, or assign a different WhatsApp number to any individual school below.'}
-                  </p>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs text-slate-600 leading-relaxed break-words">
+                  {lang === 'ar'
+                    ? 'أضف رقم واتساب ومعرف رقم الهاتف ورمز الوصول (Token) هنا مباشرة، أو خصص رقماً مختلفاً لكل مدرسة من العمود أدناه.'
+                    : 'Configure your default WhatsApp Cloud / Twilio variables directly on the platform, or assign a different WhatsApp number to any individual school below.'}
+                </p>
                   {ownerWaOverview && (
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                       <span
@@ -3211,7 +3242,6 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       )}
                     </div>
                   )}
-                </div>
               </div>
               <button
                 type="button"
@@ -3222,10 +3252,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 {lang === 'ar' ? 'إعداد متغيرات واتساب' : 'Configure Platform WhatsApp'}
               </button>
             </div>
-          </div>
+          </CollapsibleSection>
         )}
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 overflow-hidden">
+        <CollapsibleSection
+          title={lang === 'ar' ? 'المدارس المسجلة' : 'Registered Schools'}
+          meta={String(schools.length)}
+          icon={<Building2 className="h-4 w-4" />}
+          defaultOpen
+          bodyClassName="min-w-0 overflow-hidden"
+        >
           <p className="mb-2 text-[11px] font-medium text-slate-400 md:hidden">
             {lang === 'ar'
               ? 'اسحب الجدول أفقياً لعرض جميع الأعمدة ←'
@@ -3531,7 +3567,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </tbody>
             </table>
           </div>
-        </div>
+        </CollapsibleSection>
         <SchoolPortalModal
           school={portalQrSchool}
           onClose={() => setPortalQrSchool(null)}
@@ -4282,13 +4318,21 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         </div>
 
         {/* School Leadership Hierarchy Chain */}
-        <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-4">
+        <CollapsibleSection
+          title={lang === 'ar' ? 'التسلسل القيادي للمدرسة' : 'School Leadership Hierarchy'}
+          meta={`${getHierarchyLabel(currentUser, departments, subjects)} · ${
+            lang === 'ar'
+              ? `${supervisedStaffIds.size} موظف`
+              : `${supervisedStaffIds.size} supervised`
+          }`}
+          icon={<ShieldCheck className="h-4 w-4" />}
+          tone="teal"
+          compact
+          defaultOpen={false}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex-1 min-w-[min(100%,240px)]">
-              <p className="text-xs font-bold uppercase tracking-wide text-teal-800 break-words">
-                {lang === 'ar' ? 'التسلسل القيادي للمدرسة' : 'School Leadership Hierarchy'}
-              </p>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-800">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-800">
                 <span className={`rounded-lg px-2.5 py-1 border ${actorRank >= 4 ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200'}`}>
                   {lang === 'ar' ? '١. مدير المدرسة' : '1. Principal'}
                 </span>
@@ -4317,7 +4361,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </p>
             </div>
           </div>
-        </div>
+        </CollapsibleSection>
 
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -4362,23 +4406,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
         {/* Batch Import Teachers from Excel or PDF */}
         {canAdd && isOwnerOrAdmin && (
-          <div className="rounded-xl border border-emerald-200 bg-white p-4 sm:p-5 space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="flex-1 min-w-[min(100%,240px)]">
-                <div className="flex items-center gap-2 text-base font-bold text-slate-900">
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
-                  <span className="break-words">
-                    {lang === 'ar'
-                      ? 'استيراد المعلمين من ملف إكسل أو PDF وإصدار بطاقات الدخول'
-                      : 'Import Teachers from Excel / PDF & Generate Login Cards'}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-500 break-words">
-                  {lang === 'ar'
-                    ? 'ارفع ملف (.xlsx / .xls / .csv / .pdf) بأسماء المعلمين — سينشئ النظام بريد دخول بصيغة Name.surname@schoolname.com وكلمة مرور تلقائية وبطاقات PDF للطباعة.'
-                    : 'Upload .xlsx, .xls, .csv, or .pdf with teacher names. Missing logins auto-generate as Name.surname@schoolname.com with printable Teacher Login Cards.'}
-                </p>
-              </div>
+          <CollapsibleSection
+            title={
+              lang === 'ar'
+                ? 'استيراد المعلمين من ملف إكسل أو PDF وإصدار بطاقات الدخول'
+                : 'Import Teachers from Excel / PDF & Generate Login Cards'
+            }
+            subtitle={
+              lang === 'ar'
+                ? 'ارفع (.xlsx / .xls / .csv / .pdf) لإنشاء حسابات وبطاقات دخول المعلمين تلقائياً.'
+                : 'Upload .xlsx, .xls, .csv, or .pdf to auto-generate school logins & printable Teacher Cards.'
+            }
+            icon={<FileSpreadsheet className="h-4 w-4" />}
+            tone="emerald"
+            compact
+            defaultOpen={false}
+            headerActions={
               <button
                 type="button"
                 onClick={downloadTeacherExcelTemplate}
@@ -4387,7 +4430,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 <Download className="h-3.5 w-3.5 text-teal-600" />
                 {lang === 'ar' ? 'نموذج إكسل للمعلمين' : 'Teacher Template'}
               </button>
-            </div>
+            }
+            bodyClassName="space-y-3"
+          >
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {departments.length > 0 && (
@@ -4620,20 +4665,25 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </div>
               </div>
             )}
-          </div>
+          </CollapsibleSection>
         )}
 
         {/* Provision Staff / Leadership Account */}
         {canAdd && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-          <h3 className="mb-3 text-base font-bold text-slate-900">
-            {isOwnerOrAdmin
-              ? lang === 'ar' ? 'إضافة مدير أو رئيس قسم أو رئيس مادة أو معلم أو ولي أمر' : 'Add Principal, Head of Department, Head of Subject, Staff, or Parent'
-              : isHoD
-                ? lang === 'ar' ? 'إضافة رئيس مادة أو عضو هيئة تدريس بالقسم' : 'Add Head of Subject or Department Staff'
-                : lang === 'ar' ? 'إضافة معلم للمادة' : 'Add Subject Staff'}
-          </h3>
-          <form onSubmit={scopedRegisterUser} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <CollapsibleSection
+            title={
+              isOwnerOrAdmin
+                ? lang === 'ar' ? 'إضافة مدير أو رئيس قسم أو رئيس مادة أو معلم أو ولي أمر' : 'Add Principal, Dept Head, Subject Head, Staff, or Parent'
+                : isHoD
+                  ? lang === 'ar' ? 'إضافة رئيس مادة أو عضو هيئة تدريس بالقسم' : 'Add Head of Subject or Department Staff'
+                  : lang === 'ar' ? 'إضافة معلم للمادة' : 'Add Subject Staff'
+            }
+            icon={<UserPlus className="h-4 w-4" />}
+            tone="indigo"
+            compact
+            defaultOpen={false}
+          >
+            <form onSubmit={scopedRegisterUser} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <select
               value={newRole}
               onChange={(e) => {
@@ -4862,13 +4912,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </div>
             )}
           </form>
-        </div>
+        </CollapsibleSection>
         )}
 
         {/* Departments & Subject Leadership */}
+        <CollapsibleSection
+          title={lang === 'ar' ? 'الأقسام ورؤساء الأقسام والمواد' : 'Departments & Subject Leadership'}
+          meta={`${visibleDepartments.length} ${lang === 'ar' ? 'أقسام' : 'depts'} · ${visibleSubjectCards.length} ${lang === 'ar' ? 'مواد' : 'subjects'}`}
+          icon={<Users className="h-4 w-4" />}
+          compact
+          defaultOpen={false}
+        >
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {(isOwnerOrAdmin || isHoD) && (
-            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5">
+            <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/40 p-4 sm:p-5 min-w-0 lg:col-span-5">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   {lang === 'ar' ? 'الأقسام ورؤساء الأقسام' : 'Departments & Heads of Department'}
@@ -5191,16 +5248,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
           </div>
         </div>
+        </CollapsibleSection>
 
         {/* Staff Directory Table */}
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 overflow-hidden">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-base font-bold text-slate-900">
-              {isOwnerOrAdmin
-                ? lang === 'ar' ? 'دليل الهيئة التدريسية وأولياء الأمور' : 'Staff & Parent Directory'
-                : lang === 'ar' ? 'دليل الفريق المُشرف عليه' : 'Supervised Team Directory'}
-            </h3>
-            {isOwnerOrAdmin && !readOnly && staffMembers.length > 0 && (
+        <CollapsibleSection
+          title={
+            isOwnerOrAdmin
+              ? lang === 'ar' ? 'دليل الهيئة التدريسية وأولياء الأمور' : 'Staff & Parent Directory'
+              : lang === 'ar' ? 'دليل الفريق المُشرف عليه' : 'Supervised Team Directory'
+          }
+          meta={String(staffList.length)}
+          icon={<Users className="h-4 w-4" />}
+          defaultOpen
+          headerActions={
+            isOwnerOrAdmin && !readOnly && staffMembers.length > 0 ? (
               <button
                 type="button"
                 onClick={() => {
@@ -5212,8 +5273,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 <QrCode className="h-3.5 w-3.5 text-amber-300" />
                 {lang === 'ar' ? 'بطاقات المعلمين PDF (QR)' : 'Teacher Cards PDF (QR)'}
               </button>
-            )}
-          </div>
+            ) : undefined
+          }
+          bodyClassName="min-w-0 overflow-hidden"
+        >
           <div className="overflow-x-auto">
             <table className="w-full min-w-[820px] border-collapse text-start text-sm">
               <thead>
@@ -5488,26 +5551,27 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </tbody>
             </table>
           </div>
-        </div>
+        </CollapsibleSection>
 
         {/* Owner Removed & Restricted Users Registry */}
         {isOwner && !readOnly && restrictedAccounts.length > 0 && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-4 sm:p-5 space-y-3 min-w-0">
-            <div className="flex items-center gap-2">
-              <Lock className="h-4 w-4 text-rose-700 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <h3 className="text-sm font-bold text-rose-950 break-words">
-                  {lang === 'ar'
-                    ? `المستخدمون المحذوفون والمقيدون (${restrictedAccounts.length})`
-                    : `Removed & Restricted Credentials (${restrictedAccounts.length})`}
-                </h3>
-                <p className="text-xs text-rose-800 break-words">
-                  {lang === 'ar'
-                    ? 'تم مسح بيانات الدخول السابقة ومنع أصحابها من تسجيل الدخول أو إعادة التسجيل حتى يعيد المالك تأسيس بيانات دخول جديدة لهم.'
-                    : 'Erased credentials are permanently invalidated and blocked from signing in or re-registering until the Platform Owner re-establishes new credentials.'}
-                </p>
-              </div>
-            </div>
+          <CollapsibleSection
+            title={
+              lang === 'ar'
+                ? 'المستخدمون المحذوفون والمقيدون'
+                : 'Removed & Restricted Credentials'
+            }
+            meta={String(restrictedAccounts.length)}
+            subtitle={
+              lang === 'ar'
+                ? 'بيانات الدخول الممسوحة والممنوعة حتى يعيد المالك تأسيس دخول جديد.'
+                : 'Erased credentials blocked from sign-in until re-established by the Owner.'
+            }
+            icon={<Lock className="h-4 w-4" />}
+            tone="rose"
+            compact
+            defaultOpen={false}
+          >
             <div className="overflow-x-auto rounded-lg border border-rose-200 bg-white">
               <table className="w-full min-w-[680px] text-start text-xs">
                 <thead className="bg-rose-50 text-rose-900 font-bold">
@@ -5571,7 +5635,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </tbody>
               </table>
             </div>
-          </div>
+          </CollapsibleSection>
         )}
 
         {/* Teacher Login Cards PDF Modal */}
@@ -5964,9 +6028,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         )}
 
         {/* Row 1: Subjects Manager + Divide Subject into Topics */}
+        <CollapsibleSection
+          title={lang === 'ar' ? 'إدارة المواد وتقسيم الدروس' : 'Manage Subjects & Divide Topics'}
+          meta={`${(isOwnerOrAdmin ? subjects : editableSubjects).length} ${lang === 'ar' ? 'مواد' : 'subjects'} · ${topics.length} ${lang === 'ar' ? 'دروس' : 'topics'}`}
+          subtitle={
+            lang === 'ar'
+              ? 'افتح هذا القسم لإضافة أو تعديل المواد الدراسية وتقسيمها إلى دروس.'
+              : 'Expand to add or edit subjects and organize their curriculum topics.'
+          }
+          icon={<BookOpen className="h-4 w-4" />}
+          tone="teal"
+          compact
+          defaultOpen={false}
+        >
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Subjects Panel */}
-          <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5">
+          <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/40 p-4 sm:p-5 min-w-0 lg:col-span-5">
             <div>
               <h3 className="text-base font-bold text-slate-900">
                 {isOwnerOrAdmin
@@ -6282,12 +6359,29 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
           </div>
         </div>
+        </CollapsibleSection>
 
-        {/* Row 2: Publish Visual Question (Single or Batch) + Bank */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {canAdd && qPublishMode === 'batch' && (
-            <div className="lg:col-span-12 min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+        {/* Row 2: Publish Visual Question (Single or Batch) */}
+        {canAdd && (
+          <CollapsibleSection
+            title={
+              lang === 'ar'
+                ? 'نشر سؤال جديد أو رفع دفعة أسئلة'
+                : 'Publish Question (Single or Batch Upload)'
+            }
+            subtitle={
+              lang === 'ar'
+                ? 'افتح هذا القسم لإنشاء سؤال فردي أو رفع عدة أسئلة بالصور دفعة واحدة.'
+                : 'Expand to publish a single question or batch-upload multiple question images.'
+            }
+            icon={<Plus className="h-4 w-4" />}
+            tone="indigo"
+            compact
+            defaultOpen={false}
+          >
+            {qPublishMode === 'batch' && (
+              <div className="min-w-0 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-slate-900 break-words">
                     {lang === 'ar'
@@ -6865,10 +6959,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
           )}
 
-          {canAdd && qPublishMode === 'single' && (
+          {qPublishMode === 'single' && (
           <form
             onSubmit={handlePublishQuestion}
-            className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5"
+            className="space-y-3 min-w-0"
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
@@ -7420,8 +7514,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </button>
           </form>
           )}
+          </CollapsibleSection>
+        )}
 
-          <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 space-y-4 ${!canAdd || qPublishMode === 'batch' ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="text-base font-bold text-slate-900 tabular-nums break-words">
@@ -8377,7 +8473,6 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
             )}
           </div>
-        </div>
 
         {/* Edit Published Question & Answers Modal */}
         {editingQuestion && !readOnly && (
@@ -9191,20 +9286,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: Classes & Register Student/Parent */}
+        {/* Left: Collapsible Setup & Enrollment Tools */}
         {canAdd && (
-        <div className="space-y-5 min-w-0 lg:col-span-4">
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                {lang === 'ar' ? 'تخصيص الصفوف والمراحل الدراسية' : 'Customize Year Groups'}
-              </h3>
-              <p className="text-xs text-slate-500 break-words">
-                {lang === 'ar'
-                  ? 'أعد تسمية أو أضف أسماء الصفوف المستخدمة في الفصول والطلاب والاختبارات والترتيب.'
-                  : 'Rename or add custom Year Group names used across classes, students, posts, quizzes, and leaderboards.'}
-              </p>
-            </div>
+        <div className="space-y-3.5 min-w-0 lg:col-span-4">
+          <CollapsibleSection
+            title={lang === 'ar' ? 'تخصيص الصفوف والمراحل الدراسية' : 'Customize Year Groups'}
+            meta={String(yearGroups.length)}
+            icon={<Settings className="h-4 w-4" />}
+            compact
+            defaultOpen={false}
+            bodyClassName="space-y-3"
+          >
+            <p className="text-xs text-slate-500 break-words">
+              {lang === 'ar'
+                ? 'أعد تسمية أو أضف أسماء الصفوف المستخدمة في الفصول والطلاب والاختبارات والترتيب.'
+                : 'Rename or add custom Year Group names used across classes, students, posts, quizzes, and leaderboards.'}
+            </p>
             <div className="flex gap-2">
               <input
                 type="text"
@@ -9307,12 +9404,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </div>
               ))}
             </div>
-          </div>
+          </CollapsibleSection>
 
-          <form onSubmit={handleCreateClass} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-            <h3 className="text-base font-bold text-slate-900">
-              {lang === 'ar' ? 'إنشاء وإدارة الفصول' : 'Create & Manage Classes'}
-            </h3>
+          <CollapsibleSection
+            title={lang === 'ar' ? 'إنشاء وإدارة الفصول' : 'Create & Manage Classes'}
+            meta={String(classes.length)}
+            icon={<Users className="h-4 w-4" />}
+            tone="teal"
+            compact
+            defaultOpen={false}
+          >
+          <form onSubmit={handleCreateClass} className="space-y-3">
             <input
               type="text"
               required
@@ -9510,21 +9612,23 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               })}
             </div>
           </form>
+          </CollapsibleSection>
 
           {/* Excel / PDF Student Bulk Import */}
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <CollapsibleSection
+            title={lang === 'ar' ? 'استيراد الطلاب من ملف إكسل أو PDF' : 'Import Students (Excel / PDF)'}
+            icon={<FileSpreadsheet className="h-4 w-4" />}
+            tone="emerald"
+            compact
+            defaultOpen={false}
+            bodyClassName="space-y-3"
+          >
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="flex-1 min-w-[min(100%,240px)]">
-                <div className="flex items-center gap-2 text-base font-bold text-slate-900">
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
-                  {lang === 'ar' ? 'استيراد الطلاب من ملف إكسل أو PDF' : 'Import Students from Excel or PDF'}
-                </div>
-                <p className="mt-0.5 text-xs text-slate-500 break-words">
-                  {lang === 'ar'
-                    ? 'ارفع ملف (.xlsx / .xls / .csv / .pdf) بأسماء الطلاب فقط أو مع بيانات الدخول، وسيتم إنشاء أسماء المستخدمين بصيغة Name.surname@schoolname.com تلقائياً.'
-                    : 'Upload a .xlsx, .xls, .csv, or .pdf roster with student names. Auto-generate creates Name.surname@schoolname.com logins & passwords automatically.'}
-                </p>
-              </div>
+              <p className="flex-1 min-w-[min(100%,180px)] text-xs text-slate-500 break-words">
+                {lang === 'ar'
+                  ? 'ارفع ملف (.xlsx / .xls / .csv / .pdf) بأسماء الطلاب وسيتم إنشاء أسماء المستخدمين بصيغة Name.surname@schoolname.com تلقائياً.'
+                  : 'Upload a .xlsx, .xls, .csv, or .pdf roster. Auto-generate creates Name.surname@schoolname.com logins & passwords.'}
+              </p>
               <button
                 type="button"
                 onClick={downloadStudentExcelTemplate}
@@ -9837,13 +9941,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </div>
               </div>
             )}
-          </div>
+          </CollapsibleSection>
 
-          <form onSubmit={handleRegisterUser} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-            <div className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <UserPlus className="h-4 w-4 text-blue-700 shrink-0" />
-              {lang === 'ar' ? 'تسجيل طالب أو ولي أمر أو معلم' : 'Register Student or Parent'}
-            </div>
+          <CollapsibleSection
+            title={lang === 'ar' ? 'تسجيل طالب أو ولي أمر أو معلم' : 'Register Student or Parent'}
+            icon={<UserPlus className="h-4 w-4" />}
+            tone="indigo"
+            compact
+            defaultOpen={false}
+          >
+          <form onSubmit={handleRegisterUser} className="space-y-3">
             <select
               value={effectiveClassroomRole}
               onChange={(e) => setNewRole(e.target.value as UserRole)}
@@ -10033,6 +10140,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 : lang === 'ar' ? 'إنشاء الحساب' : `Create ${effectiveClassroomRole}`}
             </button>
           </form>
+          </CollapsibleSection>
         </div>
         )}
 

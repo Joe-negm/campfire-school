@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { CollapsibleSection } from './CollapsibleSection';
 import {
   getAccessibleSubjectIds,
   getAccessibleTeacherIds,
@@ -204,6 +205,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
   // Add / Edit slot form state
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [manualFormOpen, setManualFormOpen] = useState(false);
+  useEffect(() => {
+    if (editingId) setManualFormOpen(true);
+  }, [editingId]);
   const [entryType, setEntryType] = useState<'lesson' | 'duty'>('lesson');
   const [recurrence, setRecurrence] = useState<'fixed' | 'one_time'>('fixed');
   const [oneTimeDate, setOneTimeDate] = useState<string>(new Date().toISOString().slice(0, 10));
@@ -1188,33 +1193,19 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
       {/* Owner & Admin: PDF / Excel Class Timetable Importer */}
       {canManageAll && canAdd && (
-        <form
-          onSubmit={handleParseScheduleFile}
-          className="rounded-2xl border border-teal-200 bg-gradient-to-br from-teal-50/70 via-white to-slate-50 p-5 space-y-4"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
-            <div className="flex items-start gap-2.5 flex-1 min-w-[min(100%,220px)]">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white">
-                <FileUp className="h-5 w-5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-base font-bold text-slate-900 break-words">
-                    {isAr ? 'توليد جدول الفصل من ملف PDF أو Excel' : 'Import & Generate Class Timetable (PDF or Excel)'}
-                  </h3>
-                  <span className="inline-flex items-center gap-1 rounded bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-800 shrink-0">
-                    <Sparkles className="h-3 w-3" />
-                    {isAr ? 'تحليل تلقائي' : 'Auto-Extract'}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-600 break-words">
-                  {isAr
-                    ? 'اختر الفصل وارفع ملف PDF أو Excel للجدول؛ ستقوم المنصة بقراءة الحصص وأسماء المواد والمعلمين وتوليد جدول الفصل للطلاب وأولياء الأمور وجدول كل معلم على حدة.'
-                    : 'Choose a class and upload its PDF or Excel (.xlsx/.xls/.csv) schedule. The platform extracts all periods, links subjects & teachers, shows the timetable to students and parents, and builds each teacher’s separate schedule across all their classes.'}
-                </p>
-              </div>
-            </div>
-
+        <CollapsibleSection
+          title={isAr ? 'توليد جدول الفصل من ملف PDF أو Excel' : 'Import & Generate Class Timetable (PDF or Excel)'}
+          meta={isAr ? 'تحليل تلقائي' : 'Auto-Extract'}
+          subtitle={
+            isAr
+              ? 'ارفع ملف PDF أو Excel لقراءة الحصص وبناء جدول الفصل وجدول كل معلم تلقائياً.'
+              : 'Upload a PDF or Excel (.xlsx/.xls/.csv) schedule to auto-build class & teacher timetables.'
+          }
+          icon={<FileUp className="h-4 w-4" />}
+          tone="teal"
+          compact
+          defaultOpen={false}
+          headerActions={
             <button
               type="button"
               onClick={downloadExcelScheduleTemplate}
@@ -1223,9 +1214,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
               {isAr ? 'تحميل نموذج Excel' : 'Excel Template'}
             </button>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-12 items-end">
+          }
+        >
+          <form onSubmit={handleParseScheduleFile} className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-12 items-end">
             <div className="md:col-span-4">
               <label className="mb-1 block text-xs font-semibold text-slate-700">
                 {isAr ? 'الفصل الدراسي المستهدف' : 'Target Class'}
@@ -1276,8 +1268,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     : 'Extract & Generate'}
               </button>
             </div>
-          </div>
-        </form>
+            </div>
+          </form>
+        </CollapsibleSection>
       )}
 
       {isTeacher && availableSubjects.length === 0 && (
@@ -1291,21 +1284,20 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
       {/* Manual Add / Edit Slot Form */}
       {isStaff && (editingId ? !readOnly : canAdd) && (
-        <form
-          onSubmit={handleSubmitSlot}
-          className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4"
+        <CollapsibleSection
+          title={
+            editingId
+              ? isAr ? 'تعديل حصة الجدول' : 'Edit Schedule Item'
+              : isAr ? 'إضافة حصة أو مناوبة يدوياً' : 'Add Lesson or Duty Manually'
+          }
+          icon={<Calendar className="h-4 w-4" />}
+          tone={editingId ? 'amber' : 'indigo'}
+          compact
+          open={manualFormOpen}
+          onOpenChange={setManualFormOpen}
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Calendar className="h-4 w-4 text-teal-600" />
-              <h3 className="text-base font-bold text-slate-900">
-                {editingId
-                  ? isAr ? 'تعديل حصة الجدول' : 'Edit Schedule Item'
-                  : isAr ? 'إضافة حصة أو مناوبة يدوياً' : 'Add Lesson or Duty Manually'}
-              </h3>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
+          <form onSubmit={handleSubmitSlot} className="space-y-4">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
                 <button
                   type="button"
@@ -1357,8 +1349,6 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 </button>
               </div>
             </div>
-          </div>
-
           {entryType === 'duty' && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
               {isAr
@@ -1549,6 +1539,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </button>
           </div>
         </form>
+        </CollapsibleSection>
       )}
 
       {/* Main Timetable Display */}
