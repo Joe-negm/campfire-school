@@ -141,7 +141,7 @@ export function HomeworkView({
       }
       setError(null);
     } catch (err: any) {
-      setError(err.message || 'Could not load homework.');
+      setError(err.message || (lang === 'ar' ? 'تعذر تحميل الواجبات.' : 'Could not load homework.'));
     } finally {
       if (!silent) setLoading(false);
     }
@@ -220,7 +220,7 @@ export function HomeworkView({
   const handleCreateHomework = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      setError('Homework title is required.');
+      setError(lang === 'ar' ? 'عنوان الواجب مطلوب.' : 'Homework title is required.');
       return;
     }
     setCreating(true);
@@ -248,9 +248,13 @@ export function HomeworkView({
       setShowCreateForm(false);
       await fetchHomework(true);
       setSelectedHwId(res.assignment.id);
-      setNotice(`Homework "${res.assignment.title}" created. Check students below.`);
+      setNotice(
+        lang === 'ar'
+          ? `تم إنشاء الواجب «${res.assignment.title}». يمكنك مراجعة الطلاب أدناه.`
+          : `Homework "${res.assignment.title}" created. Check students below.`,
+      );
     } catch (err: any) {
-      setError(err.message || 'Could not create homework.');
+      setError(err.message || (lang === 'ar' ? 'تعذر إنشاء الواجب.' : 'Could not create homework.'));
     } finally {
       setCreating(false);
     }
@@ -262,9 +266,9 @@ export function HomeworkView({
     try {
       await apiRequest(`/api/homework/${hw.id}`, { method: 'DELETE' });
       await fetchHomework(true);
-      setNotice(`Removed "${hw.title}".`);
+      setNotice(lang === 'ar' ? `تم حذف «${hw.title}».` : `Removed "${hw.title}".`);
     } catch (err: any) {
-      setError(err.message || 'Could not delete homework.');
+      setError(err.message || (lang === 'ar' ? 'تعذر حذف الواجب.' : 'Could not delete homework.'));
     }
   };
 
@@ -272,15 +276,27 @@ export function HomeworkView({
     const parts: string[] = [];
     if (res.auto_messages_sent?.length > 0) {
       const sentSummary = res.auto_messages_sent
-        .map((m) => `${m.parent_name} (${m.student_name}: Pages ${m.pages})`)
+        .map((m) =>
+          lang === 'ar'
+            ? `${m.parent_name} (${m.student_name}: الصفحات ${m.pages})`
+            : `${m.parent_name} (${m.student_name}: Pages ${m.pages})`,
+        )
         .join(', ');
-      parts.push(`Automatic message sent to parent(s): ${sentSummary}.`);
+      parts.push(
+        lang === 'ar'
+          ? `تم إرسال رسالة تلقائية لأولياء الأمور: ${sentSummary}.`
+          : `Automatic message sent to parent(s): ${sentSummary}.`,
+      );
     } else {
-      parts.push('Homework status saved.');
+      parts.push(lang === 'ar' ? 'تم حفظ حالة الواجب.' : 'Homework status saved.');
     }
     if (res.skipped_no_parent?.length > 0) {
       const names = res.skipped_no_parent.map((s) => s.student_name).join(', ');
-      parts.push(`No linked parent account found for: ${names}.`);
+      parts.push(
+        lang === 'ar'
+          ? `لا يوجد حساب ولي أمر مرتبط للطلاب: ${names}.`
+          : `No linked parent account found for: ${names}.`,
+      );
     }
     return parts.join(' ');
   };
@@ -330,7 +346,7 @@ export function HomeworkView({
       await fetchHomework(true);
       setNotice(formatSaveNotice(res));
     } catch (err: any) {
-      setError(err.message || 'Could not save homework status.');
+      setError(err.message || (lang === 'ar' ? 'تعذر حفظ حالة الواجب.' : 'Could not save homework status.'));
     } finally {
       setSavingStudentId(null);
     }
@@ -387,7 +403,7 @@ export function HomeworkView({
       await fetchHomework(true);
       setNotice(formatSaveNotice(res));
     } catch (err: any) {
-      setError(err.message || 'Could not save homework checklist.');
+      setError(err.message || (lang === 'ar' ? 'تعذر حفظ قائمة مراجعة الواجب.' : 'Could not save homework checklist.'));
     } finally {
       setSavingAll(false);
     }
@@ -728,13 +744,17 @@ export function HomeworkView({
 
       {loading ? (
         <div className="p-8 bg-white border border-slate-200 rounded-2xl text-center text-sm text-slate-500">
-          Loading homework assignments...
+          {lang === 'ar' ? 'جاري تحميل الواجبات المنزلية…' : 'Loading homework assignments...'}
         </div>
       ) : assignments.length === 0 ? (
         <div className="p-8 bg-white border border-slate-200 rounded-2xl text-center space-y-2">
-          <p className="text-sm font-semibold text-slate-700">No homework assignments yet</p>
+          <p className="text-sm font-semibold text-slate-700">
+            {lang === 'ar' ? 'لا توجد واجبات منزلية بعد' : 'No homework assignments yet'}
+          </p>
           <p className="text-xs text-slate-500">
-            Click &quot;New Homework&quot; to add an assignment and check off student completion.
+            {lang === 'ar'
+              ? 'انقر على "واجب جديد" لإضافة واجب ومتابعة إنجاز الطلاب.'
+              : 'Click "New Homework" to add an assignment and check off student completion.'}
           </p>
         </div>
       ) : (
@@ -742,7 +762,7 @@ export function HomeworkView({
           {/* Homework Selector List */}
           <div className="lg:col-span-4 space-y-2.5">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 px-1">
-              Assignments ({assignments.length})
+              {lang === 'ar' ? `الواجبات (${assignments.length})` : `Assignments (${assignments.length})`}
             </h3>
             {assignments.map((hw) => {
               const active = hw.id === selectedHwId;
@@ -766,9 +786,9 @@ export function HomeworkView({
                 >
                   <div className="flex items-start justify-between gap-2 min-w-0">
                     <div className="min-w-0 flex-1">
-                      <p className="font-bold text-sm text-slate-900 truncate">{hw.title}</p>
+                      <p dir="auto" className="font-bold text-sm text-slate-900 truncate">{hw.title}</p>
                       <p className="text-xs text-slate-500 mt-0.5 break-words">
-                        {hw.class_name} • Due {hw.due_date}
+                        {hw.class_name} • {lang === 'ar' ? `التسليم ${hw.due_date}` : `Due ${hw.due_date}`}
                       </p>
                       <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                         {hw.subject_name && (
@@ -778,7 +798,7 @@ export function HomeworkView({
                         )}
                         {hw.assigned_pages && (
                           <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 text-[11px] font-semibold break-words max-w-full">
-                            Pages: {hw.assigned_pages}
+                            {lang === 'ar' ? `الصفحات: ${hw.assigned_pages}` : `Pages: ${hw.assigned_pages}`}
                           </span>
                         )}
                       </div>
@@ -790,7 +810,7 @@ export function HomeworkView({
                           e.stopPropagation();
                           void handleDeleteHomework(hw);
                         }}
-                        title="Delete homework"
+                        title={lang === 'ar' ? 'حذف الواجب' : 'Delete homework'}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 shrink-0"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -808,16 +828,18 @@ export function HomeworkView({
               <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden min-w-0">
                 <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 min-w-0">
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-lg font-bold text-slate-900 break-words">{selectedHw.title}</h3>
+                    <h3 dir="auto" className="text-lg font-bold text-slate-900 break-words">{selectedHw.title}</h3>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-0.5">
                       <span className="break-words">{selectedHw.class_name}</span>
                       {selectedHw.assigned_pages && (
-                        <span className="break-words">• Pages: {selectedHw.assigned_pages}</span>
+                        <span className="break-words">
+                          • {lang === 'ar' ? `الصفحات: ${selectedHw.assigned_pages}` : `Pages: ${selectedHw.assigned_pages}`}
+                        </span>
                       )}
-                      <span>• Due {selectedHw.due_date}</span>
+                      <span>• {lang === 'ar' ? `التسليم ${selectedHw.due_date}` : `Due ${selectedHw.due_date}`}</span>
                     </div>
                     {selectedHw.description && (
-                      <p className="text-xs text-slate-600 mt-1 break-words">{selectedHw.description}</p>
+                      <p dir="auto" className="text-xs text-slate-600 mt-1 break-words">{selectedHw.description}</p>
                     )}
                   </div>
 

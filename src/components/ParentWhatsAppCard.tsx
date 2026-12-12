@@ -305,7 +305,7 @@ export const ParentWhatsAppCard: React.FC<ParentWhatsAppCardProps> = ({
             <label htmlFor="parent-whatsapp-phone" className="mb-1 block text-xs font-bold text-slate-700">
               {isAr ? 'رقم الواتساب (بالصيغة الدولية مع رمز الدولة)' : 'WhatsApp Number (International E.164 format)'}
             </label>
-            <div className="relative">
+            <div dir="ltr" className="relative">
               <Phone className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
                 id="parent-whatsapp-phone"
@@ -436,7 +436,7 @@ export const ParentWhatsAppCard: React.FC<ParentWhatsAppCardProps> = ({
                 : 'Link your WhatsApp number above to start receiving automatic alerts for your linked children.'}
           </div>
         ) : (
-          <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+          <div className="max-h-72 space-y-2 overflow-y-auto pe-1">
             {notifications.map((n) => {
               const waLink = buildSafeWhatsAppUrl(n.phone, `${n.title}\n${n.message}`);
               return (

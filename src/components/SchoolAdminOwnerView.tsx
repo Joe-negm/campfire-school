@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  AlertTriangle,
   BookOpen,
   Building2,
   Check,
+  CheckCircle2,
+  Clock,
   Compass,
   Copy,
   Download,
@@ -14,11 +17,13 @@ import {
   Headphones,
   Image as ImageIcon,
   KeyRound,
+  Lock,
   MessageCircle,
   Palette,
   Pencil,
   Plus,
   QrCode,
+  RefreshCw,
   Ruler,
   Search,
   Send,
@@ -27,6 +32,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  UserCheck,
   UserPlus,
   Users,
   X,
@@ -66,11 +72,14 @@ import type {
   Department,
   MatchPair,
   MathQuestion,
+  OwnerAuditAlert,
   OwnerWhatsAppConfigOverview,
   PublicWhatsAppGatewayConfig,
   QuestionAssignment,
+  RestrictedAccountSummary,
   School,
   SchoolClass,
+  SchoolCreationRequest,
   Subject,
   Topic,
   UserProfile,
@@ -111,6 +120,17 @@ interface SchoolAdminOwnerViewProps {
   topics: Topic[];
   questions: MathQuestion[];
   questionAssignments?: QuestionAssignment[];
+  schoolRequests?: SchoolCreationRequest[];
+  ownerAuditAlerts?: OwnerAuditAlert[];
+  restrictedAccounts?: RestrictedAccountSummary[];
+  demoSchoolPresent?: boolean;
+  demoCredentials?: {
+    password: string;
+    admin: string;
+    teachers: string[];
+    students: string[];
+    parents: string[];
+  } | null;
   readOnly?: boolean;
   addOnly?: boolean;
   activeOwnerSchool?: School | null;
@@ -136,6 +156,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   topics,
   questions,
   questionAssignments = [],
+  schoolRequests = [],
+  ownerAuditAlerts = [],
+  restrictedAccounts = [],
+  demoSchoolPresent = false,
+  demoCredentials = null,
   readOnly = false,
   addOnly = false,
   activeOwnerSchool = null,
@@ -302,6 +327,52 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     }
   }, [resolvedScopedSchool?.id]);
   const [cardsPdfResetMissingPasswords, setCardsPdfResetMissingPasswords] = useState(false);
+
+  // Owner Demo School, School Requests, Audit, Restrictions, and Teacher Bulk Import / Cards
+  const [generatingDemo, setGeneratingDemo] = useState(false);
+  const [removingDemo, setRemovingDemo] = useState(false);
+  const [showDemoCreds, setShowDemoCreds] = useState(false);
+  const [reviewingRequestId, setReviewingRequestId] = useState<string | null>(null);
+  const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
+
+  const [reestablishTarget, setReestablishTarget] = useState<RestrictedAccountSummary | null>(null);
+  const [reestablishUsername, setReestablishUsername] = useState('');
+  const [reestablishEmail, setReestablishEmail] = useState('');
+  const [reestablishPassword, setReestablishPassword] = useState('');
+  const [reestablishSchoolId, setReestablishSchoolId] = useState('');
+  const [savingReestablish, setSavingReestablish] = useState(false);
+
+  const [teacherImportRows, setTeacherImportRows] = useState<
+    Array<{
+      localId: string;
+      full_name: string;
+      email: string;
+      password: string;
+      staff_title: string;
+      subject_names: string;
+    }>
+  >([]);
+  const [teacherImportFileName, setTeacherImportFileName] = useState('');
+  const [teacherImportError, setTeacherImportError] = useState('');
+  const [teacherAutoGenerateCreds, setTeacherAutoGenerateCreds] = useState(true);
+  const [teacherImportDefaultDeptId, setTeacherImportDefaultDeptId] = useState('');
+  const [importingTeachers, setImportingTeachers] = useState(false);
+  const [teacherGeneratedCreds, setTeacherGeneratedCreds] = useState<
+    Array<{
+      user_id: string;
+      full_name: string;
+      email: string;
+      username: string;
+      password: string;
+      staff_title: string;
+      subject_names: string;
+    }>
+  >([]);
+  const [copiedTeacherCreds, setCopiedTeacherCreds] = useState(false);
+  const [sessionTeacherPasswords, setSessionTeacherPasswords] = useState<Record<string, string>>({});
+  const [teacherCardsModalOpen, setTeacherCardsModalOpen] = useState(false);
+  const [teacherCardsResetMissingPasswords, setTeacherCardsResetMissingPasswords] = useState(false);
+  const [generatingTeacherCardsPdf, setGeneratingTeacherCardsPdf] = useState(false);
 
   // Set / Update student username & password modal state
   const [credStudent, setCredStudent] = useState<UserProfile | null>(null);
@@ -475,16 +546,142 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const handleCreateSchool = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiRequest('/api/schools', {
-        method: 'POST',
-        body: JSON.stringify({ name: schoolName, district: schoolDistrict }),
-      });
+      const res = await apiRequest<{ school?: School; pending_approval?: boolean; message?: string }>(
+        '/api/schools',
+        {
+          method: 'POST',
+          body: JSON.stringify({ name: schoolName, district: schoolDistrict }),
+        },
+      );
       setSchoolName('');
       setSchoolDistrict('');
-      onNotify('School created!', 'success');
+      if (res?.pending_approval) {
+        onNotify(
+          lang === 'ar'
+            ? 'تم إرسال طلب إنشاء المدرسة إلى مالك المنصة للموافقة عليه أولاً.'
+            : 'School creation request sent to the Platform Owner for approval.',
+          'info',
+        );
+      } else {
+        onNotify(lang === 'ar' ? 'تم إنشاء المدرسة بنجاح!' : 'School created!', 'success');
+      }
       await onRefresh();
     } catch (err: any) {
       onNotify(err.message, 'error');
+    }
+  };
+
+  const handleGenerateDemoSchool = async () => {
+    if (!isOwner || readOnly) return;
+    setGeneratingDemo(true);
+    try {
+      const res = await apiRequest<{
+        stats?: { subjects: number; questions: number };
+      }>('/api/owner/demo-school/generate', { method: 'POST' });
+      onNotify(
+        lang === 'ar'
+          ? `تم تجهيز المدرسة التجريبية (${res?.stats?.subjects || 9} مواد و${res?.stats?.questions || 27} سؤالاً) دون المساس بأي بيانات حالية.`
+          : `Demo school ready (${res?.stats?.subjects || 9} subjects, ${res?.stats?.questions || 27} questions) without affecting existing data.`,
+        'success',
+      );
+      setShowDemoCreds(true);
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not generate demo school.', 'error');
+    } finally {
+      setGeneratingDemo(false);
+    }
+  };
+
+  const handleRemoveDemoSchool = async () => {
+    if (!isOwner || readOnly) return;
+    setRemovingDemo(true);
+    try {
+      await apiRequest('/api/owner/demo-school', { method: 'DELETE' });
+      setShowDemoCreds(false);
+      onNotify(
+        lang === 'ar' ? 'تمت إزالة المدرسة التجريبية فقط.' : 'Demo school removed without affecting live data.',
+        'info',
+      );
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not remove demo school.', 'error');
+    } finally {
+      setRemovingDemo(false);
+    }
+  };
+
+  const handleApproveSchoolRequest = async (reqId: string) => {
+    if (!isOwner || readOnly) return;
+    setReviewingRequestId(reqId);
+    try {
+      await apiRequest(`/api/owner/school-requests/${reqId}/approve`, { method: 'POST' });
+      onNotify(
+        lang === 'ar' ? 'تمت الموافقة وإنشاء المدرسة.' : 'School request approved and created.',
+        'success',
+      );
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not approve school request.', 'error');
+    } finally {
+      setReviewingRequestId(null);
+    }
+  };
+
+  const handleRejectSchoolRequest = async (reqId: string) => {
+    if (!isOwner || readOnly) return;
+    setReviewingRequestId(reqId);
+    try {
+      await apiRequest(`/api/owner/school-requests/${reqId}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: rejectReasons[reqId] || '' }),
+      });
+      onNotify(lang === 'ar' ? 'تم رفض طلب إنشاء المدرسة.' : 'School request rejected.', 'info');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not reject school request.', 'error');
+    } finally {
+      setReviewingRequestId(null);
+    }
+  };
+
+  const openReestablishModal = (rec: RestrictedAccountSummary) => {
+    setReestablishTarget(rec);
+    setReestablishUsername(suggestUsernameFromName(rec.full_name, rec.school_name));
+    setReestablishEmail(
+      rec.role === 'student' ? '' : suggestUsernameFromName(rec.full_name, rec.school_name),
+    );
+    setReestablishPassword('');
+    setReestablishSchoolId(rec.school_id || '');
+  };
+
+  const handleReestablishRestrictedUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reestablishTarget) return;
+    setSavingReestablish(true);
+    try {
+      await apiRequest(`/api/owner/restricted-users/${reestablishTarget.id}/reestablish`, {
+        method: 'POST',
+        body: JSON.stringify({
+          username: reestablishTarget.role === 'student' ? reestablishUsername.trim() : undefined,
+          email: reestablishTarget.role !== 'student' ? reestablishEmail.trim() : undefined,
+          password: reestablishPassword,
+          school_id: reestablishSchoolId || undefined,
+        }),
+      });
+      onNotify(
+        lang === 'ar'
+          ? `تمت إعادة تفعيل بيانات دخول ${reestablishTarget.full_name} بنجاح.`
+          : `Re-established credentials for ${reestablishTarget.full_name}.`,
+        'success',
+      );
+      setReestablishTarget(null);
+      setReestablishPassword('');
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not re-establish credentials.', 'error');
+    } finally {
+      setSavingReestablish(false);
     }
   };
 
@@ -905,6 +1102,52 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     if (!file) return;
     setExcelParseError('');
     try {
+      if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
+        const form = new FormData();
+        form.append('file', file);
+        form.append('role', 'student');
+        const parsedRes = await apiRequest<{
+          rows: Array<{
+            full_name: string;
+            username?: string;
+            password?: string;
+            class_name?: string;
+            year_group?: string;
+          }>;
+        }>('/api/users/parse-roster-file', { method: 'POST', body: form });
+        const parsed = (parsedRes.rows || []).map((row, idx) => {
+          const matchedClass = row.class_name
+            ? classes.find((c) => c.name.trim().toLowerCase() === row.class_name!.trim().toLowerCase())
+            : undefined;
+          return {
+            localId: `pdf-stu-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+            full_name: row.full_name,
+            class_id: matchedClass?.id || '',
+            class_name: matchedClass ? '' : row.class_name || '',
+            year_group: row.year_group || '',
+            username: (row.username || '').toLowerCase().replace(/[^a-z0-9_.@-]/g, ''),
+            password: row.password || '',
+          };
+        });
+        if (parsed.length === 0) {
+          setExcelParseError(
+            lang === 'ar'
+              ? 'لم يتم العثور على أسماء طلاب داخل ملف PDF.'
+              : 'Could not extract student names from this PDF file.',
+          );
+          return;
+        }
+        setExcelRows(parsed);
+        setExcelFileName(file.name);
+        onNotify(
+          lang === 'ar'
+            ? `تم استخراج ${parsed.length} طالب من ملف PDF (${file.name}).`
+            : `Loaded ${parsed.length} student(s) from PDF (${file.name}).`,
+          'info',
+        );
+        return;
+      }
+
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf, { type: 'array' });
       const firstSheetName = wb.SheetNames[0];
@@ -994,7 +1237,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           'اسمالدخول',
         ])
           .toLowerCase()
-          .replace(/[^a-z0-9_.]/g, '');
+          .replace(/[^a-z0-9_.@-]/g, '');
         const password = pickField(rec, [
           'password',
           'pass',
@@ -1028,7 +1271,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       setExcelFileName(file.name);
       onNotify(`Loaded ${parsed.length} student row(s) from ${file.name}.`, 'info');
     } catch {
-      setExcelParseError('Could not read this file. Upload a valid .xlsx, .xls, or .csv spreadsheet.');
+      setExcelParseError('Could not read this file. Upload a valid .xlsx, .xls, .csv, or .pdf roster file.');
     }
   };
 
@@ -1219,16 +1462,211 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     }
   };
 
-  const suggestUsernameFromName = (fullName: string): string => {
-    const base = fullName
+  const downloadTeacherExcelTemplate = () => {
+    const sampleRows = [
+      {
+        'Full Name': 'Laila Farouk',
+        Title: 'Subject Teacher',
+        Subjects: 'English, Arabic',
+        Email: '',
+        Password: '',
+      },
+      {
+        'Full Name': 'Karim Mansour',
+        Title: 'Head of Subject',
+        Subjects: 'Mathematics',
+        Email: 'karim.mansour@schoolname.com',
+        Password: 'Password123',
+      },
+    ];
+    const ws = XLSX.utils.json_to_sheet(sampleRows);
+    ws['!cols'] = [{ wch: 24 }, { wch: 20 }, { wch: 24 }, { wch: 28 }, { wch: 16 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Teachers');
+    XLSX.writeFile(wb, 'teachers-import-template.xlsx');
+  };
+
+  const handleTeacherFileChange = async (file: File | null) => {
+    if (!file) return;
+    setTeacherImportError('');
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('role', 'teacher');
+      const parsedRes = await apiRequest<{
+        rows: Array<{
+          full_name: string;
+          email?: string;
+          username?: string;
+          password?: string;
+          staff_title?: string;
+          subject_names?: string;
+        }>;
+      }>('/api/users/parse-roster-file', { method: 'POST', body: form });
+
+      const rows = (parsedRes.rows || []).map((r, idx) => ({
+        localId: `tch-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+        full_name: r.full_name,
+        email: r.email || r.username || '',
+        password: r.password || '',
+        staff_title: r.staff_title || 'Subject Teacher',
+        subject_names: r.subject_names || '',
+      }));
+
+      if (rows.length === 0) {
+        setTeacherImportError(
+          lang === 'ar'
+            ? 'تعذر العثور على أسماء معلمين داخل الملف. استخدم ملف إكسل أو PDF يحتوي على أسماء المعلمين.'
+            : 'Could not extract any teacher names from this file.',
+        );
+        return;
+      }
+
+      setTeacherImportRows(rows);
+      setTeacherImportFileName(file.name);
+      onNotify(
+        lang === 'ar'
+          ? `تمت قراءة ${rows.length} معلم من ${file.name}.`
+          : `Loaded ${rows.length} teacher row(s) from ${file.name}.`,
+        'info',
+      );
+    } catch (err: any) {
+      setTeacherImportError(
+        err?.message ||
+          (lang === 'ar' ? 'تعذر قراءة ملف المعلمين.' : 'Could not parse this teacher roster file.'),
+      );
+    }
+  };
+
+  const handleImportBulkTeachers = async () => {
+    if (teacherImportRows.length === 0) return;
+    setImportingTeachers(true);
+    try {
+      const res = await apiRequest<{
+        created_count: number;
+        users: UserProfile[];
+        generated_credentials?: Array<{
+          user_id: string;
+          full_name: string;
+          email: string;
+          username: string;
+          password: string;
+          staff_title: string;
+          subject_names: string;
+        }>;
+      }>('/api/users/bulk-teachers', {
+        method: 'POST',
+        body: JSON.stringify({
+          default_school_id: newSchoolId || resolvedScopedSchool?.id || currentUser.school_id || null,
+          default_department_id: teacherImportDefaultDeptId || null,
+          auto_generate_credentials: teacherAutoGenerateCreds,
+          teachers: teacherImportRows.map((r) => ({
+            full_name: r.full_name.trim(),
+            email: r.email.trim() || undefined,
+            password: r.password || undefined,
+            staff_title: r.staff_title.trim() || 'Subject Teacher',
+            subject_names: r.subject_names.trim() || undefined,
+          })),
+        }),
+      });
+      const generated = res.generated_credentials || [];
+      const pwMap: Record<string, string> = {};
+      generated.forEach((g) => {
+        if (g.user_id && g.password) pwMap[g.user_id] = g.password;
+      });
+      if (Object.keys(pwMap).length > 0) {
+        setSessionTeacherPasswords((prev) => ({ ...prev, ...pwMap }));
+      }
+      setTeacherImportRows([]);
+      setTeacherImportFileName('');
+      setTeacherImportError('');
+      setTeacherGeneratedCreds(generated);
+      setCopiedTeacherCreds(false);
+      onNotify(
+        lang === 'ar'
+          ? `تم استيراد ${res.created_count} معلم وإنشاء بيانات الدخول بنجاح! يمكنك تنزيل البطاقات PDF الآن.`
+          : `Imported ${res.created_count} teacher(s) with school email logins! Download PDF cards below.`,
+        'success',
+      );
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err?.message || 'Could not import teachers.', 'error');
+    } finally {
+      setImportingTeachers(false);
+    }
+  };
+
+  const handleDownloadGeneratedTeacherCardsPdf = async () => {
+    if (teacherGeneratedCreds.length === 0) return;
+    setGeneratingTeacherCardsPdf(true);
+    try {
+      const { schoolName: cardSchoolName, schoolLogoUrl } = getCardsBranding();
+      const platformUrl =
+        (cardsPdfPlatformUrl || (typeof window !== 'undefined' ? window.location.origin : '')).trim() ||
+        'https://campfire.education';
+      await generateStudentCardsPdf({
+        cardRole: 'teacher',
+        cards: teacherGeneratedCreds.map((c) => ({
+          full_name: c.full_name,
+          role: 'teacher',
+          staff_title: c.staff_title,
+          subjects_label: c.subject_names,
+          username: c.email || c.username,
+          password: c.password,
+        })),
+        platformUrl,
+        schoolName: cardSchoolName,
+        schoolLogoUrl,
+        lang,
+        filename: `teacher-login-cards-${new Date().toISOString().slice(0, 10)}.pdf`,
+      });
+      onNotify(
+        lang === 'ar'
+          ? `تم إنشاء ملف PDF لبطاقات ${teacherGeneratedCreds.length} معلم.`
+          : `Downloaded PDF login cards for ${teacherGeneratedCreds.length} teacher(s).`,
+        'success',
+      );
+    } catch (err: any) {
+      onNotify(err?.message || 'Could not generate teacher cards PDF.', 'error');
+    } finally {
+      setGeneratingTeacherCardsPdf(false);
+    }
+  };
+
+  const downloadGeneratedTeacherCredentialsExcel = () => {
+    if (teacherGeneratedCreds.length === 0) return;
+    const rows = teacherGeneratedCreds.map((c) => ({
+      'Full Name': c.full_name,
+      Title: c.staff_title || '',
+      Subjects: c.subject_names || '',
+      'Email / Username': c.email || c.username,
+      Password: c.password,
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [{ wch: 24 }, { wch: 20 }, { wch: 24 }, { wch: 30 }, { wch: 16 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Teacher Logins');
+    XLSX.writeFile(wb, 'teacher-generated-logins.xlsx');
+  };
+
+  const suggestUsernameFromName = (fullName: string, overrideSchoolName?: string | null): string => {
+    const parts = fullName
       .trim()
       .toLowerCase()
-      .replace(/[^a-z0-9\s.]/g, '')
-      .replace(/\s+/g, '.')
-      .replace(/\.+/g, '.')
-      .replace(/^\.|\.$/g, '');
-    if (base.length >= 3) return base.slice(0, 24);
-    return `student.${Math.floor(100 + Math.random() * 900)}`;
+      .replace(/[^a-z0-9\s.-]/g, '')
+      .split(/[\s.]+/)
+      .filter(Boolean);
+    const local =
+      parts.length >= 2
+        ? `${parts[0]}.${parts[parts.length - 1]}`
+        : parts[0] || `student.${Math.floor(100 + Math.random() * 900)}`;
+    const schoolRaw = overrideSchoolName || getCardsBranding().schoolName || 'campfire';
+    const domain =
+      schoolRaw
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '')
+        .slice(0, 32) || 'campfire';
+    return `${local}@${domain}.com`;
   };
 
   const openCredentialsModal = (student: UserProfile) => {
@@ -1242,9 +1680,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     e.preventDefault();
     if (!credStudent) return;
     const isPending = Boolean(credStudent.credentials_pending || !credStudent.username);
-    const cleanUsername = credUsername.trim().toLowerCase().replace(/[^a-z0-9_.]/g, '');
+    const cleanUsername = credUsername.trim().toLowerCase().replace(/[^a-z0-9_.@-]/g, '');
     if (cleanUsername.length < 3) {
-      onNotify('Username must be at least 3 characters (letters, numbers, . or _).', 'error');
+      onNotify('Username must be at least 3 characters (letters, numbers, ., _, @ or -).', 'error');
       return;
     }
     if (isPending && credPassword.length < 6) {
@@ -2309,12 +2747,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   };
 
   if (tab === 'schools') {
+    const pendingSchoolRequests = schoolRequests.filter((r) => r.status === 'pending');
     return (
       <div className="space-y-6">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900">School Management</h2>
-          <p className="mt-0.5 text-sm text-slate-600">
-            Add partner schools and monitor teacher and student counts across the platform.
+          <h2 className="text-2xl font-bold text-slate-900">
+            {lang === 'ar' ? 'إدارة المدارس والمراقبة' : 'School Management & Oversight'}
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-600 break-words">
+            {lang === 'ar'
+              ? 'أضف المدارس أو راجع طلبات إنشائها، وشغّل المدرسة التجريبية المعزولة، وتابع نشاط الإضافة عبر المنصة.'
+              : 'Add or approve schools, launch an isolated demo school with all 9 subjects, and track who adds schools and teachers.'}
           </p>
         </div>
 
@@ -2322,27 +2765,285 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           <form onSubmit={handleCreateSchool} className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 sm:grid-cols-12">
             <input
               type="text"
+              dir="auto"
               required
-              placeholder="School Name"
+              placeholder={lang === 'ar' ? 'اسم المدرسة' : 'School Name'}
               value={schoolName}
               onChange={(e) => setSchoolName(e.target.value)}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-5"
             />
             <input
               type="text"
-              placeholder="District / Campus (optional)"
+              dir="auto"
+              placeholder={lang === 'ar' ? 'الإدارة / الفرع (اختياري)' : 'District / Campus (optional)'}
               value={schoolDistrict}
               onChange={(e) => setSchoolDistrict(e.target.value)}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-4"
             />
             <button
               type="submit"
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 sm:col-span-3"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 sm:col-span-3 cursor-pointer"
             >
-              <Building2 className="h-4 w-4" />
-              Add School
+              <Building2 className="h-4 w-4 shrink-0" />
+              {isOwner
+                ? lang === 'ar' ? 'إضافة مدرسة' : 'Add School'
+                : lang === 'ar' ? 'طلب موافقة إنشاء مدرسة' : 'Request School Approval'}
             </button>
+            {!isOwner && (
+              <p className="sm:col-span-12 text-xs font-medium text-amber-700 break-words">
+                {lang === 'ar'
+                  ? 'لأمان المنصة: يُرسل طلب إنشاء أي مدرسة جديدة إلى مالك المنصة أولاً ولا تُنشأ المدرسة إلا بعد موافقته.'
+                  : 'Security gate: new schools are sent to the Platform Owner for approval and are not created until approved.'}
+              </p>
+            )}
           </form>
+        )}
+
+        {/* Owner Isolated Demo School Generator (9 Subjects, Zero Live Impact) */}
+        {isOwner && !readOnly && (
+          <div className="rounded-xl border border-indigo-200 bg-gradient-to-br from-indigo-50/80 via-white to-sky-50/60 p-4 sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3 min-w-0 flex-1">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white">
+                  <Sparkles className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-slate-900 break-words">
+                      {lang === 'ar'
+                        ? 'المدرسة التجريبية الشاملة (Campfire Demo Academy)'
+                        : 'Isolated Demo School (Campfire Demo Academy)'}
+                    </h3>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                        demoSchoolPresent
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {demoSchoolPresent
+                        ? lang === 'ar' ? 'مُنشأة وجاهزة' : 'Active & Isolated'
+                        : lang === 'ar' ? 'غير مُنشأة' : 'Not Generated'}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-600 leading-relaxed break-words">
+                    {lang === 'ar'
+                      ? 'تُنشئ مدرسة تجريبية مستقلة تماماً مع 9 مواد (الإنجليزية، العربية، الرياضيات، العلوم، الدين الإسلامي، الدين المسيحي، الدراسات الاجتماعية، الفرنسية، والألمانية) و27 سؤالاً وفصولاً ومعلمين وطلاباً وأولياء أمور دون المساس نهائياً بأي بيانات حالية.'
+                      : 'Generates an isolated test school with all 9 subjects (English, Arabic, Mathematics, Science, Islamic & Christian Religion, Social Studies, French, German), 27 sample questions, staff, students, and parents — without touching any existing platform data.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={generatingDemo || removingDemo}
+                  onClick={() => void handleGenerateDemoSchool()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${generatingDemo ? 'animate-spin' : ''}`} />
+                  {generatingDemo
+                    ? lang === 'ar' ? 'جارٍ التجهيز…' : 'Generating…'
+                    : demoSchoolPresent
+                      ? lang === 'ar' ? 'إعادة ضبط التجريبية' : 'Reset Demo School'
+                      : lang === 'ar' ? 'إنشاء مدرسة تجريبية (9 مواد)' : 'Generate Demo School'}
+                </button>
+                {demoSchoolPresent && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowDemoCreds((v) => !v)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-50 cursor-pointer"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      {lang === 'ar'
+                        ? showDemoCreds ? 'إخفاء الحسابات' : 'حسابات التجربة'
+                        : showDemoCreds ? 'Hide Logins' : 'Demo Logins'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={removingDemo || generatingDemo}
+                      onClick={() => void handleRemoveDemoSchool()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {removingDemo
+                        ? lang === 'ar' ? 'جارٍ الحذف…' : 'Removing…'
+                        : lang === 'ar' ? 'حذف التجريبية فقط' : 'Remove Demo'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {demoSchoolPresent && showDemoCreds && demoCredentials && (
+              <div className="mt-4 rounded-xl border border-indigo-200 bg-white p-3.5 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-indigo-950">
+                    {lang === 'ar' ? 'بيانات الدخول للمدرسة التجريبية' : 'Demo Academy Login Credentials'}
+                  </p>
+                  <span dir="ltr" className="rounded-md bg-indigo-50 border border-indigo-200 px-2 py-0.5 font-mono font-bold text-indigo-800">
+                    {lang === 'ar' ? 'كلمة المرور للجميع:' : 'Shared Password:'} {demoCredentials.password}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 min-w-0">
+                    <p className="font-bold text-slate-700 mb-1">{lang === 'ar' ? 'مدير المدرسة' : 'School Admin'}</p>
+                    <p dir="ltr" className="font-mono text-[11px] text-teal-800 break-all">{demoCredentials.admin}</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 min-w-0">
+                    <p className="font-bold text-slate-700 mb-1">{lang === 'ar' ? 'المعلمون (بريد)' : 'Teachers (Email)'}</p>
+                    {demoCredentials.teachers.map((em) => (
+                      <p key={em} dir="ltr" className="font-mono text-[11px] text-slate-800 break-all">{em}</p>
+                    ))}
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 min-w-0">
+                    <p className="font-bold text-slate-700 mb-1">{lang === 'ar' ? 'الطلاب (اسم المستخدم)' : 'Students (Username)'}</p>
+                    {demoCredentials.students.map((un) => (
+                      <p key={un} dir="ltr" className="font-mono text-[11px] text-slate-800 break-all">{un}</p>
+                    ))}
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 min-w-0">
+                    <p className="font-bold text-slate-700 mb-1">{lang === 'ar' ? 'أولياء الأمور (بريد)' : 'Parents (Email)'}</p>
+                    {demoCredentials.parents.map((em) => (
+                      <p key={em} dir="ltr" className="font-mono text-[11px] text-slate-800 break-all">{em}</p>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* School Creation Approval Requests (Owner Approval Gate) */}
+        {(pendingSchoolRequests.length > 0 || (!isOwner && schoolRequests.length > 0)) && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Clock className="h-4 w-4 text-amber-700 shrink-0" />
+                <h3 className="text-sm font-bold text-amber-950 break-words">
+                  {isOwner
+                    ? lang === 'ar'
+                      ? `طلبات إنشاء المدارس بانتظار موافقتك (${pendingSchoolRequests.length})`
+                      : `Pending School Approval Requests (${pendingSchoolRequests.length})`
+                    : lang === 'ar'
+                      ? 'حالة طلبات المدارس المقدمة منك'
+                      : 'Your School Creation Requests'}
+                </h3>
+              </div>
+            </div>
+            <div className="space-y-2.5">
+              {(isOwner ? pendingSchoolRequests : schoolRequests).map((req) => (
+                <div
+                  key={req.id}
+                  className="rounded-xl border border-amber-200 bg-white p-3.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between min-w-0"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-slate-900 break-words">{req.name}</span>
+                      {req.district && (
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                          {req.district}
+                        </span>
+                      )}
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                          req.status === 'approved'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : req.status === 'rejected'
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {req.status === 'approved'
+                          ? lang === 'ar' ? 'مقبول' : 'Approved'
+                          : req.status === 'rejected'
+                            ? lang === 'ar' ? 'مرفوض' : 'Rejected'
+                            : lang === 'ar' ? 'بانتظار الموافقة' : 'Pending'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 break-words">
+                      {lang === 'ar'
+                        ? `طلب بواسطة: ${req.requested_by_name} (${req.requested_by_role})${req.requested_by_email ? ` · ${req.requested_by_email}` : ''}`
+                        : `Requested by ${req.requested_by_name} (${req.requested_by_role})${req.requested_by_email ? ` · ${req.requested_by_email}` : ''}`}
+                    </p>
+                    {req.notes && <p className="text-[11px] text-slate-500 break-words">{req.notes}</p>}
+                    {req.rejection_reason && (
+                      <p className="text-[11px] font-semibold text-rose-600 break-words">
+                        {lang === 'ar' ? `سبب الرفض: ${req.rejection_reason}` : `Reason: ${req.rejection_reason}`}
+                      </p>
+                    )}
+                  </div>
+                  {isOwner && !readOnly && req.status === 'pending' && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <input
+                        type="text"
+                        dir="auto"
+                        placeholder={lang === 'ar' ? 'سبب الرفض (اختياري)' : 'Reject note (optional)'}
+                        value={rejectReasons[req.id] || ''}
+                        onChange={(e) =>
+                          setRejectReasons((prev) => ({ ...prev, [req.id]: e.target.value }))
+                        }
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs w-40"
+                      />
+                      <button
+                        type="button"
+                        disabled={reviewingRequestId === req.id}
+                        onClick={() => void handleApproveSchoolRequest(req.id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        {lang === 'ar' ? 'موافقة وإنشاء' : 'Approve'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reviewingRequestId === req.id}
+                        onClick={() => void handleRejectSchoolRequest(req.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        {lang === 'ar' ? 'رفض' : 'Reject'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Owner Activity & Addition Audit Feed */}
+        {isOwner && !readOnly && ownerAuditAlerts.length > 0 && (
+          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0" />
+                <h3 className="text-sm font-bold text-slate-900 break-words">
+                  {lang === 'ar'
+                    ? 'سجل رقابة المالك (من أضاف مدرسة أو معلماً)'
+                    : 'Owner Security & Addition Audit Log'}
+                </h3>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                {ownerAuditAlerts.slice(0, 12).length}
+              </span>
+            </div>
+            <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+              {ownerAuditAlerts.slice(0, 12).map((al) => (
+                <div key={al.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs min-w-0">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-slate-800 break-words">{al.summary}</p>
+                    <p className="text-[11px] text-slate-500 break-words">
+                      {lang === 'ar' ? 'بواسطة:' : 'Actor:'} {al.actor_name} ({al.actor_role})
+                      {al.school_name ? ` · ${al.school_name}` : ''}
+                    </p>
+                  </div>
+                  <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+                    {new Date(al.created_at).toLocaleString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
         )}
 
         {isOwner && !readOnly && (
@@ -2417,18 +3118,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               : 'Swipe table horizontally to view all columns →'}
           </p>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1060px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[1060px] border-collapse text-start text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="px-3 py-2.5 whitespace-nowrap">Logo (PNG)</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">School Name</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">District</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'الشعار (PNG)' : 'Logo (PNG)'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'اسم المدرسة والمُنشئ' : 'School Name'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'الإدارة / الفرع' : 'District'}</th>
                   <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'الثيم والخلفية' : 'App Theme & BG'}</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">App Link &amp; QR</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'الرابط و QR' : 'App Link & QR'}</th>
                   <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'واتساب' : 'WhatsApp'}</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Admins &amp; Teachers</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Students</th>
-                  {!readOnly && <th className="px-3 py-2.5 text-right whitespace-nowrap">Actions</th>}
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'الإدارة والمعلمون' : 'Admins & Teachers'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'الطلاب' : 'Students'}</th>
+                  {!readOnly && <th className="px-3 py-2.5 text-end whitespace-nowrap">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -2489,23 +3190,39 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-3 font-bold text-slate-900 min-w-[180px] max-w-[240px]">
+                    <td className="px-3 py-3 font-bold text-slate-900 min-w-[200px] max-w-[260px]">
                       {onEnterSchool && !readOnly ? (
                         <button
                           type="button"
                           onClick={() => onEnterSchool(s)}
-                          className="group inline-flex max-w-full items-center gap-2 text-left font-bold text-teal-800 hover:text-teal-600 hover:underline cursor-pointer"
-                          title={`Open ${s.name} as a separate school system`}
+                          className="group inline-flex max-w-full items-center gap-2 text-start font-bold text-teal-800 hover:text-teal-600 hover:underline cursor-pointer"
+                          title={lang === 'ar' ? `فتح نظام ${s.name}` : `Open ${s.name} as a separate school system`}
                         >
                           <span className="truncate">{s.name}</span>
                           {activeOwnerSchool?.id === s.id && (
                             <span className="rounded-md bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold text-teal-800 shrink-0">
-                              Active
+                              {lang === 'ar' ? 'نشط' : 'Active'}
                             </span>
                           )}
                         </button>
                       ) : (
                         <span className="block truncate" title={s.name}>{s.name}</span>
+                      )}
+                      {(s.created_by_name || s.approved_by_name || s.is_demo) && (
+                        <p className="mt-0.5 text-[11px] font-medium text-slate-500 break-words">
+                          {s.created_by_name
+                            ? lang === 'ar'
+                              ? `أضافتها: ${s.created_by_name}`
+                              : `Added by: ${s.created_by_name}`
+                            : null}
+                          {s.created_by_name && s.approved_by_name ? ' · ' : ''}
+                          {s.approved_by_name
+                            ? lang === 'ar'
+                              ? `اعتماد: ${s.approved_by_name}`
+                              : `Approved by: ${s.approved_by_name}`
+                            : null}
+                          {s.is_demo ? (lang === 'ar' ? ' · تجريبية معزولة' : ' · Demo') : ''}
+                        </p>
                       )}
                     </td>
                     <td className="px-3 py-3 text-xs text-slate-500 max-w-[160px] truncate" title={s.district || undefined}>
@@ -2669,26 +3386,28 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       {users.filter((u) => u.school_id === s.id && u.role === 'student').length}
                     </td>
                     {!readOnly && (
-                      <td className="px-3 py-3 text-right space-x-3 whitespace-nowrap">
+                      <td className="px-3 py-3 text-end space-x-3 whitespace-nowrap">
                         {onEnterSchool && (
                           <button
                             type="button"
                             onClick={() => onEnterSchool(s)}
                             className="rounded-lg bg-teal-50 border border-teal-200 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
                           >
-                            {activeOwnerSchool?.id === s.id ? 'Viewing System' : 'Open System →'}
+                            {activeOwnerSchool?.id === s.id
+                              ? lang === 'ar' ? 'تصفح النظام' : 'Viewing System'
+                              : lang === 'ar' ? 'فتح النظام →' : 'Open System →'}
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={async () => {
                             await apiRequest(`/api/schools/${s.id}`, { method: 'DELETE' });
-                            onNotify('School removed.', 'info');
+                            onNotify(lang === 'ar' ? 'تم حذف المدرسة.' : 'School removed.', 'info');
                             await onRefresh();
                           }}
                           className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
                         >
-                          Delete
+                          {lang === 'ar' ? 'حذف' : 'Delete'}
                         </button>
                       </td>
                     )}
@@ -2883,7 +3602,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           setAppearanceSecondary(preset.secondary);
                           setAppearanceAccent(preset.accent);
                         }}
-                        className={`flex items-center gap-2 rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                        className={`flex items-center gap-2 rounded-xl border p-2.5 text-start transition cursor-pointer ${
                           selected
                             ? 'border-slate-900 bg-slate-50 ring-1 ring-slate-900'
                             : 'border-slate-200 bg-white hover:bg-slate-50'
@@ -3138,7 +3857,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Twilio Account SID (TWILIO_ACCOUNT_SID)
+                        {lang === 'ar'
+                          ? 'معرّف حساب Twilio (TWILIO_ACCOUNT_SID)'
+                          : 'Twilio Account SID (TWILIO_ACCOUNT_SID)'}
                       </label>
                       <input
                         type="text"
@@ -3147,7 +3868,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         onChange={(e) => setWaTwilioSid(e.target.value)}
                         placeholder={
                           !isPlatform && ownerWaOverview?.platform_config?.twilio_account_sid
-                            ? `Leave blank to inherit (${ownerWaOverview.platform_config.twilio_account_sid})`
+                            ? lang === 'ar'
+                              ? `اتركه فارغاً للوراثة (${ownerWaOverview.platform_config.twilio_account_sid})`
+                              : `Leave blank to inherit (${ownerWaOverview.platform_config.twilio_account_sid})`
                             : 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
                         }
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num"
@@ -3155,7 +3878,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Twilio Auth Token (TWILIO_AUTH_TOKEN)
+                        {lang === 'ar'
+                          ? 'رمز مصادقة Twilio (TWILIO_AUTH_TOKEN)'
+                          : 'Twilio Auth Token (TWILIO_AUTH_TOKEN)'}
                       </label>
                       <input
                         type="password"
@@ -3165,10 +3890,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         onChange={(e) => setWaTwilioToken(e.target.value)}
                         placeholder={
                           existingCustom?.has_twilio_auth_token
-                            ? `Saved (${existingCustom.twilio_auth_token_hint}) — leave blank to keep`
+                            ? lang === 'ar'
+                              ? `محفوظ (${existingCustom.twilio_auth_token_hint}) — اتركه فارغاً للإبقاء عليه`
+                              : `Saved (${existingCustom.twilio_auth_token_hint}) — leave blank to keep`
                             : !isPlatform && platformOrEnvHasTwilioToken
-                              ? 'Leave blank to reuse Platform / Server Twilio token'
-                              : 'Enter Twilio Auth Token'
+                              ? lang === 'ar'
+                                ? 'اتركه فارغاً لاستخدام رمز المنصة'
+                                : 'Leave blank to reuse Platform / Server Twilio token'
+                              : lang === 'ar'
+                                ? 'أدخل رمز مصادقة Twilio'
+                                : 'Enter Twilio Auth Token'
                         }
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num"
                       />
@@ -3179,13 +3910,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             checked={waClearTwilioToken}
                             onChange={(e) => setWaClearTwilioToken(e.target.checked)}
                           />
-                          <span>Clear saved Twilio Auth Token</span>
+                          <span>
+                            {lang === 'ar' ? 'مسح رمز مصادقة Twilio المحفوظ' : 'Clear saved Twilio Auth Token'}
+                          </span>
                         </label>
                       )}
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Twilio WhatsApp Sender Number (TWILIO_WHATSAPP_FROM)
+                        {lang === 'ar'
+                          ? 'رقم إرسال واتساب Twilio (TWILIO_WHATSAPP_FROM)'
+                          : 'Twilio WhatsApp Sender Number (TWILIO_WHATSAPP_FROM)'}
                       </label>
                       <input
                         type="text"
@@ -3204,7 +3939,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Webhook Gateway URL (WHATSAPP_WEBHOOK_URL)
+                        {lang === 'ar'
+                          ? 'رابط بوابة Webhook (WHATSAPP_WEBHOOK_URL)'
+                          : 'Webhook Gateway URL (WHATSAPP_WEBHOOK_URL)'}
                       </label>
                       <input
                         type="url"
@@ -3218,7 +3955,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Webhook Bearer Secret (WHATSAPP_WEBHOOK_SECRET — optional)
+                        {lang === 'ar'
+                          ? 'مفتاح Bearer السري لـ Webhook (اختياري)'
+                          : 'Webhook Bearer Secret (WHATSAPP_WEBHOOK_SECRET — optional)'}
                       </label>
                       <input
                         type="password"
@@ -3228,8 +3967,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         onChange={(e) => setWaWebhookSecret(e.target.value)}
                         placeholder={
                           existingCustom?.has_webhook_secret
-                            ? `Saved (${existingCustom.webhook_secret_hint}) — leave blank to keep`
-                            : 'Optional Bearer secret header'
+                            ? lang === 'ar'
+                              ? `محفوظ (${existingCustom.webhook_secret_hint}) — اتركه فارغاً للإبقاء عليه`
+                              : `Saved (${existingCustom.webhook_secret_hint}) — leave blank to keep`
+                            : lang === 'ar'
+                              ? 'مفتاح Bearer سري اختياري'
+                              : 'Optional Bearer secret header'
                         }
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num"
                       />
@@ -3240,7 +3983,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             checked={waClearWebhookSecret}
                             onChange={(e) => setWaClearWebhookSecret(e.target.checked)}
                           />
-                          <span>Clear saved webhook secret</span>
+                          <span>{lang === 'ar' ? 'مسح المفتاح السري المحفوظ' : 'Clear saved webhook secret'}</span>
                         </label>
                       )}
                     </div>
@@ -3404,17 +4147,23 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         <div>
           <h2 className="text-2xl font-bold text-slate-900">
             {isOwnerOrAdmin
-              ? 'Leadership, Departments & Staff'
+              ? lang === 'ar' ? 'القيادة والأقسام وهيئة التدريس' : 'Leadership, Departments & Staff'
               : isHoD
-                ? 'Department Staff & Subject Heads'
-                : 'My Subject Staff'}
+                ? lang === 'ar' ? 'موظفو القسم ورؤساء المواد' : 'Department Staff & Subject Heads'
+                : lang === 'ar' ? 'فريق المادة الدراسية' : 'My Subject Staff'}
           </h2>
-          <p className="mt-0.5 text-sm text-slate-600">
+          <p className="mt-0.5 text-sm text-slate-600 break-words">
             {isOwnerOrAdmin
-              ? 'Manage the full school hierarchy: Principal, Heads of Departments, Heads of Subjects, and their teaching staff.'
+              ? lang === 'ar'
+                ? 'أدر الهيكل الإداري، واستورد المعلمين من ملفات إكسل أو PDF، وأصدر بطاقات دخول المعلمين، وتابع الحسابات المحذوفة.'
+                : 'Manage leadership, batch-import teachers from Excel or PDF with auto school logins, print teacher login cards, and oversee staff access.'
               : isHoD
-                ? 'Full access to your department’s Heads of Subjects, staff accounts, subject assignments, and teaching workspace.'
-                : 'Full access to your subject’s staff accounts, assignments, schedule slots, materials, and question bank.'}
+                ? lang === 'ar'
+                  ? 'صلاحية كاملة على رؤساء المواد والمعلمين في قسمك.'
+                  : 'Full access to your department’s Heads of Subjects, staff accounts, subject assignments, and teaching workspace.'
+                : lang === 'ar'
+                  ? 'صلاحية كاملة على معلمي مادتك والجداول والمواد وبنك الأسئلة.'
+                  : 'Full access to your subject’s staff accounts, assignments, schedule slots, materials, and question bank.'}
           </p>
         </div>
 
@@ -3423,32 +4172,34 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
               <p className="text-xs font-bold uppercase tracking-wide text-teal-800 break-words">
-                School Leadership Hierarchy
+                {lang === 'ar' ? 'التسلسل القيادي للمدرسة' : 'School Leadership Hierarchy'}
               </p>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-800">
                 <span className={`rounded-lg px-2.5 py-1 border ${actorRank >= 4 ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200'}`}>
-                  1. Principal
+                  {lang === 'ar' ? '١. مدير المدرسة' : '1. Principal'}
                 </span>
                 <span className="text-slate-400">→</span>
                 <span className={`rounded-lg px-2.5 py-1 border ${actorRank === 2 ? 'bg-teal-700 text-white border-teal-700' : 'bg-white border-slate-200'}`}>
-                  2. Heads of Departments
+                  {lang === 'ar' ? '٢. رؤساء الأقسام' : '2. Heads of Departments'}
                 </span>
                 <span className="text-slate-400">→</span>
                 <span className={`rounded-lg px-2.5 py-1 border ${actorRank === 1 ? 'bg-blue-700 text-white border-blue-700' : 'bg-white border-slate-200'}`}>
-                  3. Heads of Subjects
+                  {lang === 'ar' ? '٣. رؤساء المواد' : '3. Heads of Subjects'}
                 </span>
                 <span className="text-slate-400">→</span>
                 <span className="rounded-lg bg-white border border-slate-200 px-2.5 py-1 text-slate-600">
-                  4. Department &amp; Subject Staff
+                  {lang === 'ar' ? '٤. المعلمون وهيئة التدريس' : '4. Department & Subject Staff'}
                 </span>
               </div>
             </div>
-            <div className="text-right text-xs">
+            <div className="text-end text-xs">
               <p className="font-bold text-teal-900">
-                Your Level: {getHierarchyLabel(currentUser, departments, subjects)}
+                {lang === 'ar' ? 'مستواك:' : 'Your Level:'} {getHierarchyLabel(currentUser, departments, subjects)}
               </p>
               <p className="text-teal-700 tabular-nums">
-                Supervising {supervisedStaffIds.size} staff member{supervisedStaffIds.size === 1 ? '' : 's'}
+                {lang === 'ar'
+                  ? `تشرف على ${supervisedStaffIds.size} موظف`
+                  : `Supervising ${supervisedStaffIds.size} staff member${supervisedStaffIds.size === 1 ? '' : 's'}`}
               </p>
             </div>
           </div>
@@ -3456,11 +4207,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs text-slate-500">{isOwnerOrAdmin ? 'Departments' : 'My Departments'}</p>
+            <p className="text-xs text-slate-500">{isOwnerOrAdmin ? (lang === 'ar' ? 'الأقسام' : 'Departments') : (lang === 'ar' ? 'أقسامي' : 'My Departments')}</p>
             <p className="mt-1 font-mono-num text-2xl font-bold text-teal-700">{visibleDepartments.length}</p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs text-slate-500">Principals &amp; Heads</p>
+            <p className="text-xs text-slate-500">{lang === 'ar' ? 'المديرون والرؤساء' : 'Principals & Heads'}</p>
             <p className="mt-1 font-mono-num text-2xl font-bold text-slate-900">
               {
                 staffMembers.filter(
@@ -3471,7 +4222,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <p className="text-xs text-slate-500">
-              {isOwnerOrAdmin ? 'Total Teachers' : 'Supervised Staff'}
+              {isOwnerOrAdmin ? (lang === 'ar' ? 'إجمالي المعلمين' : 'Total Teachers') : (lang === 'ar' ? 'الفريق المُشرف عليه' : 'Supervised Staff')}
             </p>
             <p className="mt-1 font-mono-num text-2xl font-bold text-blue-700">
               {isOwnerOrAdmin ? teachers.length : supervisedStaffIds.size}
@@ -3479,7 +4230,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <p className="text-xs text-slate-500">
-              {!hideSubscriptionUi && isOwner ? 'Fee-Waived Accounts' : 'Managed Subjects'}
+              {!hideSubscriptionUi && isOwner
+                ? lang === 'ar' ? 'حسابات معفاة' : 'Fee-Waived Accounts'
+                : lang === 'ar' ? 'المواد المُدارة' : 'Managed Subjects'}
             </p>
             <p className="mt-1 font-mono-num text-2xl font-bold text-emerald-600">
               {!hideSubscriptionUi && isOwner
@@ -3493,15 +4246,278 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </div>
         </div>
 
+        {/* Batch Import Teachers from Excel or PDF */}
+        {canAdd && isOwnerOrAdmin && (
+          <div className="rounded-xl border border-emerald-200 bg-white p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span className="break-words">
+                    {lang === 'ar'
+                      ? 'استيراد المعلمين من ملف إكسل أو PDF وإصدار بطاقات الدخول'
+                      : 'Import Teachers from Excel / PDF & Generate Login Cards'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500 break-words">
+                  {lang === 'ar'
+                    ? 'ارفع ملف (.xlsx / .xls / .csv / .pdf) بأسماء المعلمين — سينشئ النظام بريد دخول بصيغة Name.surname@schoolname.com وكلمة مرور تلقائية وبطاقات PDF للطباعة.'
+                    : 'Upload .xlsx, .xls, .csv, or .pdf with teacher names. Missing logins auto-generate as Name.surname@schoolname.com with printable Teacher Login Cards.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={downloadTeacherExcelTemplate}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5 text-teal-600" />
+                {lang === 'ar' ? 'نموذج إكسل للمعلمين' : 'Teacher Template'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {departments.length > 0 && (
+                <select
+                  value={teacherImportDefaultDeptId}
+                  onChange={(e) => setTeacherImportDefaultDeptId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="">
+                    {lang === 'ar' ? 'القسم الافتراضي (اختياري)' : 'Default Department (optional)'}
+                  </option>
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <label className="flex items-start gap-2.5 rounded-xl border border-teal-200 bg-teal-50/50 px-3 py-2 cursor-pointer hover:bg-teal-50">
+                <input
+                  type="checkbox"
+                  checked={teacherAutoGenerateCreds}
+                  onChange={(e) => setTeacherAutoGenerateCreds(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-teal-400 text-teal-700 cursor-pointer shrink-0"
+                />
+                <span className="text-xs font-semibold text-teal-950 break-words">
+                  {lang === 'ar'
+                    ? 'إنشاء بريد (Name.surname@schoolname.com) وكلمة مرور تلقائياً للمعلمين'
+                    : 'Auto-generate Name.surname@schoolname.com logins & passwords'}
+                </span>
+              </label>
+            </div>
+
+            <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-400 bg-emerald-50/40 px-3 py-3 text-xs font-semibold text-emerald-950 hover:bg-emerald-50 cursor-pointer">
+              <Upload className="h-4 w-4 text-emerald-700 shrink-0" />
+              <span className="truncate">
+                {teacherImportFileName
+                  ? lang === 'ar'
+                    ? `تم اختيار الملف: ${teacherImportFileName}`
+                    : `Selected: ${teacherImportFileName}`
+                  : lang === 'ar'
+                    ? 'اختر ملف إكسل أو PDF لقائمة المعلمين (.xlsx, .xls, .csv, .pdf)'
+                    : 'Choose Teacher Excel / CSV / PDF File (.xlsx, .xls, .csv, .pdf)'}
+              </span>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] || null;
+                  e.target.value = '';
+                  void handleTeacherFileChange(f);
+                }}
+              />
+            </label>
+
+            {teacherImportError && (
+              <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 break-words">
+                {teacherImportError}
+              </p>
+            )}
+
+            {teacherImportRows.length > 0 && (
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-900 tabular-nums">
+                    {lang === 'ar'
+                      ? `معاينة (${teacherImportRows.length} معلم)`
+                      : `Preview (${teacherImportRows.length} teacher${teacherImportRows.length === 1 ? '' : 's'})`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTeacherImportRows([]);
+                      setTeacherImportFileName('');
+                      setTeacherImportError('');
+                    }}
+                    className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'مسح' : 'Clear'}
+                  </button>
+                </div>
+                <div className="max-h-56 space-y-2 overflow-y-auto">
+                  {teacherImportRows.map((row, idx) => (
+                    <div key={row.localId} className="rounded-lg border border-slate-200 bg-white p-2.5 grid grid-cols-1 gap-2 sm:grid-cols-12 items-center text-xs">
+                      <input
+                        type="text"
+                        dir="auto"
+                        value={row.full_name}
+                        onChange={(e) =>
+                          setTeacherImportRows((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, full_name: e.target.value } : item)),
+                          )
+                        }
+                        placeholder={lang === 'ar' ? 'اسم المعلم' : 'Full Name'}
+                        className="rounded border border-slate-200 px-2 py-1 text-xs font-semibold sm:col-span-4"
+                      />
+                      <input
+                        type="text"
+                        dir="auto"
+                        value={row.staff_title}
+                        onChange={(e) =>
+                          setTeacherImportRows((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, staff_title: e.target.value } : item)),
+                          )
+                        }
+                        placeholder={lang === 'ar' ? 'المسمى الوظيفي' : 'Title'}
+                        className="rounded border border-slate-200 px-2 py-1 text-xs sm:col-span-3"
+                      />
+                      <input
+                        type="text"
+                        dir="auto"
+                        value={row.subject_names}
+                        onChange={(e) =>
+                          setTeacherImportRows((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, subject_names: e.target.value } : item)),
+                          )
+                        }
+                        placeholder={lang === 'ar' ? 'المواد (اختياري)' : 'Subjects (optional)'}
+                        className="rounded border border-slate-200 px-2 py-1 text-xs sm:col-span-4"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTeacherImportRows((prev) => prev.filter((item) => item.localId !== row.localId))
+                        }
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer sm:col-span-1 justify-self-end"
+                        aria-label={`Remove teacher row ${idx + 1}`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={importingTeachers}
+                  onClick={() => void handleImportBulkTeachers()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  {importingTeachers
+                    ? lang === 'ar' ? 'جارٍ استيراد المعلمين…' : 'Importing Teachers…'
+                    : lang === 'ar'
+                      ? `استيراد ${teacherImportRows.length} معلم وإنشاء بيانات الدخول`
+                      : `Import ${teacherImportRows.length} Teacher(s)`}
+                </button>
+              </div>
+            )}
+
+            {teacherGeneratedCreds.length > 0 && (
+              <div className="space-y-2.5 rounded-xl border border-emerald-300 bg-emerald-50/70 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-emerald-950">
+                      {lang === 'ar'
+                        ? `تم إنشاء بيانات دخول المعلمين (${teacherGeneratedCreds.length})`
+                        : `Generated Teacher Logins (${teacherGeneratedCreds.length})`}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-emerald-800">
+                      {lang === 'ar'
+                        ? 'نزّل جدول الإكسل أو بطاقات المعلمين PDF (QR) الآن.'
+                        : 'Download the Excel logins sheet or printable Teacher Cards PDF below.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const txt = teacherGeneratedCreds
+                          .map((c) => `${c.full_name} | Login: ${c.email || c.username} | Password: ${c.password}`)
+                          .join('\n');
+                        try {
+                          await navigator.clipboard.writeText(txt);
+                          setCopiedTeacherCreds(true);
+                        } catch {}
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      {copiedTeacherCreds ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      {lang === 'ar' ? (copiedTeacherCreds ? 'تم النسخ' : 'نسخ الكل') : copiedTeacherCreds ? 'Copied' : 'Copy All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={downloadGeneratedTeacherCredentialsExcel}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      <Download className="h-3 w-3" />
+                      {lang === 'ar' ? 'تنزيل إكسل' : 'Download Excel'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={generatingTeacherCardsPdf}
+                      onClick={() => void handleDownloadGeneratedTeacherCardsPdf()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#0F2942] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0F5257] disabled:opacity-50 cursor-pointer"
+                    >
+                      <QrCode className="h-3 w-3 text-amber-300" />
+                      {generatingTeacherCardsPdf
+                        ? lang === 'ar' ? 'جارٍ التحضير…' : 'Preparing…'
+                        : lang === 'ar' ? 'بطاقات المعلمين PDF (QR)' : 'Teacher Cards PDF (QR)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTeacherGeneratedCreds([])}
+                      className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-200/60 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-52 overflow-auto rounded-lg border border-emerald-200 bg-white">
+                  <table className="w-full min-w-[420px] text-start text-[11px]">
+                    <thead className="sticky top-0 bg-emerald-50 text-emerald-900 font-bold">
+                      <tr>
+                        <th className="px-2.5 py-1.5 text-start">{lang === 'ar' ? 'الاسم' : 'Name'}</th>
+                        <th className="px-2.5 py-1.5 text-start">{lang === 'ar' ? 'البريد / اسم المستخدم' : 'Email / Username'}</th>
+                        <th className="px-2.5 py-1.5 text-start">{lang === 'ar' ? 'كلمة المرور' : 'Password'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-emerald-100">
+                      {teacherGeneratedCreds.map((item) => (
+                        <tr key={item.user_id}>
+                          <td dir="auto" className="px-2.5 py-1.5 font-semibold text-slate-900">{item.full_name}</td>
+                          <td dir="ltr" className="px-2.5 py-1.5 font-mono font-semibold text-teal-800">{item.email || item.username}</td>
+                          <td dir="ltr" className="px-2.5 py-1.5 font-mono font-bold text-slate-900">{item.password}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Provision Staff / Leadership Account */}
         {canAdd && (
         <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           <h3 className="mb-3 text-base font-bold text-slate-900">
             {isOwnerOrAdmin
-              ? 'Add Principal, Head of Department, Head of Subject, Staff, or Parent'
+              ? lang === 'ar' ? 'إضافة مدير أو رئيس قسم أو رئيس مادة أو معلم أو ولي أمر' : 'Add Principal, Head of Department, Head of Subject, Staff, or Parent'
               : isHoD
-                ? 'Add Head of Subject or Department Staff'
-                : 'Add Subject Staff'}
+                ? lang === 'ar' ? 'إضافة رئيس مادة أو عضو هيئة تدريس بالقسم' : 'Add Head of Subject or Department Staff'
+                : lang === 'ar' ? 'إضافة معلم للمادة' : 'Add Subject Staff'}
           </h3>
           <form onSubmit={scopedRegisterUser} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <select
@@ -3514,12 +4530,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               }}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
-              <option value="teacher">Teacher / Academic Staff</option>
+              <option value="teacher">{lang === 'ar' ? 'معلم / هيئة تدريس' : 'Teacher / Academic Staff'}</option>
               {(isOwner || (isOwnerOrAdmin && actorRank >= 4)) && (
-                <option value="admin">Principal / School Admin</option>
+                <option value="admin">{lang === 'ar' ? 'مدير مدرسة / مسؤول' : 'Principal / School Admin'}</option>
               )}
-              <option value="student">Student</option>
-              <option value="parent">Parent</option>
+              <option value="student">{lang === 'ar' ? 'طالب' : 'Student'}</option>
+              <option value="parent">{lang === 'ar' ? 'ولي أمر' : 'Parent'}</option>
             </select>
 
             {isStaffNewRole && (
@@ -3538,8 +4554,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
             <input
               type="text"
+              dir="auto"
               required
-              placeholder="Full Name"
+              placeholder={lang === 'ar' ? 'الاسم الكامل' : 'Full Name'}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -3548,8 +4565,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <>
                 <input
                   type="text"
+                  dir="ltr"
                   required
-                  placeholder="Student Username"
+                  placeholder={lang === 'ar' ? 'اسم المستخدم للطالب' : 'Student Username'}
                   value={newUsername}
                   onChange={(e) => setNewUsername(e.target.value)}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -3559,7 +4577,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   onChange={(e) => setNewClassId(e.target.value)}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
-                  <option value="">Assign Class (optional)</option>
+                  <option value="">{lang === 'ar' ? 'تعيين فصل (اختياري)' : 'Assign Class (optional)'}</option>
                   {classes.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -3570,8 +4588,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             ) : (
               <input
                 type="email"
+                dir="ltr"
                 required
-                placeholder="Email"
+                placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'}
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -3579,9 +4598,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             )}
             <input
               type="password"
+              dir="ltr"
               required
               minLength={6}
-              placeholder="Password (min 6)"
+              placeholder={lang === 'ar' ? 'كلمة المرور (6 أحرف على الأقل)' : 'Password (min 6)'}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -3592,7 +4612,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 onChange={(e) => setNewSchoolId(e.target.value)}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
-                <option value="">Select School</option>
+                <option value="">{lang === 'ar' ? 'اختر المدرسة' : 'Select School'}</option>
                 {schools.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -3607,7 +4627,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 onChange={(e) => setNewDepartmentId(e.target.value)}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
-                {isOwnerOrAdmin && <option value="">Assign Department (optional)</option>}
+                {isOwnerOrAdmin && <option value="">{lang === 'ar' ? 'تعيين قسم (اختياري)' : 'Assign Department (optional)'}</option>}
                 {(isOwnerOrAdmin ? departments : headedDepts).map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
@@ -3621,14 +4641,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               disabled={creatingUser}
               className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
             >
-              {creatingUser ? 'Creating…' : 'Create Account'}
+              {creatingUser
+                ? lang === 'ar' ? 'جارٍ الإنشاء…' : 'Creating…'
+                : lang === 'ar' ? 'إنشاء الحساب' : 'Create Account'}
             </button>
 
             {isStaffNewRole && creatableSubjects.length > 0 && (
               <div className="sm:col-span-3 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-semibold text-slate-700">
-                    Assign Subject(s) ({newTeacherSubjectIds.length} selected)
+                    {lang === 'ar'
+                      ? `تعيين المواد (${newTeacherSubjectIds.length} مختارة)`
+                      : `Assign Subject(s) (${newTeacherSubjectIds.length} selected)`}
                   </p>
                   <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
                     <button
@@ -3643,7 +4667,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      One Subject
+                      {lang === 'ar' ? 'مادة واحدة' : 'One Subject'}
                     </button>
                     <button
                       type="button"
@@ -3654,7 +4678,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Multiple Subjects
+                      {lang === 'ar' ? 'عدة مواد' : 'Multiple Subjects'}
                     </button>
                   </div>
                 </div>
@@ -3669,8 +4693,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   >
                     <option value="">
                       {isHoS && !isHoD && !isOwnerOrAdmin
-                        ? `Defaults to ${headedSubjects.map((s) => s.name).join(', ')}`
-                        : 'Select 1 subject (optional)…'}
+                        ? `${lang === 'ar' ? 'افتراضياً:' : 'Defaults to'} ${headedSubjects.map((s) => s.name).join(', ')}`
+                        : lang === 'ar' ? 'اختر مادة واحدة (اختياري)…' : 'Select 1 subject (optional)…'}
                     </option>
                     {creatableSubjects.map((sub) => (
                       <option key={sub.id} value={sub.id}>
@@ -3707,7 +4731,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         onClick={() => setNewTeacherSubjectIds(creatableSubjects.map((s) => s.id))}
                         className="text-teal-700 hover:underline cursor-pointer"
                       >
-                        Select All ({creatableSubjects.length})
+                        {lang === 'ar' ? `تحديد الكل (${creatableSubjects.length})` : `Select All (${creatableSubjects.length})`}
                       </button>
                       {newTeacherSubjectIds.length > 0 && (
                         <button
@@ -3715,7 +4739,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           onClick={() => setNewTeacherSubjectIds([])}
                           className="text-slate-500 hover:underline cursor-pointer"
                         >
-                          Clear
+                          {lang === 'ar' ? 'مسح' : 'Clear'}
                         </button>
                       )}
                     </div>
@@ -3732,11 +4756,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           {(isOwnerOrAdmin || isHoD) && (
             <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5">
               <div>
-                <h3 className="text-base font-bold text-slate-900">Departments &amp; Heads of Department</h3>
-                <p className="text-xs text-slate-500">
+                <h3 className="text-base font-bold text-slate-900">
+                  {lang === 'ar' ? 'الأقسام ورؤساء الأقسام' : 'Departments & Heads of Department'}
+                </h3>
+                <p className="text-xs text-slate-500 break-words">
                   {isOwnerOrAdmin
-                    ? 'Create academic departments, assign a Head of Department, link subjects, and manage department staff.'
-                    : 'Manage staff and subjects within your department.'}
+                    ? lang === 'ar'
+                      ? 'أنشئ أقساماً أكاديمية وعيّن رئيس القسم واربط المواد وهيئة التدريس.'
+                      : 'Create academic departments, assign a Head of Department, link subjects, and manage department staff.'
+                    : lang === 'ar'
+                      ? 'أدر المعلمين والمواد داخل قسمك.'
+                      : 'Manage staff and subjects within your department.'}
                 </p>
               </div>
 
@@ -3744,15 +4774,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 <form onSubmit={handleCreateDepartment} className="space-y-3 border-b border-slate-200 pb-4">
                   <input
                     type="text"
+                    dir="auto"
                     required
-                    placeholder="Department Name (e.g. STEM, Languages)"
+                    placeholder={lang === 'ar' ? 'اسم القسم (مثال: العلوم، اللغات)' : 'Department Name (e.g. STEM, Languages)'}
                     value={deptName}
                     onChange={(e) => setDeptName(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                   <input
                     type="text"
-                    placeholder="Description (optional)"
+                    dir="auto"
+                    placeholder={lang === 'ar' ? 'وصف مختصر (اختياري)' : 'Description (optional)'}
                     value={deptDesc}
                     onChange={(e) => setDeptDesc(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -3762,7 +4794,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     onChange={(e) => setDeptHeadId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
-                    <option value="">Select Head of Department (optional)</option>
+                    <option value="">{lang === 'ar' ? 'اختر رئيس القسم (اختياري)' : 'Select Head of Department (optional)'}</option>
                     {staffMembers
                       .filter((u) => getHierarchyRank(u, departments, subjects) < 3)
                       .map((u) => (
@@ -3774,7 +4806,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
                   {staffMembers.length > 0 && (
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                      <p className="mb-1.5 text-xs font-semibold text-slate-700">Department Staff</p>
+                      <p className="mb-1.5 text-xs font-semibold text-slate-700">
+                        {lang === 'ar' ? 'أعضاء القسم' : 'Department Staff'}
+                      </p>
                       <div className="flex flex-wrap gap-2.5 max-h-28 overflow-y-auto">
                         {staffMembers
                           .filter((u) => getHierarchyRank(u, departments, subjects) < 3)
@@ -3805,14 +4839,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    {creatingDept ? 'Creating…' : 'Create Department'}
+                    {creatingDept
+                      ? lang === 'ar' ? 'جارٍ الإنشاء…' : 'Creating…'
+                      : lang === 'ar' ? 'إنشاء القسم' : 'Create Department'}
                   </button>
                 </form>
               )}
 
               <div className="space-y-3 max-h-96 overflow-y-auto">
                 {visibleDepartments.length === 0 ? (
-                  <p className="text-xs text-slate-500">No departments assigned yet.</p>
+                  <p className="text-xs text-slate-500">
+                    {lang === 'ar' ? 'لا توجد أقسام مضافة بعد.' : 'No departments assigned yet.'}
+                  </p>
                 ) : (
                   visibleDepartments.map((dept) => {
                     const headName = users.find((u) => u.id === dept.head_user_id)?.full_name;
@@ -3828,7 +4866,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           <div>
                             <p className="text-sm font-bold text-slate-900">{dept.name}</p>
                             <p className="text-[11px] text-slate-500">
-                              {headName ? `Head: ${headName}` : 'No Head assigned'} · {dept.staff_ids.length} staff · {deptSubjects.size} subject(s)
+                              {headName
+                                ? lang === 'ar' ? `الرئيس: ${headName}` : `Head: ${headName}`
+                                : lang === 'ar' ? 'بدون رئيس' : 'No Head assigned'}{' '}
+                              · {dept.staff_ids.length} {lang === 'ar' ? 'معلم' : 'staff'} · {deptSubjects.size}{' '}
+                              {lang === 'ar' ? 'مادة' : 'subject(s)'}
                             </p>
                           </div>
                           {isOwnerOrAdmin && !readOnly && (
@@ -3841,7 +4883,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               }}
                               className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
                             >
-                              Remove
+                              {lang === 'ar' ? 'حذف' : 'Remove'}
                             </button>
                           )}
                         </div>
@@ -3854,7 +4896,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             }
                             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                           >
-                            <option value="">Assign Head of Department…</option>
+                            <option value="">{lang === 'ar' ? 'تعيين رئيس القسم…' : 'Assign Head of Department…'}</option>
                             {staffMembers
                               .filter((u) => getHierarchyRank(u, departments, subjects) < 3)
                               .map((u) => (
@@ -3866,7 +4908,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         )}
 
                         <div>
-                          <p className="mb-1 text-[11px] font-semibold text-slate-600">Department Subjects</p>
+                          <p className="mb-1 text-[11px] font-semibold text-slate-600">
+                            {lang === 'ar' ? 'مواد القسم' : 'Department Subjects'}
+                          </p>
                           <div className="flex flex-wrap gap-2">
                             {subjects.map((sub) => {
                               const linked = (dept.subject_ids || []).includes(sub.id);
@@ -3892,7 +4936,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         </div>
 
                         <div>
-                          <p className="mb-1 text-[11px] font-semibold text-slate-600">Department Staff</p>
+                          <p className="mb-1 text-[11px] font-semibold text-slate-600">
+                            {lang === 'ar' ? 'معلمو القسم' : 'Department Staff'}
+                          </p>
                           <div className="flex flex-wrap gap-2 pt-0.5">
                             {assignableStaff.map((u) => {
                               const checked = dept.staff_ids.includes(u.id);
@@ -3927,11 +4973,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           {/* Subject Leadership: Heads of Subjects & Subject Staff */}
           <div className={`space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 ${isOwnerOrAdmin || isHoD ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
             <div>
-              <h3 className="text-base font-bold text-slate-900">Heads of Subjects &amp; Subject Staff</h3>
-              <p className="text-xs text-slate-500">
+              <h3 className="text-base font-bold text-slate-900">
+                {lang === 'ar' ? 'رؤساء المواد ومعلمو كل مادة' : 'Heads of Subjects & Subject Staff'}
+              </h3>
+              <p className="text-xs text-slate-500 break-words">
                 {isOwnerOrAdmin || isHoD
-                  ? 'Designate a Head of Subject and assign Subject Staff. Any staff member can hold one or multiple subjects across cards.'
-                  : 'Add or remove Subject Staff teaching your headed subject(s).'}
+                  ? lang === 'ar'
+                    ? 'عيّن رئيساً لكل مادة وحدد المعلمين المسندة إليهم مادة أو عدة مواد.'
+                    : 'Designate a Head of Subject and assign Subject Staff. Any staff member can hold one or multiple subjects across cards.'
+                  : lang === 'ar'
+                    ? 'أضف أو أزل المعلمين الذين يدرسون موادك.'
+                    : 'Add or remove Subject Staff teaching your headed subject(s).'}
               </p>
             </div>
 
@@ -3960,14 +5012,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         {sub.icon} {sub.name}
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        {headUser ? `Head of Subject: ${headUser.full_name}` : 'No Head of Subject assigned'} · {subStaff.length} staff
+                        {headUser
+                          ? lang === 'ar' ? `رئيس المادة: ${headUser.full_name}` : `Head of Subject: ${headUser.full_name}`
+                          : lang === 'ar' ? 'بدون رئيس مادة' : 'No Head of Subject assigned'}{' '}
+                        · {subStaff.length} {lang === 'ar' ? 'معلم' : 'staff'}
                       </p>
                     </div>
 
                     {canChangeHead && !readOnly && (
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                          Head of Subject
+                          {lang === 'ar' ? 'رئيس المادة' : 'Head of Subject'}
                         </label>
                         <select
                           value={sub.head_user_id || ''}
@@ -3978,7 +5033,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           }
                           className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                         >
-                          <option value="">Unassigned</option>
+                          <option value="">{lang === 'ar' ? 'غير معين' : 'Unassigned'}</option>
                           {candidateHeadUsers.map((u) => (
                             <option key={u.id} value={u.id}>
                               {u.full_name}
@@ -3989,7 +5044,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     )}
 
                     <div>
-                      <p className="mb-1 text-[11px] font-semibold text-slate-600">Subject Staff</p>
+                      <p className="mb-1 text-[11px] font-semibold text-slate-600">
+                        {lang === 'ar' ? 'معلمو المادة' : 'Subject Staff'}
+                      </p>
                       <div className="flex flex-wrap gap-2">
                         {candidateStaffUsers.map((u) => {
                           const checked = (u.subject_ids || []).includes(sub.id);
@@ -4023,19 +5080,36 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
         {/* Staff Directory Table */}
         <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 overflow-hidden">
-          <h3 className="mb-3 text-base font-bold text-slate-900">
-            {isOwnerOrAdmin ? 'Staff & Parent Directory' : 'Supervised Team Directory'}
-          </h3>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-slate-900">
+              {isOwnerOrAdmin
+                ? lang === 'ar' ? 'دليل الهيئة التدريسية وأولياء الأمور' : 'Staff & Parent Directory'
+                : lang === 'ar' ? 'دليل الفريق المُشرف عليه' : 'Supervised Team Directory'}
+            </h3>
+            {isOwnerOrAdmin && !readOnly && staffMembers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTeacherCardsResetMissingPasswords(false);
+                  setTeacherCardsModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2942] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F5257] cursor-pointer whitespace-nowrap"
+              >
+                <QrCode className="h-3.5 w-3.5 text-amber-300" />
+                {lang === 'ar' ? 'بطاقات المعلمين PDF (QR)' : 'Teacher Cards PDF (QR)'}
+              </button>
+            )}
+          </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[820px] border-collapse text-start text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="px-3 py-2.5 whitespace-nowrap">Name</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Hierarchy &amp; Title</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Department</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Assigned Subjects</th>
-                  {!hideSubscriptionUi && <th className="px-3 py-2.5 whitespace-nowrap">Status</th>}
-                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Action</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'الاسم والمُنشئ' : 'Name'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'المسمى الوظيفي' : 'Hierarchy & Title'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'القسم' : 'Department'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'المواد المسندة' : 'Assigned Subjects'}</th>
+                  {!hideSubscriptionUi && <th className="px-3 py-2.5 whitespace-nowrap">{lang === 'ar' ? 'الحالة' : 'Status'}</th>}
+                  <th className="px-3 py-2.5 text-end whitespace-nowrap">{lang === 'ar' ? 'إجراء' : 'Action'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -4060,7 +5134,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
                   return (
                     <tr key={u.id}>
-                      <td className="px-3 py-3 font-medium text-slate-900 max-w-[230px]">
+                      <td className="px-3 py-3 font-medium text-slate-900 max-w-[250px]">
                         <div className="flex items-center gap-2.5 min-w-0">
                           <div className="shrink-0">
                             <UserAvatar name={u.full_name} avatarUrl={u.avatar_url} size="sm" />
@@ -4070,11 +5144,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               <span className="truncate">{u.full_name}</span>
                               {u.id === currentUser.id && (
                                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 shrink-0">
-                                  You
+                                  {lang === 'ar' ? 'أنت' : 'You'}
                                 </span>
                               )}
                             </div>
-                            <span className="block truncate text-xs text-slate-400">{u.email}</span>
+                            <span dir="ltr" className="block truncate text-xs text-slate-400">{u.email}</span>
+                            {u.created_by_name && (
+                              <span className="block truncate text-[11px] text-slate-500">
+                                {lang === 'ar' ? `أضافه: ${u.created_by_name}` : `Added by: ${u.created_by_name}`}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -4133,7 +5212,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             }}
                             className="rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700"
                           >
-                            <option value="">No Department</option>
+                            <option value="">{lang === 'ar' ? 'بدون قسم' : 'No Department'}</option>
                             {departments.map((d) => (
                               <option key={d.id} value={d.id}>
                                 {d.name}
@@ -4169,9 +5248,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               </div>
                               <div className="flex items-center gap-2 text-[11px] text-slate-500">
                                 <span className="tabular-nums font-medium">
-                                  {(u.subject_ids || []).length === 1
-                                    ? '1 subject'
-                                    : `${(u.subject_ids || []).length} subjects`}
+                                  {lang === 'ar'
+                                    ? `${(u.subject_ids || []).length} مادة`
+                                    : (u.subject_ids || []).length === 1
+                                      ? '1 subject'
+                                      : `${(u.subject_ids || []).length} subjects`}
                                 </span>
                                 {rowSubjectsScope.length > 1 && (
                                   <>
@@ -4181,7 +5262,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                       onClick={() => handleSetTeacherSubjects(u, rowSubjectsScope.map((s) => s.id))}
                                       className="font-semibold text-teal-700 hover:underline cursor-pointer"
                                     >
-                                      All
+                                      {lang === 'ar' ? 'الكل' : 'All'}
                                     </button>
                                   </>
                                 )}
@@ -4191,7 +5272,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                     onClick={() => handleSetTeacherSubjects(u, [])}
                                     className="font-semibold text-slate-500 hover:underline cursor-pointer"
                                   >
-                                    Clear
+                                    {lang === 'ar' ? 'مسح' : 'Clear'}
                                   </button>
                                 )}
                               </div>
@@ -4201,7 +5282,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               {(u.subject_ids || [])
                                 .map((sid) => subjects.find((s) => s.id === sid)?.name)
                                 .filter(Boolean)
-                                .join(', ') || 'All / Unassigned'}
+                                .join(', ') || (lang === 'ar' ? 'الكل / غير معين' : 'All / Unassigned')}
                             </span>
                           )
                         ) : (
@@ -4213,19 +5294,19 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           {u.role === 'teacher' || u.role === 'parent'
                             ? u.subscription_waived
                               ? u.waiver_expires_at
-                                ? `Waived until ${new Date(u.waiver_expires_at).toLocaleDateString()}`
-                                : 'Fee Waived (Lifetime)'
+                                ? `${lang === 'ar' ? 'معفى حتى' : 'Waived until'} ${new Date(u.waiver_expires_at).toLocaleDateString()}`
+                                : lang === 'ar' ? 'إعفاء مدى الحياة' : 'Fee Waived (Lifetime)'
                               : u.subscription_status === 'pending_payment'
-                                ? 'Pending InstaPay'
+                                ? lang === 'ar' ? 'بانتظار إنستاباي' : 'Pending InstaPay'
                                 : u.subscription_status === 'active' && u.subscription_expires_at
-                                  ? `Active until ${new Date(u.subscription_expires_at).toLocaleDateString()}`
+                                  ? `${lang === 'ar' ? 'نشط حتى' : 'Active until'} ${new Date(u.subscription_expires_at).toLocaleDateString()}`
                                   : u.trial_ends_at
-                                    ? `Trial ends ${new Date(u.trial_ends_at).toLocaleDateString()}`
-                                    : 'Active'
-                            : 'Active'}
+                                    ? `${lang === 'ar' ? 'تنتهي التجربة' : 'Trial ends'} ${new Date(u.trial_ends_at).toLocaleDateString()}`
+                                    : lang === 'ar' ? 'نشط' : 'Active'
+                            : lang === 'ar' ? 'نشط' : 'Active'}
                         </td>
                       )}
-                      <td className="px-3 py-3 text-right">
+                      <td className="px-3 py-3 text-end">
                         <div className="flex flex-wrap justify-end gap-2">
                           {canInspectRow && onInspectStaff && (
                             <button
@@ -4234,7 +5315,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
                             >
                               <Eye className="h-3.5 w-3.5" />
-                              View Account
+                              {lang === 'ar' ? 'عرض الحساب' : 'View Account'}
                             </button>
                           )}
                           {u.id !== currentUser.id && (
@@ -4243,7 +5324,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               onClick={() => onOpenInboxWith(u.id)}
                               className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                             >
-                              Message
+                              {lang === 'ar' ? 'مراسلة' : 'Message'}
                             </button>
                           )}
                           {!hideSubscriptionUi && !readOnly && isOwner && (u.role === 'teacher' || u.role === 'parent') && (
@@ -4262,7 +5343,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               }}
                               className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 cursor-pointer"
                             >
-                              {u.subscription_waived ? 'Revoke Waiver' : 'Waive Fee'}
+                              {u.subscription_waived
+                                ? lang === 'ar' ? 'إلغاء الإعفاء' : 'Revoke Waiver'
+                                : lang === 'ar' ? 'إعفاء الرسوم' : 'Waive Fee'}
                             </button>
                           )}
                           {!readOnly && (canManageRow || (isOwnerOrAdmin && u.role === 'parent')) && (
@@ -4270,12 +5353,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               type="button"
                               onClick={async () => {
                                 await apiRequest(`/api/users/${u.id}`, { method: 'DELETE' });
-                                onNotify('Account removed.', 'info');
+                                onNotify(
+                                  lang === 'ar'
+                                    ? 'تم حذف الحساب ومسح بيانات دخوله وتقييدها حتى إعادة التفعيل بواسطة المالك.'
+                                    : 'Account removed and credentials erased & restricted until Owner re-establishes access.',
+                                  'info',
+                                );
                                 await onRefresh();
                               }}
                               className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
                             >
-                              Remove
+                              {lang === 'ar' ? 'إزالة وتقييد' : 'Remove'}
                             </button>
                           )}
                         </div>
@@ -4287,6 +5375,357 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </table>
           </div>
         </div>
+
+        {/* Owner Removed & Restricted Users Registry */}
+        {isOwner && !readOnly && restrictedAccounts.length > 0 && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-4 sm:p-5 space-y-3 min-w-0">
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4 text-rose-700 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-bold text-rose-950 break-words">
+                  {lang === 'ar'
+                    ? `المستخدمون المحذوفون والمقيدون (${restrictedAccounts.length})`
+                    : `Removed & Restricted Credentials (${restrictedAccounts.length})`}
+                </h3>
+                <p className="text-xs text-rose-800 break-words">
+                  {lang === 'ar'
+                    ? 'تم مسح بيانات الدخول السابقة ومنع أصحابها من تسجيل الدخول أو إعادة التسجيل حتى يعيد المالك تأسيس بيانات دخول جديدة لهم.'
+                    : 'Erased credentials are permanently invalidated and blocked from signing in or re-registering until the Platform Owner re-establishes new credentials.'}
+                </p>
+              </div>
+            </div>
+            <div className="overflow-x-auto rounded-lg border border-rose-200 bg-white">
+              <table className="w-full min-w-[680px] text-start text-xs">
+                <thead className="bg-rose-50 text-rose-900 font-bold">
+                  <tr>
+                    <th className="px-3 py-2">{lang === 'ar' ? 'الاسم' : 'Name'}</th>
+                    <th className="px-3 py-2">{lang === 'ar' ? 'الدور والمدرسة' : 'Role & School'}</th>
+                    <th className="px-3 py-2">{lang === 'ar' ? 'حُذف بواسطة' : 'Removed By'}</th>
+                    <th className="px-3 py-2">{lang === 'ar' ? 'الحالة' : 'Status'}</th>
+                    <th className="px-3 py-2 text-end">{lang === 'ar' ? 'إجراء المالك' : 'Owner Action'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-rose-100">
+                  {restrictedAccounts.map((rec) => (
+                    <tr key={rec.id}>
+                      <td className="px-3 py-2.5 font-semibold text-slate-900">{rec.full_name}</td>
+                      <td className="px-3 py-2.5 text-slate-600">
+                        {rec.role}
+                        {rec.school_name ? ` · ${rec.school_name}` : ''}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-600">
+                        {rec.removed_by_name} ({new Date(rec.removed_at).toLocaleDateString()})
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className={`rounded-md px-2 py-0.5 font-bold ${
+                            rec.status === 'reestablished'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {rec.status === 'reestablished'
+                            ? lang === 'ar' ? 'تمت إعادة التفعيل' : 'Re-established'
+                            : lang === 'ar' ? 'مقيد وممسوح' : 'Restricted'}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-end space-x-2 whitespace-nowrap">
+                        {rec.status === 'restricted' && (
+                          <button
+                            type="button"
+                            onClick={() => openReestablishModal(rec)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1 font-semibold text-white hover:bg-teal-700 cursor-pointer"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            {lang === 'ar' ? 'إعادة تأسيس الدخول' : 'Re-establish Login'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiRequest(`/api/owner/restricted-users/${rec.id}`, { method: 'DELETE' });
+                            onNotify(lang === 'ar' ? 'تم مسح السجل.' : 'Record cleared.', 'info');
+                            await onRefresh();
+                          }}
+                          className="rounded-lg border border-slate-200 px-2 py-1 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                        >
+                          {lang === 'ar' ? 'إغلاق السجل' : 'Dismiss'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Teacher Login Cards PDF Modal */}
+        {teacherCardsModalOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+            onClick={() => !generatingTeacherCardsPdf && setTeacherCardsModalOpen(false)}
+          >
+            <div
+              dir={lang === 'ar' ? 'rtl' : 'ltr'}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0F2942] to-[#0D9488] text-amber-300">
+                    <QrCode className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold text-slate-900">
+                      {lang === 'ar' ? 'إنشاء بطاقات دخول المعلمين PDF' : 'Generate Teacher Login Cards PDF'}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {lang === 'ar'
+                        ? 'تتضمن كل بطاقة: اسم المعلم، الوظيفة، المواد، البريد، كلمة المرور ورمز QR.'
+                        : 'Each card includes Teacher Name, Role/Title, Subjects, Email/Username, Password & QR code.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={generatingTeacherCardsPdf}
+                  onClick={() => setTeacherCardsModalOpen(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {(() => {
+                const targetStaff = staffMembers;
+                const missingPwStaff = targetStaff.filter((u) => !sessionTeacherPasswords[u.id]);
+                const handleGenerateRosterTeacherCardsPdf = async () => {
+                  if (targetStaff.length === 0) return;
+                  setGeneratingTeacherCardsPdf(true);
+                  try {
+                    const activePwMap: Record<string, string> = { ...sessionTeacherPasswords };
+                    const resolvedEmails: Record<string, string> = {};
+                    if (teacherCardsResetMissingPasswords && missingPwStaff.length > 0 && !readOnly) {
+                      const resetRes = await apiRequest<{
+                        credentials: Array<{ user_id: string; email: string; password: string }>;
+                      }>('/api/users/bulk-reset-teacher-passwords', {
+                        method: 'POST',
+                        body: JSON.stringify({ teacher_ids: missingPwStaff.map((s) => s.id) }),
+                      });
+                      (resetRes.credentials || []).forEach((item) => {
+                        activePwMap[item.user_id] = item.password;
+                        resolvedEmails[item.user_id] = item.email;
+                      });
+                      setSessionTeacherPasswords((prev) => ({ ...prev, ...activePwMap }));
+                      await onRefresh();
+                    }
+                    const cardsPayload: StudentLoginCardItem[] = targetStaff.map((t) => ({
+                      full_name: t.full_name,
+                      role: t.role === 'admin' ? 'admin' : 'teacher',
+                      staff_title: t.staff_title || getHierarchyLabel(t, departments, subjects),
+                      subjects_label:
+                        (t.subject_ids || [])
+                          .map((sid) => subjects.find((sub) => sub.id === sid)?.name || '')
+                          .filter(Boolean)
+                          .join(', ') || undefined,
+                      username: resolvedEmails[t.id] || t.email || t.username || '',
+                      password: activePwMap[t.id] || '',
+                    }));
+                    const { schoolName: cardSchoolName, schoolLogoUrl } = getCardsBranding();
+                    const platformUrl =
+                      (cardsPdfPlatformUrl || (typeof window !== 'undefined' ? window.location.origin : '')).trim() ||
+                      'https://campfire.education';
+                    await generateStudentCardsPdf({
+                      cardRole: 'teacher',
+                      cards: cardsPayload,
+                      platformUrl,
+                      schoolName: cardSchoolName,
+                      schoolLogoUrl,
+                      lang,
+                      filename: `teacher-login-cards-${new Date().toISOString().slice(0, 10)}.pdf`,
+                    });
+                    onNotify(
+                      lang === 'ar'
+                        ? `تم تحميل بطاقات ${cardsPayload.length} معلم بصيغة PDF.`
+                        : `Downloaded Teacher Login Cards PDF (${cardsPayload.length}).`,
+                      'success',
+                    );
+                    setTeacherCardsModalOpen(false);
+                  } catch (err: any) {
+                    onNotify(err?.message || 'Could not generate teacher cards PDF.', 'error');
+                  } finally {
+                    setGeneratingTeacherCardsPdf(false);
+                  }
+                };
+                return (
+                  <>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-1">
+                      <div className="flex justify-between">
+                        <span>{lang === 'ar' ? 'المعلمون المشمولون:' : 'Teachers & Admin included:'}</span>
+                        <span className="font-bold">{targetStaff.length}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>{lang === 'ar' ? 'تحتاج إعادة تعيين كلمة مرور للطباعة:' : 'Encrypted (hidden) passwords:'}</span>
+                        <span className="font-bold text-amber-700">{missingPwStaff.length}</span>
+                      </div>
+                    </div>
+                    {missingPwStaff.length > 0 && !readOnly && (
+                      <label className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={teacherCardsResetMissingPasswords}
+                          onChange={(e) => setTeacherCardsResetMissingPasswords(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-amber-400 text-teal-700 cursor-pointer shrink-0"
+                        />
+                        <span className="text-xs text-amber-950 break-words">
+                          {lang === 'ar'
+                            ? `تعيين كلمات مرور جديدة تلقائياً للـ ${missingPwStaff.length} معلم لطباعتها على البطاقات`
+                            : `Generate fresh printable passwords for the ${missingPwStaff.length} staff member(s) with hidden passwords`}
+                        </span>
+                      </label>
+                    )}
+                    <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                      <button
+                        type="button"
+                        disabled={generatingTeacherCardsPdf}
+                        onClick={() => setTeacherCardsModalOpen(false)}
+                        className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={generatingTeacherCardsPdf || targetStaff.length === 0}
+                        onClick={() => void handleGenerateRosterTeacherCardsPdf()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0F2942] to-[#0D9488] px-4 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        {generatingTeacherCardsPdf
+                          ? lang === 'ar' ? 'جارٍ الإنشاء…' : 'Generating…'
+                          : lang === 'ar' ? `تحميل بطاقات المعلمين (${targetStaff.length})` : `Download Teacher Cards (${targetStaff.length})`}
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+
+        {/* Owner Re-establish Restricted Credentials Modal */}
+        {reestablishTarget && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+            onClick={() => !savingReestablish && setReestablishTarget(null)}
+          >
+            <form
+              dir={lang === 'ar' ? 'rtl' : 'ltr'}
+              onSubmit={handleReestablishRestrictedUser}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {lang === 'ar' ? 'إعادة تأسيس بيانات الدخول' : 'Re-establish Restricted Credentials'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {reestablishTarget.full_name} ({reestablishTarget.role})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingReestablish}
+                  onClick={() => setReestablishTarget(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {reestablishTarget.role === 'student' ? (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'اسم المستخدم الجديد للطالب' : 'New Student Username'}
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    required
+                    value={reestablishUsername}
+                    onChange={(e) => setReestablishUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.@-]/g, ''))}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'البريد الإلكتروني الجديد للدخول' : 'New Login Email'}
+                  </label>
+                  <input
+                    type="email"
+                    dir="ltr"
+                    required
+                    value={reestablishEmail}
+                    onChange={(e) => setReestablishEmail(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {lang === 'ar' ? 'كلمة المرور الجديدة (6 أحرف على الأقل)' : 'New Password (min 6 chars)'}
+                </label>
+                <input
+                  type="password"
+                  dir="ltr"
+                  required
+                  minLength={6}
+                  value={reestablishPassword}
+                  onChange={(e) => setReestablishPassword(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              {schools.length > 0 && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'المدرسة' : 'School'}
+                  </label>
+                  <select
+                    value={reestablishSchoolId}
+                    onChange={(e) => setReestablishSchoolId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="">{lang === 'ar' ? 'بدون مدرسة محددة' : 'Platform / Unassigned'}</option>
+                    {schools.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  disabled={savingReestablish}
+                  onClick={() => setReestablishTarget(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingReestablish}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {savingReestablish
+                    ? lang === 'ar' ? 'جارٍ التفعيل…' : 'Restoring…'
+                    : lang === 'ar' ? 'إعادة تأسيس الدخول' : 'Restore Access'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     );
   }
@@ -4373,20 +5812,40 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       <div className="space-y-6">
         <div>
           <h2 className="text-2xl font-bold text-slate-900">
-            {isOwner ? 'Subjects, Teacher Question Bank & Global Bank' : 'Subjects, Topics & Question Bank'}
+            {isOwner
+              ? lang === 'ar'
+                ? 'المواد وبنك أسئلة المعلمين والبنك العام'
+                : 'Subjects, Teacher Question Bank & Global Bank'
+              : lang === 'ar'
+                ? 'المواد والدروس وبنك الأسئلة'
+                : 'Subjects, Topics & Question Bank'}
           </h2>
           <p className="mt-0.5 text-sm text-slate-600">
             {isOwner
-              ? 'Manage subjects and topics, browse every question uploaded by teachers across all schools with full author attribution, send questions to other teachers, or bulk-assign multiple questions.'
+              ? lang === 'ar'
+                ? 'إدارة المواد والدروس، وتصفح الأسئلة المرفوعة من المعلمين مع اسم المؤلف، وإرسال الأسئلة أو إسنادها جماعياً.'
+                : 'Manage subjects and topics, browse every question uploaded by teachers across all schools with full author attribution, send questions to other teachers, or bulk-assign multiple questions.'
               : isOwnerOrAdmin
-                ? 'Add or remove school subjects, divide each subject into topics, assign subject teachers, and bulk-assign visual practice questions.'
-                : 'Divide your assigned subjects into organized topics, publish visual practice questions, and assign one or multiple questions at once.'}
+                ? lang === 'ar'
+                  ? 'أضف أو أزل المواد الدراسية، وقسّم كل مادة إلى دروس، وأسند المعلمين والأسئلة التدريبية.'
+                  : 'Add or remove school subjects, divide each subject into topics, assign subject teachers, and bulk-assign visual practice questions.'
+                : lang === 'ar'
+                  ? 'قسّم موادك إلى دروس منظمة، وانشر أسئلة تفاعلية وأسندها لطلابك.'
+                  : 'Divide your assigned subjects into organized topics, publish visual practice questions, and assign one or multiple questions at once.'}
           </p>
         </div>
 
         {currentUser.role === 'teacher' && editableSubjects.length === 0 && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            <strong>No subject assigned yet.</strong> Teachers only have access to their assigned subject. Ask your School Admin or Platform Owner to assign your subject in <em>Leadership &amp; Staff</em> or <em>Classes &amp; Roster</em>.
+            {lang === 'ar' ? (
+              <>
+                <strong>لم يتم إسناد مادة بعد.</strong> يصل المعلم فقط للمواد المسندة إليه. اطلب من مدير المدرسة أو المالك إسناد مادتك.
+              </>
+            ) : (
+              <>
+                <strong>No subject assigned yet.</strong> Teachers only have access to their assigned subject. Ask your School Admin or Platform Owner to assign your subject in <em>Leadership &amp; Staff</em> or <em>Classes &amp; Roster</em>.
+              </>
+            )}
           </div>
         )}
 
@@ -4397,13 +5856,21 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             <div>
               <h3 className="text-base font-bold text-slate-900">
                 {isOwnerOrAdmin
-                  ? `School Subjects (${subjects.length})`
-                  : `My Assigned Subjects (${editableSubjects.length})`}
+                  ? lang === 'ar'
+                    ? `المواد الدراسية (${subjects.length})`
+                    : `School Subjects (${subjects.length})`
+                  : lang === 'ar'
+                    ? `موادي المسندة (${editableSubjects.length})`
+                    : `My Assigned Subjects (${editableSubjects.length})`}
               </h3>
               <p className="text-xs text-slate-500">
                 {isOwnerOrAdmin
-                  ? 'Add subjects beyond Mathematics (Science, English, History, Computing, etc.) or click a subject to divide it into topics.'
-                  : 'Select one of your assigned subjects to view or divide its topics.'}
+                  ? lang === 'ar'
+                    ? 'أضف مواد دراسية أو اضغط على أي مادة لتقسيمها إلى دروس.'
+                    : 'Add subjects beyond Mathematics (Science, English, History, Computing, etc.) or click a subject to divide it into topics.'
+                  : lang === 'ar'
+                    ? 'اختر إحدى موادك المسندة لعرض أو تقسيم دروسها.'
+                    : 'Select one of your assigned subjects to view or divide its topics.'}
               </p>
             </div>
 
@@ -4413,14 +5880,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <input
                     type="text"
                     required
-                    placeholder="Subject name (e.g. Biology, History)"
+                    placeholder={lang === 'ar' ? 'اسم المادة (مثال: الأحياء، التاريخ)' : 'Subject name (e.g. Biology, History)'}
                     value={subName}
                     onChange={(e) => setSubName(e.target.value)}
                     className="sm:col-span-3 rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                   <input
                     type="text"
-                    placeholder="Icon"
+                    placeholder={lang === 'ar' ? 'أيقونة' : 'Icon'}
                     value={subIcon}
                     onChange={(e) => setSubIcon(e.target.value)}
                     className="rounded-lg border border-slate-300 px-2 py-2 text-center text-sm"
@@ -4428,7 +5895,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </div>
                 <input
                   type="text"
-                  placeholder="Short description (optional)"
+                  placeholder={lang === 'ar' ? 'وصف مختصر (اختياري)' : 'Short description (optional)'}
                   value={subDesc}
                   onChange={(e) => setSubDesc(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -4439,14 +5906,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  {creatingSubject ? 'Adding…' : 'Add Subject'}
+                  {creatingSubject
+                    ? lang === 'ar' ? 'جاري الإضافة…' : 'Adding…'
+                    : lang === 'ar' ? 'إضافة مادة' : 'Add Subject'}
                 </button>
               </form>
             )}
 
             <div className="max-h-72 space-y-2 overflow-y-auto">
               {(isOwnerOrAdmin ? subjects : editableSubjects).length === 0 ? (
-                <p className="text-xs text-slate-500">No subjects assigned to your account yet.</p>
+                <p className="text-xs text-slate-500">
+                  {lang === 'ar' ? 'لا توجد مواد مسندة لحسابك بعد.' : 'No subjects assigned to your account yet.'}
+                </p>
               ) : (
                 (isOwnerOrAdmin ? subjects : editableSubjects).map((sub) => {
                   const count = topics.filter((t) => t.subject_id === sub.id).length;
@@ -4463,12 +5934,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         type="button"
                         disabled={!canEditSub}
                         onClick={() => setSelectedSubjectId(sub.id)}
-                        className="flex-1 min-w-0 text-left cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                        className="flex-1 min-w-0 text-start cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <span className="font-bold text-slate-900">
                           {sub.icon} {sub.name}
                         </span>
-                        <span className="ml-2 text-slate-500 tabular-nums">· {count} topics</span>
+                        <span className="ms-2 text-slate-500 tabular-nums">
+                          · {count} {lang === 'ar' ? 'دروس' : 'topics'}
+                        </span>
                         {sub.description && <p className="mt-0.5 text-[11px] text-slate-500 truncate">{sub.description}</p>}
                       </button>
                       {isOwnerOrAdmin && !readOnly && (
@@ -4477,7 +5950,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           onClick={async () => {
                             try {
                               await apiRequest(`/api/subjects/${sub.id}`, { method: 'DELETE' });
-                              onNotify(`Removed subject "${sub.name}".`, 'info');
+                              onNotify(
+                                lang === 'ar' ? `تمت إزالة المادة "${sub.name}".` : `Removed subject "${sub.name}".`,
+                                'info',
+                              );
                               await onRefresh();
                             } catch (err: any) {
                               onNotify(err.message, 'error');
@@ -4485,7 +5961,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           }}
                           className="shrink-0 font-semibold text-rose-600 hover:underline cursor-pointer"
                         >
-                          Remove
+                          {lang === 'ar' ? 'حذف' : 'Remove'}
                         </button>
                       )}
                     </div>
@@ -4500,12 +5976,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Divide Subject into Topics
+                  {lang === 'ar' ? 'تقسيم المادة إلى دروس' : 'Divide Subject into Topics'}
                 </h3>
                 <p className="text-xs text-slate-500">
                   {activeSubjectObj
-                    ? `Organizing topics inside ${activeSubjectObj.icon} ${activeSubjectObj.name}`
-                    : 'Select a subject to add or remove topics.'}
+                    ? lang === 'ar'
+                      ? `تنظيم الدروس داخل ${activeSubjectObj.icon} ${activeSubjectObj.name}`
+                      : `Organizing topics inside ${activeSubjectObj.icon} ${activeSubjectObj.name}`
+                    : lang === 'ar'
+                      ? 'اختر مادة لإضافة أو حذف الدروس.'
+                      : 'Select a subject to add or remove topics.'}
                 </p>
               </div>
               <select
@@ -4527,7 +6007,15 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <input
                     type="text"
                     required
-                    placeholder={activeSubjectObj ? `New topic in ${activeSubjectObj.name}…` : 'Topic name'}
+                    placeholder={
+                      activeSubjectObj
+                        ? lang === 'ar'
+                          ? `درس جديد في ${activeSubjectObj.name}…`
+                          : `New topic in ${activeSubjectObj.name}…`
+                        : lang === 'ar'
+                          ? 'اسم الدرس'
+                          : 'Topic name'
+                    }
                     value={topicName}
                     onChange={(e) => setTopicName(e.target.value)}
                     className="sm:col-span-3 rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -4542,14 +6030,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <input
                     type="text"
-                    placeholder="Stage group (e.g. Primary Stages 4–6)"
+                    placeholder={lang === 'ar' ? 'المرحلة الدراسية (مثال: الصفوف 4–6)' : 'Stage group (e.g. Primary Stages 4–6)'}
                     value={topicStage}
                     onChange={(e) => setTopicStage(e.target.value)}
                     className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                   <input
                     type="text"
-                    placeholder="Topic description"
+                    placeholder={lang === 'ar' ? 'وصف الدرس' : 'Topic description'}
                     value={topicDesc}
                     onChange={(e) => setTopicDesc(e.target.value)}
                     className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -4561,7 +6049,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  {creatingTopic ? 'Adding…' : `Add Topic to ${activeSubjectObj?.name || 'Subject'}`}
+                  {creatingTopic
+                    ? lang === 'ar' ? 'جاري الإضافة…' : 'Adding…'
+                    : lang === 'ar'
+                      ? `إضافة درس إلى ${activeSubjectObj?.name || 'المادة'}`
+                      : `Add Topic to ${activeSubjectObj?.name || 'Subject'}`}
                 </button>
               </form>
             )}
@@ -4569,7 +6061,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             <div className="max-h-80 space-y-2 overflow-y-auto">
               {subjectTopics.length === 0 ? (
                 <p className="text-xs text-slate-500">
-                  No topics inside {activeSubjectObj?.name || 'this subject'} yet.
+                  {lang === 'ar'
+                    ? `لا توجد دروس داخل ${activeSubjectObj?.name || 'هذه المادة'} بعد.`
+                    : `No topics inside ${activeSubjectObj?.name || 'this subject'} yet.`}
                 </p>
               ) : (
                 subjectTopics.map((t) =>
@@ -4580,14 +6074,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           type="text"
                           value={editTopicName}
                           onChange={(e) => setEditTopicName(e.target.value)}
-                          placeholder="Topic name"
+                          placeholder={lang === 'ar' ? 'اسم الدرس' : 'Topic name'}
                           className="sm:col-span-3 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
                         />
                         <input
                           type="text"
                           value={editTopicIcon}
                           onChange={(e) => setEditTopicIcon(e.target.value)}
-                          placeholder="Icon"
+                          placeholder={lang === 'ar' ? 'أيقونة' : 'Icon'}
                           className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-center text-xs"
                         />
                       </div>
@@ -4596,14 +6090,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           type="text"
                           value={editTopicStage}
                           onChange={(e) => setEditTopicStage(e.target.value)}
-                          placeholder="Stage group"
+                          placeholder={lang === 'ar' ? 'المرحلة الدراسية' : 'Stage group'}
                           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                         />
                         <input
                           type="text"
                           value={editTopicDesc}
                           onChange={(e) => setEditTopicDesc(e.target.value)}
-                          placeholder="Description"
+                          placeholder={lang === 'ar' ? 'الوصف' : 'Description'}
                           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                         />
                       </div>
@@ -4613,7 +6107,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           onClick={() => setEditingTopicId(null)}
                           className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-600 cursor-pointer"
                         >
-                          Cancel
+                          {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                         </button>
                         <button
                           type="button"
@@ -4621,7 +6115,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           onClick={() => handleSaveTopicEdit(t.id)}
                           className="rounded-lg bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                         >
-                          {savingTopicEdit ? 'Saving…' : 'Save Topic'}
+                          {savingTopicEdit
+                            ? lang === 'ar' ? 'جاري الحفظ…' : 'Saving…'
+                            : lang === 'ar' ? 'حفظ الدرس' : 'Save Topic'}
                         </button>
                       </div>
                     </div>
@@ -4643,14 +6139,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             onClick={() => openEditTopic(t)}
                             className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:underline cursor-pointer"
                           >
-                            <Pencil className="h-3 w-3" /> Edit
+                            <Pencil className="h-3 w-3" /> {lang === 'ar' ? 'تعديل' : 'Edit'}
                           </button>
                           <button
                             type="button"
                             onClick={async () => {
                               try {
                                 await apiRequest(`/api/topics/${t.id}`, { method: 'DELETE' });
-                                onNotify(`Removed topic "${t.name}".`, 'info');
+                                onNotify(
+                                  lang === 'ar' ? `تمت إزالة الدرس "${t.name}".` : `Removed topic "${t.name}".`,
+                                  'info',
+                                );
                                 await onRefresh();
                               } catch (err: any) {
                                 onNotify(err.message, 'error');
@@ -4658,7 +6157,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             }}
                             className="font-semibold text-rose-600 hover:underline cursor-pointer"
                           >
-                            Remove
+                            {lang === 'ar' ? 'حذف' : 'Remove'}
                           </button>
                         </div>
                       )}
@@ -4675,28 +6174,32 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           {canAdd && qPublishMode === 'batch' && (
             <div className="lg:col-span-12 min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Batch Upload Questions (Multiple Pictures + Answer Slots / MCQ)
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 break-words">
+                    {lang === 'ar'
+                      ? 'رفع الأسئلة دفعة واحدة (صور متعددة + خانات إجابة / اختيار من متعدد)'
+                      : 'Batch Upload Questions (Multiple Pictures + Answer Slots / MCQ)'}
                   </h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Select multiple question pictures at once, then write each answer underneath in as many slots as you need or switch any card to Multiple Choice (MCQ).
+                  <p className="mt-0.5 text-xs text-slate-500 break-words">
+                    {lang === 'ar'
+                      ? 'اختر عدة صور للأسئلة دفعة واحدة، ثم اكتب الإجابة أسفل كل صورة بعدد الخانات المطلوب أو حوّل أي بطاقة إلى اختيار من متعدد.'
+                      : 'Select multiple question pictures at once, then write each answer underneath in as many slots as you need or switch any card to Multiple Choice (MCQ).'}
                   </p>
                 </div>
-                <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+                <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setQPublishMode('single')}
                     className="rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
                   >
-                    Single Question
+                    {lang === 'ar' ? 'سؤال واحد' : 'Single Question'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setQPublishMode('batch')}
                     className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 shadow-sm cursor-pointer"
                   >
-                    Batch Upload ({batchItems.length})
+                    {lang === 'ar' ? `رفع دفعة (${batchItems.length})` : `Batch Upload (${batchItems.length})`}
                   </button>
                 </div>
               </div>
@@ -4704,8 +6207,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               {/* Shared Batch Defaults & Multi-File Picker */}
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                    1. Shared Batch Defaults (applied to newly added pictures)
+                  <p className="text-xs font-bold text-slate-800 uppercase tracking-wide break-words">
+                    {lang === 'ar'
+                      ? '1. الإعدادات الافتراضية المشتركة للدفعة (تُطبَّق على الصور المضافة حديثًا)'
+                      : '1. Shared Batch Defaults (applied to newly added pictures)'}
                   </p>
                   {batchItems.length > 0 && (
                     <button
@@ -4713,7 +6218,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       onClick={applyDefaultsToBatch}
                       className="rounded-lg border border-teal-300 bg-white px-3 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-50 cursor-pointer"
                     >
-                      Apply Defaults to All {batchItems.length} Card(s)
+                      {lang === 'ar'
+                        ? `تطبيق الإعدادات على كل البطاقات (${batchItems.length})`
+                        : `Apply Defaults to All ${batchItems.length} Card(s)`}
                     </button>
                   )}
                 </div>
@@ -4754,10 +6261,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     onChange={(e) => setQTargetYearGroup(e.target.value)}
                     className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
                   >
-                    <option value="">All Year Groups</option>
+                    <option value="">{lang === 'ar' ? 'كل الصفوف الدراسية' : 'All Year Groups'}</option>
                     {yearGroupOptions.map((yg) => (
                       <option key={yg} value={yg}>
-                        Only {yg}
+                        {lang === 'ar' ? `${yg} فقط` : `Only ${yg}`}
                       </option>
                     ))}
                   </select>
@@ -4767,12 +6274,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     max={500}
                     value={qPoints}
                     onChange={(e) => setQPoints(Number(e.target.value))}
-                    placeholder="Points"
+                    placeholder={lang === 'ar' ? 'النقاط' : 'Points'}
                     className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
                   />
                   <input
                     type="text"
-                    placeholder="Default Standards (optional)"
+                    placeholder={lang === 'ar' ? 'المعايير الافتراضية (اختياري)' : 'Default Standards (optional)'}
                     value={qStandardsRaw}
                     onChange={(e) => setQStandardsRaw(e.target.value)}
                     className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
@@ -4781,8 +6288,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <label className="inline-flex items-center gap-2 rounded-xl border-2 border-dashed border-teal-400 bg-white px-4 py-2.5 text-xs font-bold text-teal-800 hover:bg-teal-50 cursor-pointer">
-                    <Upload className="h-4 w-4 text-teal-600" />
-                    <span>Select Pictures (Batch — up to 25)</span>
+                    <Upload className="h-4 w-4 text-teal-600 shrink-0" />
+                    <span>{lang === 'ar' ? 'اختر الصور (دفعة — حتى 25)' : 'Select Pictures (Batch — up to 25)'}</span>
                     <input
                       type="file"
                       multiple
@@ -4804,15 +6311,15 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Add Card Without Image
+                    {lang === 'ar' ? 'إضافة بطاقة بدون صورة' : 'Add Card Without Image'}
                   </button>
                   {batchItems.length > 0 && (
                     <button
                       type="button"
                       onClick={clearBatchItems}
-                      className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer ml-auto"
+                      className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer ms-auto"
                     >
-                      Clear Batch ({batchItems.length})
+                      {lang === 'ar' ? `مسح الدفعة (${batchItems.length})` : `Clear Batch (${batchItems.length})`}
                     </button>
                   )}
                 </div>
@@ -4822,10 +6329,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               {batchItems.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-8 text-center">
                   <p className="text-sm font-semibold text-slate-700">
-                    No pictures selected yet.
+                    {lang === 'ar' ? 'لم يتم اختيار أي صور بعد.' : 'No pictures selected yet.'}
                   </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Click &ldquo;Select Pictures (Batch — up to 25)&rdquo; above to load your question diagrams. Under every picture you can enter any number of answer slots, Multiple Choice (MCQ) options, or AI explanations.
+                  <p className="mt-1 text-xs text-slate-500 break-words">
+                    {lang === 'ar'
+                      ? 'اضغط على «اختر الصور» أعلاه لتحميل صور الأسئلة. أسفل كل صورة يمكنك إدخال خانات إجابة أو خيارات متعدد أو شرح للذكاء الاصطناعي.'
+                      : 'Click "Select Pictures (Batch — up to 25)" above to load your question diagrams. Under every picture you can enter any number of answer slots, Multiple Choice (MCQ) options, or AI explanations.'}
                   </p>
                 </div>
               ) : (
@@ -4851,14 +6360,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-extrabold text-teal-800 uppercase tracking-wide">
-                            Question #{idx + 1}
+                            {lang === 'ar' ? `السؤال #${idx + 1}` : `Question #${idx + 1}`}
                           </span>
                           <button
                             type="button"
                             onClick={() => removeBatchItem(item.localId)}
                             className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                           >
-                            <Trash2 className="h-3 w-3" /> Remove
+                            <Trash2 className="h-3 w-3" /> {lang === 'ar' ? 'إزالة' : 'Remove'}
                           </button>
                         </div>
 
@@ -4882,7 +6391,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 }
                                 className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 cursor-pointer"
                               >
-                                <Compass className="h-3 w-3" /> Protractor
+                                <Compass className="h-3 w-3" /> {lang === 'ar' ? 'منقلة' : 'Protractor'}
                               </button>
                               <button
                                 type="button"
@@ -4895,14 +6404,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 }
                                 className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 cursor-pointer"
                               >
-                                <Ruler className="h-3 w-3" /> Ruler
+                                <Ruler className="h-3 w-3" /> {lang === 'ar' ? 'مسطرة' : 'Ruler'}
                               </button>
                             </div>
                           </div>
                         ) : (
                           <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-xs text-slate-600">
                             <label className="font-semibold text-slate-700 block mb-1">
-                              Attach Diagram Image (Optional)
+                              {lang === 'ar' ? 'إرفاق صورة توضيحية (اختياري)' : 'Attach Diagram Image (Optional)'}
                             </label>
                             <input
                               type="file"
@@ -4923,7 +6432,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                           <input
                             type="text"
-                            placeholder="Question Title"
+                            placeholder={lang === 'ar' ? 'عنوان السؤال' : 'Question Title'}
                             value={item.title}
                             onChange={(e) => updateItem({ title: e.target.value })}
                             className="sm:col-span-6 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold"
@@ -4943,7 +6452,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             type="number"
                             min={1}
                             max={500}
-                            title="Points"
+                            title={lang === 'ar' ? 'النقاط' : 'Points'}
                             value={item.points}
                             onChange={(e) => updateItem({ points: Math.max(1, Number(e.target.value) || 10) })}
                             className="sm:col-span-2 rounded-lg border border-slate-300 px-2 py-1.5 text-xs text-center tabular-nums font-semibold"
@@ -4953,7 +6462,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                           <input
                             type="text"
-                            placeholder="Standards (e.g. 5.NF.A.1)"
+                            placeholder={lang === 'ar' ? 'المعايير (مثال: 5.NF.A.1)' : 'Standards (e.g. 5.NF.A.1)'}
                             value={item.standardsRaw}
                             onChange={(e) => updateItem({ standardsRaw: e.target.value })}
                             className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
@@ -4962,7 +6471,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             type="number"
                             step="0.1"
                             min="0.5"
-                            placeholder="Ruler cm (optional)"
+                            placeholder={lang === 'ar' ? 'عرض المسطرة سم (اختياري)' : 'Ruler cm (optional)'}
                             value={item.widthCm}
                             onChange={(e) => updateItem({ widthCm: e.target.value })}
                             className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
@@ -4972,7 +6481,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             onChange={(e) => updateItem({ targetYearGroup: e.target.value })}
                             className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
                           >
-                            <option value="">All Year Groups</option>
+                            <option value="">{lang === 'ar' ? 'كل الصفوف الدراسية' : 'All Year Groups'}</option>
                             {yearGroupOptions.map((yg) => (
                               <option key={yg} value={yg}>
                                 {yg}
@@ -4984,7 +6493,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         {allowAudio && (
                           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-teal-200 bg-teal-50/40 px-2.5 py-1.5 text-[11px]">
                             <Headphones className="h-3.5 w-3.5 text-teal-700 shrink-0" />
-                            <span className="font-semibold text-teal-900">Audio:</span>
+                            <span className="font-semibold text-teal-900">{lang === 'ar' ? 'صوت:' : 'Audio:'}</span>
                             <input
                               type="file"
                               accept="audio/*,.mp3,.wav,.m4a,.ogg"
@@ -4997,14 +6506,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         {/* Per-Card Answer Mode Switcher */}
                         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-slate-700">Answer Type</span>
+                            <span className="text-[11px] font-bold text-slate-700">
+                              {lang === 'ar' ? 'نوع الإجابة' : 'Answer Type'}
+                            </span>
                             <div className="flex flex-wrap gap-1">
                               {(
                                 [
-                                  { id: 'short', label: 'Answer Slots' },
-                                  { id: 'mcq', label: 'MCQ' },
-                                  { id: 'match', label: 'Match' },
-                                  { id: 'explanation', label: 'Explanation (AI)' },
+                                  { id: 'short', label: lang === 'ar' ? 'خانات إجابة' : 'Answer Slots' },
+                                  { id: 'mcq', label: lang === 'ar' ? 'اختيار من متعدد' : 'MCQ' },
+                                  { id: 'match', label: lang === 'ar' ? 'توصيل' : 'Match' },
+                                  { id: 'explanation', label: lang === 'ar' ? 'شرح (ذكاء اصطناعي)' : 'Explanation (AI)' },
                                 ] as const
                               ).map((m) => (
                                 <button
@@ -5032,7 +6543,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 >
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-[11px] font-bold text-slate-700">
-                                      Slot {sIdx + 1}
+                                      {lang === 'ar' ? `الخانة ${sIdx + 1}` : `Slot ${sIdx + 1}`}
                                     </span>
                                     {item.shortSlots.length > 1 && (
                                       <button
@@ -5044,13 +6555,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                         }
                                         className="text-[11px] font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
                                       >
-                                        Remove
+                                        {lang === 'ar' ? 'إزالة' : 'Remove'}
                                       </button>
                                     )}
                                   </div>
                                   <input
                                     type="text"
-                                    placeholder={`Question for Slot ${sIdx + 1} (optional, e.g. Find angle x)`}
+                                    placeholder={
+                                      lang === 'ar'
+                                        ? `سؤال للخانة ${sIdx + 1} (اختياري، مثال: أوجد قياس الزاوية س)`
+                                        : `Question for Slot ${sIdx + 1} (optional, e.g. Find angle x)`
+                                    }
                                     value={slot.prompt}
                                     onChange={(e) => {
                                       const next = [...item.shortSlots];
@@ -5062,9 +6577,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                   <input
                                     type="text"
                                     placeholder={
-                                      sIdx === 0
-                                        ? 'Accepted answer(s) (e.g. 60, 60°, sixty)'
-                                        : `Slot ${sIdx + 1} accepted answers (comma-separated)`
+                                      lang === 'ar'
+                                        ? sIdx === 0
+                                          ? 'الإجابات المقبولة (مفصولة بفاصلة)'
+                                          : `إجابات الخانة ${sIdx + 1} المقبولة (مفصولة بفاصلة)`
+                                        : sIdx === 0
+                                          ? 'Accepted answer(s) (e.g. 60, 60°, sixty)'
+                                          : `Slot ${sIdx + 1} accepted answers (comma-separated)`
                                     }
                                     value={slot.answers}
                                     onChange={(e) => {
@@ -5097,7 +6616,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 }
                                 className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 cursor-pointer"
                               >
-                                <Plus className="h-3 w-3" /> Add Slot ({item.shortSlots.length})
+                                <Plus className="h-3 w-3" />{' '}
+                                {lang === 'ar' ? `إضافة خانة (${item.shortSlots.length})` : `Add Slot (${item.shortSlots.length})`}
                               </button>
                             </div>
                           )}
@@ -5120,7 +6640,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                     </span>
                                     <input
                                       type="text"
-                                      placeholder={`Choice ${String.fromCharCode(65 + oIdx)}`}
+                                      placeholder={
+                                        lang === 'ar'
+                                          ? `الاختيار ${String.fromCharCode(65 + oIdx)}`
+                                          : `Choice ${String.fromCharCode(65 + oIdx)}`
+                                      }
                                       value={opt}
                                       onChange={(e) => {
                                         const next = [...item.mcqOptions];
@@ -5146,7 +6670,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                         }}
                                         className="text-[11px] font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
                                       >
-                                        Remove
+                                        {lang === 'ar' ? 'إزالة' : 'Remove'}
                                       </button>
                                     )}
                                   </div>
@@ -5158,7 +6682,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                   onClick={() => updateItem({ mcqOptions: [...item.mcqOptions, ''] })}
                                   className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
                                 >
-                                  <Plus className="h-3 w-3" /> Add Choice
+                                  <Plus className="h-3 w-3" /> {lang === 'ar' ? 'إضافة اختيار' : 'Add Choice'}
                                 </button>
                               )}
                             </div>
@@ -5176,14 +6700,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             <div className="space-y-1.5">
                               <input
                                 type="text"
-                                placeholder="Question / prompt for this explanation slot (optional)"
+                                placeholder={
+                                  lang === 'ar'
+                                    ? 'سؤال أو نص لهذه الخانة (اختياري)'
+                                    : 'Question / prompt for this explanation slot (optional)'
+                                }
                                 value={item.explanationPrompt}
                                 onChange={(e) => updateItem({ explanationPrompt: e.target.value })}
                                 className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
                               />
                               <textarea
                                 rows={2}
-                                placeholder="Model answer / key meaning (AI grades student response for meaning)"
+                                placeholder={
+                                  lang === 'ar'
+                                    ? 'الإجابة النموذجية / المعنى المطلوب (يقيّم الذكاء الاصطناعي إجابة الطالب حسب المعنى)'
+                                    : 'Model answer / key meaning (AI grades student response for meaning)'
+                                }
                                 value={item.explanationText}
                                 onChange={(e) => updateItem({ explanationText: e.target.value })}
                                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -5207,8 +6739,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   >
                     <Upload className="h-4 w-4" />
                     {publishingBatch
-                      ? 'Uploading Batch…'
-                      : `Publish Batch (${batchItems.length} Question${batchItems.length === 1 ? '' : 's'})`}
+                      ? lang === 'ar'
+                        ? 'جاري رفع الدفعة…'
+                        : 'Uploading Batch…'
+                      : lang === 'ar'
+                        ? `نشر الدفعة (${batchItems.length} ${batchItems.length === 1 ? 'سؤال' : 'أسئلة'})`
+                        : `Publish Batch (${batchItems.length} Question${batchItems.length === 1 ? '' : 's'})`}
                   </button>
                 </div>
               )}
@@ -5221,14 +6757,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5"
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Publish Visual Practice Question</h3>
-                <p className="mt-0.5 text-xs text-slate-500">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 break-words">
+                  {lang === 'ar' ? 'نشر سؤال تدريبي مرئي' : 'Publish Visual Practice Question'}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500 break-words">
                   {isOwner
-                    ? 'Questions you add appear for teachers only, who can assign them to all students or selected students.'
+                    ? lang === 'ar'
+                      ? 'الأسئلة التي تضيفها تظهر للمعلمين فقط، ويمكنهم تعيينها لجميع الطلاب أو لطلاب محددين.'
+                      : 'Questions you add appear for teachers only, who can assign them to all students or selected students.'
                     : isOwnerOrAdmin
-                      ? 'Upload questions to any subject topic. As Admin you can also remove questions.'
-                      : 'Upload questions inside your assigned subjects and use the Protractor or Ruler to measure angles.'}
+                      ? lang === 'ar'
+                        ? 'ارفع الأسئلة إلى أي درس في أي مادة. بصفتك مشرفًا يمكنك أيضًا حذف الأسئلة.'
+                        : 'Upload questions to any subject topic. As Admin you can also remove questions.'
+                      : lang === 'ar'
+                        ? 'ارفع الأسئلة داخل موادك المعينة واستخدم المنقلة أو المسطرة لقياس الزوايا والأطوال.'
+                        : 'Upload questions inside your assigned subjects and use the Protractor or Ruler to measure angles.'}
                 </p>
               </div>
               <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 shrink-0">
@@ -5237,14 +6781,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   onClick={() => setQPublishMode('single')}
                   className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-900 shadow-sm cursor-pointer"
                 >
-                  Single
+                  {lang === 'ar' ? 'مفرد' : 'Single'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setQPublishMode('batch')}
                   className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
-                  Batch Upload
+                  {lang === 'ar' ? 'رفع دفعة' : 'Batch Upload'}
                 </button>
               </div>
             </div>
@@ -5285,10 +6829,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               onChange={(e) => setQTargetYearGroup(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
-              <option value="">All Year Groups (No restriction)</option>
+              <option value="">{lang === 'ar' ? 'كل الصفوف الدراسية (بدون تقييد)' : 'All Year Groups (No restriction)'}</option>
               {yearGroupOptions.map((yg) => (
                 <option key={yg} value={yg}>
-                  Only {yg}
+                  {lang === 'ar' ? `${yg} فقط` : `Only ${yg}`}
                 </option>
               ))}
             </select>
@@ -5297,7 +6841,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 <input
                   type="text"
                   required
-                  placeholder="Question Title"
+                  placeholder={lang === 'ar' ? 'عنوان السؤال' : 'Question Title'}
                   value={qTitle}
                   onChange={(e) => setQTitle(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -5318,7 +6862,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Diagram / Worksheet Image {qAudioFile || qAnswerMode !== 'short' ? '(Optional)' : ''}
+                  {lang === 'ar' ? 'صورة التمرين / الرسم البياني' : 'Diagram / Worksheet Image'}{' '}
+                  {qAudioFile || qAnswerMode !== 'short' ? (lang === 'ar' ? '(اختياري)' : '(Optional)') : ''}
                 </label>
                 <input
                   type="file"
@@ -5330,13 +6875,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Picture width cm (for Ruler)
+                  {lang === 'ar' ? 'عرض الصورة بالسنتيمتر (للمسطرة)' : 'Picture width cm (for Ruler)'}
                 </label>
                 <input
                   type="number"
                   step="0.1"
                   min="0.5"
-                  placeholder="Optional cm"
+                  placeholder={lang === 'ar' ? 'سم اختياري' : 'Optional cm'}
                   value={qWidthCm}
                   onChange={(e) => setQWidthCm(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -5353,7 +6898,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-3 space-y-2">
                 <label className="flex items-center gap-1.5 text-xs font-semibold text-teal-900">
                   <Headphones className="h-3.5 w-3.5 text-teal-700" />
-                  Listening Exercise Audio (Optional — MP3, WAV, M4A, OGG)
+                  {lang === 'ar' ? 'ملف صوتي للاستماع (اختياري — MP3, WAV, M4A, OGG)' : 'Listening Exercise Audio (Optional — MP3, WAV, M4A, OGG)'}
                 </label>
                 <input
                   type="file"
@@ -5370,7 +6915,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-700">
-                  Geometry Measuring Tools
+                  {lang === 'ar' ? 'أدوات القياس الهندسية' : 'Geometry Measuring Tools'}
                 </span>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -5381,7 +6926,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
                   >
                     <Compass className="h-3.5 w-3.5" />
-                    Protractor
+                    {lang === 'ar' ? 'منقلة' : 'Protractor'}
                   </button>
                   <button
                     type="button"
@@ -5391,19 +6936,21 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
                   >
                     <Ruler className="h-3.5 w-3.5" />
-                    Ruler
+                    {lang === 'ar' ? 'مسطرة' : 'Ruler'}
                   </button>
                 </div>
               </div>
               {qPreviewUrl ? (
                 <img
                   src={qPreviewUrl}
-                  alt="Question diagram preview"
+                  alt={lang === 'ar' ? 'معاينة صورة السؤال' : 'Question diagram preview'}
                   className="h-32 w-full rounded-lg bg-white object-contain border border-slate-200"
                 />
               ) : (
-                <p className="text-[11px] text-slate-500">
-                  Open the interactive Protractor or Ruler anytime, or upload a diagram image above to measure directly on top of it.
+                <p className="text-[11px] text-slate-500 break-words">
+                  {lang === 'ar'
+                    ? 'افتح المنقلة أو المسطرة التفاعلية في أي وقت، أو ارفع صورة أعلاه للقياس عليها مباشرة.'
+                    : 'Open the interactive Protractor or Ruler anytime, or upload a diagram image above to measure directly on top of it.'}
                 </p>
               )}
             </div>
@@ -5411,7 +6958,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             <div className="space-y-3 border-t border-slate-200 pt-3">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  How Should Student Answers Be Checked?
+                  {lang === 'ar' ? 'كيف يتم تصحيح إجابات الطلاب؟' : 'How Should Student Answers Be Checked?'}
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -5420,13 +6967,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       setQAnswerMode('short');
                       setAnswerGroups([]);
                     }}
-                    className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`rounded-lg border px-3 py-2 text-start text-xs font-semibold transition-colors cursor-pointer ${
                       qAnswerMode === 'short'
                         ? 'border-blue-600 bg-blue-50 text-blue-900'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                     }`}
                   >
-                    Short Answer / Number
+                    {lang === 'ar' ? 'إجابة قصيرة / رقم' : 'Short Answer / Number'}
                   </button>
                   <button
                     type="button"
@@ -5434,13 +6981,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       setQAnswerMode('mcq');
                       setAnswerGroups([]);
                     }}
-                    className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`rounded-lg border px-3 py-2 text-start text-xs font-semibold transition-colors cursor-pointer ${
                       qAnswerMode === 'mcq'
                         ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                     }`}
                   >
-                    Multiple Choice (MCQ)
+                    {lang === 'ar' ? 'اختيار من متعدد' : 'Multiple Choice (MCQ)'}
                   </button>
                   <button
                     type="button"
@@ -5448,13 +6995,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       setQAnswerMode('match');
                       setAnswerGroups([]);
                     }}
-                    className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`rounded-lg border px-3 py-2 text-start text-xs font-semibold transition-colors cursor-pointer ${
                       qAnswerMode === 'match'
                         ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                     }`}
                   >
-                    Match Pairs
+                    {lang === 'ar' ? 'توصيل الأزواج' : 'Match Pairs'}
                   </button>
                   <button
                     type="button"
@@ -5462,13 +7009,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       setQAnswerMode('explanation');
                       setAnswerGroups([]);
                     }}
-                    className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`rounded-lg border px-3 py-2 text-start text-xs font-semibold transition-colors cursor-pointer ${
                       qAnswerMode === 'explanation'
                         ? 'border-teal-600 bg-teal-50 text-teal-900'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                     }`}
                   >
-                    Explanation (AI Meaning)
+                    {lang === 'ar' ? 'شرح (تقييم المعنى بالذكاء)' : 'Explanation (AI Meaning)'}
                   </button>
                 </div>
               </div>
@@ -5479,7 +7026,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 <div className="space-y-2.5 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-indigo-950">
-                      Choices (click the circle to mark the correct answer)
+                      {lang === 'ar'
+                        ? 'الاختيارات (اضغط الدائرة لتحديد الإجابة الصحيحة)'
+                        : 'Choices (click the circle to mark the correct answer)'}
                     </label>
                     {mcqOptions.length < 6 && (
                       <button
@@ -5487,7 +7036,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         onClick={() => setMcqOptions((prev) => [...prev, ''])}
                         className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
                       >
-                        <Plus className="h-3 w-3" /> Add Choice
+                        <Plus className="h-3 w-3" /> {lang === 'ar' ? 'إضافة اختيار' : 'Add Choice'}
                       </button>
                     )}
                   </div>
@@ -5501,7 +7050,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             name="bank-mcq-correct"
                             checked={isCorrect}
                             onChange={() => setMcqCorrectIdx(idx)}
-                            title="Mark as correct option"
+                            title={lang === 'ar' ? 'تحديد كإجابة صحيحة' : 'Mark as correct option'}
                             className="h-4 w-4 accent-indigo-600 cursor-pointer shrink-0"
                           />
                           <span className="w-5 text-xs font-bold text-slate-500">
@@ -5509,7 +7058,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           </span>
                           <input
                             type="text"
-                            placeholder={`Choice ${String.fromCharCode(65 + idx)}`}
+                            placeholder={lang === 'ar' ? `الاختيار ${String.fromCharCode(65 + idx)}` : `Choice ${String.fromCharCode(65 + idx)}`}
                             value={opt}
                             onChange={(e) => {
                               const next = [...mcqOptions];
@@ -5533,7 +7082,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               }}
                               className="text-xs font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
                             >
-                              Remove
+                              {lang === 'ar' ? 'إزالة' : 'Remove'}
                             </button>
                           )}
                         </div>
@@ -5544,18 +7093,28 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               ) : qAnswerMode === 'explanation' ? (
                 <div className="space-y-2 rounded-lg border border-teal-200 bg-teal-50/50 p-3">
                   <label className="block text-xs font-semibold text-teal-950">
-                    Model Answer / Key Meaning (AI accepts any student wording with the same meaning)
+                    {lang === 'ar'
+                      ? 'الإجابة النموذجية / المعنى المطلوب (يقبل الذكاء الاصطناعي أي صياغة بنفس المعنى)'
+                      : 'Model Answer / Key Meaning (AI accepts any student wording with the same meaning)'}
                   </label>
                   <input
                     type="text"
-                    placeholder="Question for this explanation part (optional, e.g. Explain why light bends)"
+                    placeholder={
+                      lang === 'ar'
+                        ? 'سؤال لهذا الجزء (اختياري، مثال: اشرح لماذا ينكسر الضوء)'
+                        : 'Question for this explanation part (optional, e.g. Explain why light bends)'
+                    }
                     value={explanationPartPrompt}
                     onChange={(e) => setExplanationPartPrompt(e.target.value)}
                     className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
                   />
                   <textarea
                     rows={3}
-                    placeholder="e.g. Plants use sunlight energy in photosynthesis to turn water and carbon dioxide into glucose (sugar) and oxygen."
+                    placeholder={
+                      lang === 'ar'
+                        ? 'مثال: تستخدم النباتات طاقة الشمس في البناء الضوئي لتحويل الماء وثاني أكسيد الكربون إلى جلوكوز وأكسجين.'
+                        : 'e.g. Plants use sunlight energy in photosynthesis to turn water and carbon dioxide into glucose (sugar) and oxygen.'
+                    }
                     value={explanationModelText}
                     onChange={(e) => setExplanationModelText(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
@@ -5566,18 +7125,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       className="space-y-1 rounded-lg border border-teal-200 bg-white px-3 py-2 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <strong className="text-teal-900">Part {idx + 1}</strong>
+                        <strong className="text-teal-900">
+                          {lang === 'ar' ? `الجزء ${idx + 1}` : `Part ${idx + 1}`}
+                        </strong>
                         <button
                           type="button"
                           onClick={() => setAnswerGroups((prev) => prev.filter((_, i) => i !== idx))}
                           className="font-bold text-rose-600 cursor-pointer"
                         >
-                          Remove
+                          {lang === 'ar' ? 'إزالة' : 'Remove'}
                         </button>
                       </div>
                       <input
                         type="text"
-                        placeholder={`Question for Part ${idx + 1} (optional)`}
+                        placeholder={lang === 'ar' ? `سؤال للجزء ${idx + 1} (اختياري)` : `Question for Part ${idx + 1} (optional)`}
                         value={g.prompt || ''}
                         onChange={(e) =>
                           setAnswerGroups((prev) =>
@@ -5588,12 +7149,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         }
                         className="w-full rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
                       />
-                      <p className="text-slate-700">{g.values.join(' OR ')}</p>
+                      <p className="text-slate-700 break-words">{g.values.join(lang === 'ar' ? ' أو ' : ' OR ')}</p>
                     </div>
                   ))}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] text-teal-800">
-                      Commas are preserved — students do not need to match your exact words.
+                      {lang === 'ar'
+                        ? 'تُحفظ الفواصل — لا يُشترط تطابق الكلمات حرفيًا.'
+                        : 'Commas are preserved — students do not need to match your exact words.'}
                     </span>
                     <button
                       type="button"
@@ -5610,14 +7173,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       }}
                       className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
                     >
-                      <Plus className="h-3.5 w-3.5" /> Add Extra Part
+                      <Plus className="h-3.5 w-3.5" /> {lang === 'ar' ? 'إضافة جزء آخر' : 'Add Extra Part'}
                     </button>
                   </div>
                 </div>
               ) : (
                 <div className="space-y-2.5">
                   <label className="block text-xs font-semibold text-slate-700">
-                    Accepted Answer Slots (optional question + comma-separated answers per slot)
+                    {lang === 'ar'
+                      ? 'خانات الإجابات المقبولة (سؤال اختياري + إجابات مفصولة بفواصل لكل خانة)'
+                      : 'Accepted Answer Slots (optional question + comma-separated answers per slot)'}
                   </label>
                   {answerGroups.map((g, idx) => (
                     <div
@@ -5625,18 +7190,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-slate-800">Slot {idx + 1}</span>
+                        <span className="font-bold text-slate-800">
+                          {lang === 'ar' ? `الخانة ${idx + 1}` : `Slot ${idx + 1}`}
+                        </span>
                         <button
                           type="button"
                           onClick={() => setAnswerGroups((prev) => prev.filter((_, i) => i !== idx))}
                           className="font-bold text-rose-600 cursor-pointer"
                         >
-                          Remove
+                          {lang === 'ar' ? 'إزالة' : 'Remove'}
                         </button>
                       </div>
                       <input
                         type="text"
-                        placeholder={`Question for Slot ${idx + 1} (optional)`}
+                        placeholder={lang === 'ar' ? `سؤال للخانة ${idx + 1} (اختياري)` : `Question for Slot ${idx + 1} (optional)`}
                         value={g.prompt || ''}
                         onChange={(e) =>
                           setAnswerGroups((prev) =>
@@ -5647,8 +7214,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         }
                         className="w-full rounded border border-slate-200 bg-white px-2.5 py-1 text-xs focus:border-blue-600 focus:outline-none"
                       />
-                      <p className="text-slate-700">
-                        <span className="font-semibold text-slate-500">Accepted: </span>
+                      <p className="text-slate-700 break-words">
+                        <span className="font-semibold text-slate-500">
+                          {lang === 'ar' ? 'المقبولة: ' : 'Accepted: '}
+                        </span>
                         {g.values.join(', ')}
                       </p>
                     </div>
@@ -5656,7 +7225,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
                     <input
                       type="text"
-                      placeholder="Question for this slot (optional, e.g. Find angle x)"
+                      placeholder={
+                        lang === 'ar'
+                          ? 'سؤال لهذه الخانة (اختياري، مثال: أوجد قياس الزاوية س)'
+                          : 'Question for this slot (optional, e.g. Find angle x)'
+                      }
                       value={newGroupPrompt}
                       onChange={(e) => setNewGroupPrompt(e.target.value)}
                       className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
@@ -5664,7 +7237,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     <div className="flex gap-2">
                       <input
                         type="text"
-                        placeholder="Accepted answers (e.g. 60, 60°, sixty)"
+                        placeholder={lang === 'ar' ? 'الإجابات المقبولة (مثال: 60، 60°، ستون)' : 'Accepted answers (e.g. 60, 60°, sixty)'}
                         value={newGroupRaw}
                         onChange={(e) => setNewGroupRaw(e.target.value)}
                         className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
@@ -5687,7 +7260,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         }}
                         className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white cursor-pointer shrink-0"
                       >
-                        <Plus className="h-3.5 w-3.5" /> Add Slot
+                        <Plus className="h-3.5 w-3.5" /> {lang === 'ar' ? 'إضافة خانة' : 'Add Slot'}
                       </button>
                     </div>
                     {isTopicMath(qTopicId) && (
@@ -5705,11 +7278,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Standards (Optional — 1 or more, comma-separated, e.g. 5.NF.A.1, MP.2)
+                {lang === 'ar'
+                  ? 'المعايير (اختياري — معيار واحد أو أكثر مفصولة بفواصل)'
+                  : 'Standards (Optional — 1 or more, comma-separated, e.g. 5.NF.A.1, MP.2)'}
               </label>
               <input
                 type="text"
-                placeholder="e.g. 5.NF.A.1, CCSS.MATH.5.G.A.1"
+                placeholder={lang === 'ar' ? 'مثال: 5.NF.A.1, CCSS.MATH.5.G.A.1' : 'e.g. 5.NF.A.1, CCSS.MATH.5.G.A.1'}
                 value={qStandardsRaw}
                 onChange={(e) => setQStandardsRaw(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -5721,25 +7296,41 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               disabled={publishingQ || editableTopics.length === 0}
               className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
             >
-              {publishingQ ? 'Publishing…' : 'Publish Question'}
+              {publishingQ
+                ? lang === 'ar'
+                  ? 'جاري النشر…'
+                  : 'Publishing…'
+                : lang === 'ar'
+                  ? 'نشر السؤال'
+                  : 'Publish Question'}
             </button>
           </form>
           )}
 
           <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 space-y-4 ${!canAdd || qPublishMode === 'batch' ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 tabular-nums">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 tabular-nums break-words">
                   {isOwner && qFilterOrigin === 'teachers'
-                    ? `Teacher Question Bank (${filteredQs.length})`
-                    : `Published Questions (${filteredQs.length})`}
+                    ? lang === 'ar'
+                      ? `بنك أسئلة المعلمين (${filteredQs.length})`
+                      : `Teacher Question Bank (${filteredQs.length})`
+                    : lang === 'ar'
+                      ? `الأسئلة المنشورة (${filteredQs.length})`
+                      : `Published Questions (${filteredQs.length})`}
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 break-words">
                   {isOwner
-                    ? `All teacher-uploaded questions (${teacherBankCount}) are saved here with contributor details. Select questions to assign or send to other teachers.`
+                    ? lang === 'ar'
+                      ? `جميع الأسئلة التي رفعها المعلمون (${teacherBankCount}) محفوظة هنا مع تفاصيل المضيف. اختر الأسئلة لتعيينها أو إرسالها لمعلمين آخرين.`
+                      : `All teacher-uploaded questions (${teacherBankCount}) are saved here with contributor details. Select questions to assign or send to other teachers.`
                     : sharedToMeCount > 0
-                      ? `Includes ${sharedToMeCount} question(s) sent to you by the Platform Owner. Select multiple questions to assign together.`
-                      : 'Select one or multiple questions using checkboxes to assign them together to a class, year group, or students.'}
+                      ? lang === 'ar'
+                        ? `يتضمن ${sharedToMeCount} سؤالاً مرسلاً إليك من مالك المنصة. اختر عدة أسئلة لتعيينها معًا.`
+                        : `Includes ${sharedToMeCount} question(s) sent to you by the Platform Owner. Select multiple questions to assign together.`
+                      : lang === 'ar'
+                        ? 'اختر سؤالاً واحدًا أو أكثر باستخدام مربعات الاختيار لتعيينها معًا لفصل أو صف أو طلاب محددين.'
+                        : 'Select one or multiple questions using checkboxes to assign them together to a class, year group, or students.'}
                 </p>
               </div>
               {!readOnly && filteredQs.length > 0 && (
@@ -5757,7 +7348,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     }}
                     className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {allVisibleSelected ? 'Deselect All' : `Select All (${filteredQs.length})`}
+                    {allVisibleSelected
+                      ? lang === 'ar'
+                        ? 'إلغاء تحديد الكل'
+                        : 'Deselect All'
+                      : lang === 'ar'
+                        ? `تحديد الكل (${filteredQs.length})`
+                        : `Select All (${filteredQs.length})`}
                   </button>
                   {selectedQuestionIds.length > 0 && (
                     <button
@@ -5768,7 +7365,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       }}
                       className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Clear
+                      {lang === 'ar' ? 'مسح' : 'Clear'}
                     </button>
                   )}
                 </div>
@@ -5777,13 +7374,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative flex-1 min-w-[180px]">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={qSearchQuery}
                   onChange={(e) => setQSearchQuery(e.target.value)}
-                  placeholder="Search title, teacher, school, or standard…"
-                  className="w-full rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-sm"
+                  placeholder={
+                    lang === 'ar'
+                      ? 'ابحث بالعنوان أو المعلم أو المدرسة أو المعيار…'
+                      : 'Search title, teacher, school, or standard…'
+                  }
+                  className="w-full rounded-lg border border-slate-200 py-1.5 ps-8 pe-3 text-sm"
                 />
               </div>
               <select
@@ -5793,15 +7394,19 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 }
                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
               >
-                <option value="all">All Questions</option>
+                <option value="all">{lang === 'ar' ? 'كل الأسئلة' : 'All Questions'}</option>
                 {isOwner && (
-                  <option value="teachers">Teacher Question Bank ({teacherBankCount})</option>
+                  <option value="teachers">
+                    {lang === 'ar' ? `بنك أسئلة المعلمين (${teacherBankCount})` : `Teacher Question Bank (${teacherBankCount})`}
+                  </option>
                 )}
                 {currentUser.role === 'teacher' && (
-                  <option value="shared_to_me">Sent by Owner ({sharedToMeCount})</option>
+                  <option value="shared_to_me">
+                    {lang === 'ar' ? `مرسل من المالك (${sharedToMeCount})` : `Sent by Owner (${sharedToMeCount})`}
+                  </option>
                 )}
-                <option value="owner">Added by Owner</option>
-                <option value="mine">My Uploads</option>
+                <option value="owner">{lang === 'ar' ? 'أضافه المالك' : 'Added by Owner'}</option>
+                <option value="mine">{lang === 'ar' ? 'مرفوعاتي' : 'My Uploads'}</option>
               </select>
               {isOwner && (
                 <>
@@ -5810,7 +7415,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     onChange={(e) => setQFilterSchool(e.target.value)}
                     className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
                   >
-                    <option value="all">All Schools</option>
+                    <option value="all">{lang === 'ar' ? 'كل المدارس' : 'All Schools'}</option>
                     {schools.map((sc) => (
                       <option key={sc.id} value={sc.id}>
                         {sc.name}
@@ -5822,7 +7427,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     onChange={(e) => setQFilterTeacher(e.target.value)}
                     className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
                   >
-                    <option value="all">All Teachers ({teacherContributors.length})</option>
+                    <option value="all">
+                      {lang === 'ar' ? `كل المعلمين (${teacherContributors.length})` : `All Teachers (${teacherContributors.length})`}
+                    </option>
                     {teacherContributors.map((tc) => (
                       <option key={tc.id} value={tc.id}>
                         {tc.name}
@@ -5840,7 +7447,15 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 }}
                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
               >
-                <option value="all">{isOwnerOrAdmin ? 'All Subjects' : 'My Subject(s)'}</option>
+                <option value="all">
+                  {isOwnerOrAdmin
+                    ? lang === 'ar'
+                      ? 'كل المواد'
+                      : 'All Subjects'
+                    : lang === 'ar'
+                      ? 'موادي'
+                      : 'My Subject(s)'}
+                </option>
                 {(isOwnerOrAdmin ? subjects : editableSubjects).map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.icon} {s.name}
@@ -5852,7 +7467,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 onChange={(e) => setQFilterTopic(e.target.value)}
                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
               >
-                <option value="all">All Topics</option>
+                <option value="all">{lang === 'ar' ? 'كل الدروس' : 'All Topics'}</option>
                 {topics
                   .filter((t) => qFilterSubject === 'all' || t.subject_id === qFilterSubject)
                   .map((t) => (
@@ -5867,7 +7482,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <p className="text-xs font-bold text-slate-900 tabular-nums">
-                    {selectedQuestionIds.length} question{selectedQuestionIds.length === 1 ? '' : 's'} selected
+                    {lang === 'ar'
+                      ? `تم تحديد ${selectedQuestionIds.length} ${selectedQuestionIds.length === 1 ? 'سؤال' : 'أسئلة'}`
+                      : `${selectedQuestionIds.length} question${selectedQuestionIds.length === 1 ? '' : 's'} selected`}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -5883,8 +7500,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     >
                       <Users className="h-3.5 w-3.5" />
                       {bulkAssignOpen
-                        ? 'Hide Bulk Assign'
-                        : `Assign Selected (${selectedQuestionIds.length})`}
+                        ? lang === 'ar'
+                          ? 'إخفاء التعيين الجماعي'
+                          : 'Hide Bulk Assign'
+                        : lang === 'ar'
+                          ? `تعيين المحدد (${selectedQuestionIds.length})`
+                          : `Assign Selected (${selectedQuestionIds.length})`}
                     </button>
                     {isOwner && (
                       <button
@@ -5893,7 +7514,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Send className="h-3.5 w-3.5" />
-                        Send to Teachers ({selectedQuestionIds.length})
+                        {lang === 'ar'
+                          ? `إرسال إلى المعلمين (${selectedQuestionIds.length})`
+                          : `Send to Teachers (${selectedQuestionIds.length})`}
                       </button>
                     )}
                   </div>
@@ -5902,16 +7525,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 {bulkAssignOpen && (
                   <div className="rounded-lg border border-blue-200 bg-white p-3 space-y-2.5 text-xs">
                     <p className="font-bold text-slate-900">
-                      Assign all {selectedQuestionIds.length} selected question{selectedQuestionIds.length === 1 ? '' : 's'} to:
+                      {lang === 'ar'
+                        ? `تعيين جميع الأسئلة المحددة (${selectedQuestionIds.length}) إلى:`
+                        : `Assign all ${selectedQuestionIds.length} selected question${selectedQuestionIds.length === 1 ? '' : 's'} to:`}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {(
                         [
-                          { id: 'none', label: 'Teachers Only' },
-                          { id: 'all', label: 'All Students' },
-                          { id: 'class', label: 'Class' },
-                          { id: 'year_group', label: 'Year Group' },
-                          { id: 'selected', label: 'Specific Students' },
+                          { id: 'none', label: lang === 'ar' ? 'المعلمون فقط' : 'Teachers Only' },
+                          { id: 'all', label: lang === 'ar' ? 'كل الطلاب' : 'All Students' },
+                          { id: 'class', label: lang === 'ar' ? 'فصل' : 'Class' },
+                          { id: 'year_group', label: lang === 'ar' ? 'صف دراسي' : 'Year Group' },
+                          { id: 'selected', label: lang === 'ar' ? 'طلاب محددون' : 'Specific Students' },
                         ] as const
                       ).map((opt) => (
                         <button
@@ -5935,7 +7560,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         onChange={(e) => setBulkAssignClassId(e.target.value)}
                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       >
-                        <option value="">Select Class…</option>
+                        <option value="">{lang === 'ar' ? 'اختر الفصل…' : 'Select Class…'}</option>
                         {classes.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name}
@@ -5950,7 +7575,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         onChange={(e) => setBulkAssignYearGroup(e.target.value)}
                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       >
-                        <option value="">Select Year Group…</option>
+                        <option value="">{lang === 'ar' ? 'اختر الصف الدراسي…' : 'Select Year Group…'}</option>
                         {yearGroupOptions.map((yg) => (
                           <option key={yg} value={yg}>
                             {yg}
@@ -5966,7 +7591,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             type="text"
                             value={bulkAssignStudentSearch}
                             onChange={(e) => setBulkAssignStudentSearch(e.target.value)}
-                            placeholder="Filter students by name or class…"
+                            placeholder={lang === 'ar' ? 'صفِّ الطلاب بالاسم أو الفصل…' : 'Filter students by name or class…'}
                             className="flex-1 min-w-[160px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
                           />
                           <button
@@ -5974,19 +7599,21 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             onClick={() => setBulkAssignStudentIds(students.map((s) => s.id))}
                             className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                           >
-                            Select All ({students.length})
+                            {lang === 'ar' ? `تحديد الكل (${students.length})` : `Select All (${students.length})`}
                           </button>
                           <button
                             type="button"
                             onClick={() => setBulkAssignStudentIds([])}
                             className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-500 hover:bg-slate-50 cursor-pointer"
                           >
-                            Clear
+                            {lang === 'ar' ? 'مسح' : 'Clear'}
                           </button>
                         </div>
                         <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/50 p-2 space-y-1">
                           {students.length === 0 ? (
-                            <p className="text-slate-500">No students available in your scope.</p>
+                            <p className="text-slate-500">
+                              {lang === 'ar' ? 'لا يوجد طلاب متاحون في نطاقك.' : 'No students available in your scope.'}
+                            </p>
                           ) : (
                             students
                               .filter((st) => {
@@ -6031,7 +7658,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         onClick={() => setBulkAssignOpen(false)}
                         className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-600 cursor-pointer"
                       >
-                        Cancel
+                        {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                       </button>
                       <button
                         type="button"
@@ -6040,8 +7667,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         className="rounded-lg bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                       >
                         {savingBulkAssign
-                          ? 'Assigning…'
-                          : `Apply to ${selectedQuestionIds.length} Question${selectedQuestionIds.length === 1 ? '' : 's'}`}
+                          ? lang === 'ar'
+                            ? 'جاري التعيين…'
+                            : 'Assigning…'
+                          : lang === 'ar'
+                            ? `تطبيق على ${selectedQuestionIds.length} ${selectedQuestionIds.length === 1 ? 'سؤال' : 'أسئلة'}`
+                            : `Apply to ${selectedQuestionIds.length} Question${selectedQuestionIds.length === 1 ? '' : 's'}`}
                       </button>
                     </div>
                   </div>
@@ -6050,8 +7681,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             )}
 
             {filteredQs.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center text-sm text-slate-500">
-                No questions match the current filters. Try clearing filters or upload a new question.
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center text-sm text-slate-500 break-words">
+                {lang === 'ar'
+                  ? 'لا توجد أسئلة تطابق عوامل التصفية الحالية. جرّب مسح الفلاتر أو ارفع سؤالاً جديدًا.'
+                  : 'No questions match the current filters. Try clearing filters or upload a new question.'}
               </div>
             ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -6102,13 +7735,15 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               onChange={() => toggleSelectQuestion(q.id)}
                               className="h-4 w-4 rounded border-slate-300 text-blue-600"
                             />
-                            <span>{isSelected ? 'Selected' : 'Select'}</span>
+                            <span>
+                              {isSelected ? (lang === 'ar' ? 'محدد' : 'Selected') : lang === 'ar' ? 'تحديد' : 'Select'}
+                            </span>
                           </label>
                         ) : (
                           <span />
                         )}
                         <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
-                          {q.points} pts
+                          {lang === 'ar' ? `${q.points} نقطة` : `${q.points} pts`}
                         </span>
                       </div>
                       {q.image_url && (
@@ -6124,45 +7759,54 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         <div className="mt-2 rounded-lg border border-teal-200 bg-teal-50/60 p-2">
                           <div className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-teal-900">
                             <Headphones className="h-3.5 w-3.5 text-teal-700" />
-                            <span>{q.audio_name || 'Listening Audio'}</span>
+                            <span>{q.audio_name || (lang === 'ar' ? 'ملف استماع' : 'Listening Audio')}</span>
                           </div>
                           <audio controls preload="metadata" src={q.audio_url} className="h-8 w-full" />
                         </div>
                       )}
-                      <p className="mt-2 text-xs text-slate-500">
+                      <p className="mt-2 text-xs text-slate-500 break-words">
                         {subjectName ? `${subjectName} · ` : ''}
                         {topicName ? `${topicName} · ` : ''}
                         {q.stage}
                         {q.target_year_group ? ` · ${q.target_year_group}` : ''}
-                        {q.audio_url ? ' · Listening Audio' : ''}
+                        {q.audio_url ? (lang === 'ar' ? ' · ملف استماع' : ' · Listening Audio') : ''}
                         {q.answer_mode === 'match'
-                          ? ' · Match Pairs'
+                          ? lang === 'ar'
+                            ? ' · توصيل الأزواج'
+                            : ' · Match Pairs'
                           : q.answer_mode === 'mcq'
-                            ? ' · Multiple Choice'
+                            ? lang === 'ar'
+                              ? ' · اختيار من متعدد'
+                              : ' · Multiple Choice'
                             : q.answer_mode === 'explanation'
-                              ? ' · AI Meaning Check'
+                              ? lang === 'ar'
+                                ? ' · تقييم المعنى بالذكاء'
+                                : ' · AI Meaning Check'
                               : ''}
                         {q.created_by_name
-                          ? ` · Added by ${q.created_by_name}${creatorSchoolName ? ` (${creatorSchoolName})` : ''}`
+                          ? `${lang === 'ar' ? ' · أضافه ' : ' · Added by '}${q.created_by_name}${creatorSchoolName ? ` (${creatorSchoolName})` : ''}`
                           : ''}
                       </p>
-                      <h4 className="mt-1 text-sm font-bold text-slate-900">
+                      <h4 className="mt-1 text-sm font-bold text-slate-900 break-words">
                         <MathFormattedText text={q.title} />
                       </h4>
                       {q.standards && q.standards.length > 0 && (
-                        <p className="mt-1 text-[11px] font-medium text-teal-800">
-                          Standards: {q.standards.join(' · ')}
+                        <p className="mt-1 text-[11px] font-medium text-teal-800 break-words">
+                          {lang === 'ar' ? 'المعايير:' : 'Standards:'} {q.standards.join(' · ')}
                         </p>
                       )}
                       {q.shared_by_owner && currentUser.role === 'teacher' && (
-                        <p className="mt-1 text-[11px] font-semibold text-teal-700">
-                          Sent by Platform Owner · Original author: {q.created_by_name || 'Teacher'}
+                        <p className="mt-1 text-[11px] font-semibold text-teal-700 break-words">
+                          {lang === 'ar' ? 'مرسل من مالك المنصة · المؤلف الأصلي:' : 'Sent by Platform Owner · Original author:'}{' '}
+                          {q.created_by_name || (lang === 'ar' ? 'معلم' : 'Teacher')}
                           {creatorSchoolName ? ` (${creatorSchoolName})` : ''}
                         </p>
                       )}
                       {isOwner && q.shared_to_teachers && q.shared_to_teachers.length > 0 && (
-                        <p className="mt-1 text-[11px] font-semibold text-blue-700 tabular-nums">
-                          Sent to {q.shared_to_teachers.length} teacher{q.shared_to_teachers.length === 1 ? '' : 's'}:{' '}
+                        <p className="mt-1 text-[11px] font-semibold text-blue-700 tabular-nums break-words">
+                          {lang === 'ar'
+                            ? `مرسل إلى ${q.shared_to_teachers.length} ${q.shared_to_teachers.length === 1 ? 'معلم' : 'معلمين'}: `
+                            : `Sent to ${q.shared_to_teachers.length} teacher${q.shared_to_teachers.length === 1 ? '' : 's'}: `}
                           {q.shared_to_teachers.map((st) => st.teacher_name).join(', ')}
                         </p>
                       )}
@@ -6173,8 +7817,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               key={idx}
                               className="flex items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50/40 px-2.5 py-1 text-xs"
                             >
-                              <span className="font-medium text-slate-800">{pair.left}</span>
-                              <span className="font-bold text-indigo-700">↔ {pair.right}</span>
+                              <span className="font-medium text-slate-800 break-words min-w-0">{pair.left}</span>
+                              <span className="font-bold text-indigo-700 break-words min-w-0">↔ {pair.right}</span>
                             </div>
                           ))}
                         </div>
@@ -6188,7 +7832,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             return (
                               <div
                                 key={idx}
-                                className={`rounded-lg border px-2.5 py-1 text-xs ${
+                                className={`rounded-lg border px-2.5 py-1 text-xs break-words ${
                                   isCorrect
                                     ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-900'
                                     : 'border-slate-200 bg-slate-50 text-slate-700'
@@ -6208,22 +7852,32 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             {q.answer_groups.map((grp, gIdx) => (
                               <div
                                 key={gIdx}
-                                className="rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-xs text-slate-700"
+                                className="rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-xs text-slate-700 break-words"
                               >
                                 {grp.prompt?.trim() ? (
                                   <div>
                                     <span className="font-semibold text-slate-900">
-                                      {q.answer_groups!.length > 1 ? `Slot ${gIdx + 1}: ` : ''}
+                                      {q.answer_groups!.length > 1
+                                        ? lang === 'ar'
+                                          ? `الخانة ${gIdx + 1}: `
+                                          : `Slot ${gIdx + 1}: `
+                                        : ''}
                                       {grp.prompt.trim()}
                                     </span>
-                                    <span className="ml-1.5 text-slate-500">
+                                    <span className="ms-1.5 text-slate-500">
                                       → <MathFormattedText text={(grp.values || []).join(', ')} />
                                     </span>
                                   </div>
                                 ) : (
                                   <div>
                                     <span className="font-semibold text-slate-600">
-                                      {q.answer_groups!.length > 1 ? `Slot ${gIdx + 1}: ` : 'Answer: '}
+                                      {q.answer_groups!.length > 1
+                                        ? lang === 'ar'
+                                          ? `الخانة ${gIdx + 1}: `
+                                          : `Slot ${gIdx + 1}: `
+                                        : lang === 'ar'
+                                          ? 'الإجابة: '
+                                          : 'Answer: '}
                                     </span>
                                     <span>{(grp.values || []).join(', ')}</span>
                                   </div>
@@ -6234,28 +7888,40 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         )}
 
                       {(isOwnerQuestion || assignment) && (
-                        <div className="mt-2 text-[11px] font-semibold">
+                        <div className="mt-2 text-[11px] font-semibold break-words">
                           {assignment?.scope === 'all' ? (
                             <span className="text-emerald-700">
-                              {isOwnerQuestion ? 'Owner Question · ' : ''}Assigned to All Students
+                              {isOwnerQuestion ? (lang === 'ar' ? 'سؤال المالك · ' : 'Owner Question · ') : ''}
+                              {lang === 'ar' ? 'معين لجميع الطلاب' : 'Assigned to All Students'}
                             </span>
                           ) : assignment?.scope === 'class' ? (
                             <span className="text-blue-700">
-                              {isOwnerQuestion ? 'Owner Question · ' : ''}Assigned to Class: {assignedClassLabel}
+                              {isOwnerQuestion ? (lang === 'ar' ? 'سؤال المالك · ' : 'Owner Question · ') : ''}
+                              {lang === 'ar' ? `معين للفصل: ${assignedClassLabel}` : `Assigned to Class: ${assignedClassLabel}`}
                             </span>
                           ) : assignment?.scope === 'year_group' ? (
                             <span className="text-indigo-700">
-                              {isOwnerQuestion ? 'Owner Question · ' : ''}Assigned to Year Group: {assignment.year_group}
+                              {isOwnerQuestion ? (lang === 'ar' ? 'سؤال المالك · ' : 'Owner Question · ') : ''}
+                              {lang === 'ar'
+                                ? `معين للصف الدراسي: ${assignment.year_group}`
+                                : `Assigned to Year Group: ${assignment.year_group}`}
                             </span>
                           ) : assignment?.scope === 'selected' ? (
                             <span className="text-teal-700 tabular-nums">
-                              {isOwnerQuestion ? 'Owner Question · ' : ''}Assigned to {assignment.student_ids.length} Student(s)
+                              {isOwnerQuestion ? (lang === 'ar' ? 'سؤال المالك · ' : 'Owner Question · ') : ''}
+                              {lang === 'ar'
+                                ? `معين لـ ${assignment.student_ids.length} طالب`
+                                : `Assigned to ${assignment.student_ids.length} Student(s)`}
                             </span>
                           ) : isOwnerQuestion ? (
                             <span className="text-amber-700">
                               {isOwnerOrAdmin
-                                ? 'Owner Question · Visible to Teachers Only Until Assigned'
-                                : 'Added by Owner · Teachers Only (Unassigned)'}
+                                ? lang === 'ar'
+                                  ? 'سؤال المالك · يظهر للمعلمين فقط حتى يتم تعيينه'
+                                  : 'Owner Question · Visible to Teachers Only Until Assigned'
+                                : lang === 'ar'
+                                  ? 'أضافه المالك · للمعلمين فقط (غير معين)'
+                                  : 'Added by Owner · Teachers Only (Unassigned)'}
                             </span>
                           ) : null}
                         </div>
@@ -6273,7 +7939,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                               >
                                 <Compass className="h-3 w-3 text-teal-600" />
-                                Protractor
+                                {lang === 'ar' ? 'منقلة' : 'Protractor'}
                               </button>
                               <button
                                 type="button"
@@ -6281,7 +7947,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                               >
                                 <Ruler className="h-3 w-3 text-amber-600" />
-                                Ruler
+                                {lang === 'ar' ? 'مسطرة' : 'Ruler'}
                               </button>
                             </>
                           )}
@@ -6292,7 +7958,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
                             >
                               <Users className="h-3 w-3" />
-                              {assignment ? 'Edit Assignment' : 'Assign Students'}
+                              {assignment
+                                ? lang === 'ar'
+                                  ? 'تعديل التعيين'
+                                  : 'Edit Assignment'
+                                : lang === 'ar'
+                                  ? 'تعيين طلاب'
+                                  : 'Assign Students'}
                             </button>
                           )}
                           {isOwner && !readOnly && (
@@ -6302,7 +7974,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
                             >
                               <Send className="h-3 w-3" />
-                              Send to Teachers
+                              {lang === 'ar' ? 'إرسال للمعلمين' : 'Send to Teachers'}
                             </button>
                           )}
                           {canEditQuestion && (
@@ -6312,7 +7984,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
                             >
                               <Pencil className="h-3 w-3" />
-                              Edit Q &amp; Answers
+                              {lang === 'ar' ? 'تعديل السؤال والإجابات' : 'Edit Q & Answers'}
                             </button>
                           )}
                           {canEditStandards && (
@@ -6328,7 +8000,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
                             >
-                              Standards
+                              {lang === 'ar' ? 'المعايير' : 'Standards'}
                             </button>
                           )}
                           <button
@@ -6337,7 +8009,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
                           >
                             <Eye className="h-3 w-3 text-teal-600" />
-                            Seen ({q.seen_by?.length || 0})
+                            {lang === 'ar' ? `شوهد (${q.seen_by?.length || 0})` : `Seen (${q.seen_by?.length || 0})`}
                           </button>
                         </div>
                         {canDeleteQuestion && (
@@ -6347,15 +8019,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               try {
                                 await apiRequest(`/api/questions/${q.id}`, { method: 'DELETE' });
                                 setSelectedQuestionIds((prev) => prev.filter((id) => id !== q.id));
-                                onNotify('Question deleted.', 'info');
+                                onNotify(lang === 'ar' ? 'تم حذف السؤال.' : 'Question deleted.', 'info');
                                 await onRefresh();
                               } catch (err: any) {
-                                onNotify(err.message || 'Could not delete question.', 'error');
+                                onNotify(
+                                  err.message || (lang === 'ar' ? 'تعذر حذف السؤال.' : 'Could not delete question.'),
+                                  'error',
+                                );
                               }
                             }}
                             className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
                           >
-                            <Trash2 className="h-3.5 w-3.5" /> Delete
+                            <Trash2 className="h-3.5 w-3.5" /> {lang === 'ar' ? 'حذف' : 'Delete'}
                           </button>
                         )}
                       </div>
@@ -6364,12 +8039,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-1.5 text-xs">
                           <div className="flex items-center justify-between">
                             <span className="font-bold text-slate-800">
-                              Students &amp; Parents Who Viewed Question ({q.seen_by?.length || 0})
+                              {lang === 'ar'
+                                ? `الطلاب وأولياء الأمور الذين شاهدوا السؤال (${q.seen_by?.length || 0})`
+                                : `Students & Parents Who Viewed Question (${q.seen_by?.length || 0})`}
                             </span>
                           </div>
                           {!q.seen_by || q.seen_by.length === 0 ? (
                             <p className="text-[11px] text-slate-500">
-                              No students or parents have viewed this question yet.
+                              {lang === 'ar'
+                                ? 'لم يشاهد أي طالب أو ولي أمر هذا السؤال بعد.'
+                                : 'No students or parents have viewed this question yet.'}
                             </p>
                           ) : (
                             <div className="max-h-40 overflow-y-auto space-y-1">
@@ -6387,11 +8066,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                           : 'bg-emerald-100 text-emerald-800'
                                       }`}
                                     >
-                                      {v.viewer_role}
+                                      {v.viewer_role === 'parent'
+                                        ? lang === 'ar'
+                                          ? 'ولي أمر'
+                                          : 'parent'
+                                        : lang === 'ar'
+                                          ? 'طالب'
+                                          : 'student'}
                                     </span>
                                   </div>
                                   <span className="text-[10px] text-slate-500 tabular-nums">
-                                    Last seen {new Date(v.last_seen_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                    {lang === 'ar' ? 'آخر مشاهدة ' : 'Last seen '}
+                                    {new Date(v.last_seen_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                                     {v.view_count > 1 ? ` · ${v.view_count}×` : ''}
                                   </span>
                                 </div>
@@ -6404,14 +8090,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       {editingStdQId === q.id && !readOnly && (
                         <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3 space-y-2 text-xs">
                           <label className="block font-semibold text-teal-950">
-                            Edit Standards (comma-separated, 1 or more)
+                            {lang === 'ar'
+                              ? 'تعديل المعايير (معيار واحد أو أكثر مفصولة بفواصل)'
+                              : 'Edit Standards (comma-separated, 1 or more)'}
                           </label>
                           <div className="flex flex-wrap gap-2">
                             <input
                               type="text"
                               value={draftStdInput}
                               onChange={(e) => setDraftStdInput(e.target.value)}
-                              placeholder="e.g. 5.NF.A.1, MP.2"
+                              placeholder={lang === 'ar' ? 'مثال: 5.NF.A.1, MP.2' : 'e.g. 5.NF.A.1, MP.2'}
                               className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                             />
                             <button
@@ -6429,17 +8117,23 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                     body: JSON.stringify({ standards }),
                                   });
                                   setEditingStdQId(null);
-                                  onNotify('Question standards updated!', 'success');
+                                  onNotify(
+                                    lang === 'ar' ? 'تم تحديث معايير السؤال!' : 'Question standards updated!',
+                                    'success',
+                                  );
                                   await onRefresh();
                                 } catch (err: any) {
-                                  onNotify(err.message || 'Could not update standards.', 'error');
+                                  onNotify(
+                                    err.message || (lang === 'ar' ? 'تعذر تحديث المعايير.' : 'Could not update standards.'),
+                                    'error',
+                                  );
                                 } finally {
                                   setSavingStd(false);
                                 }
                               }}
                               className="rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                             >
-                              {savingStd ? 'Saving…' : 'Save'}
+                              {savingStd ? (lang === 'ar' ? 'جاري الحفظ…' : 'Saving…') : lang === 'ar' ? 'حفظ' : 'Save'}
                             </button>
                           </div>
                         </div>
@@ -6447,15 +8141,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
                       {isAssigningThis && !readOnly && (
                         <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 space-y-2.5 text-xs">
-                          <p className="font-bold text-slate-900">Assign Question To</p>
+                          <p className="font-bold text-slate-900">
+                            {lang === 'ar' ? 'تعيين السؤال إلى' : 'Assign Question To'}
+                          </p>
                           <div className="flex flex-wrap gap-1.5">
                             {(
                               [
-                                { id: 'none', label: 'Teachers Only' },
-                                { id: 'all', label: 'All Students' },
-                                { id: 'class', label: 'Class' },
-                                { id: 'year_group', label: 'Year Group' },
-                                { id: 'selected', label: 'Students' },
+                                { id: 'none', label: lang === 'ar' ? 'المعلمون فقط' : 'Teachers Only' },
+                                { id: 'all', label: lang === 'ar' ? 'كل الطلاب' : 'All Students' },
+                                { id: 'class', label: lang === 'ar' ? 'فصل' : 'Class' },
+                                { id: 'year_group', label: lang === 'ar' ? 'صف دراسي' : 'Year Group' },
+                                { id: 'selected', label: lang === 'ar' ? 'طلاب' : 'Students' },
                               ] as const
                             ).map((opt) => (
                               <button
@@ -6479,7 +8175,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               onChange={(e) => setDraftAssignClassId(e.target.value)}
                               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                             >
-                              <option value="">Select Class…</option>
+                              <option value="">{lang === 'ar' ? 'اختر الفصل…' : 'Select Class…'}</option>
                               {classes.map((c) => (
                                 <option key={c.id} value={c.id}>
                                   {c.name}
@@ -6494,7 +8190,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               onChange={(e) => setDraftAssignYearGroup(e.target.value)}
                               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                             >
-                              <option value="">Select Year Group…</option>
+                              <option value="">{lang === 'ar' ? 'اختر الصف الدراسي…' : 'Select Year Group…'}</option>
                               {yearGroupOptions.map((yg) => (
                                 <option key={yg} value={yg}>
                                   {yg}
@@ -6506,7 +8202,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           {draftAssignScope === 'selected' && (
                             <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 space-y-1">
                               {students.length === 0 ? (
-                                <p className="text-slate-500">No students assigned to your account.</p>
+                                <p className="text-slate-500">
+                                  {lang === 'ar' ? 'لا يوجد طلاب معينون لحسابك.' : 'No students assigned to your account.'}
+                                </p>
                               ) : (
                                 students.map((st) => {
                                   const checked = draftAssignStudentIds.includes(st.id);
@@ -6539,7 +8237,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               onClick={() => setExpandedAssignQId(null)}
                               className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-600 cursor-pointer"
                             >
-                              Cancel
+                              {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                             </button>
                             <button
                               type="button"
@@ -6547,7 +8245,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               onClick={() => handleSaveQuestionAssignment(q.id)}
                               className="rounded-lg bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                             >
-                              {savingAssign ? 'Saving…' : 'Save Assignment'}
+                              {savingAssign
+                                ? lang === 'ar'
+                                  ? 'جاري الحفظ…'
+                                  : 'Saving…'
+                                : lang === 'ar'
+                                  ? 'حفظ التعيين'
+                                  : 'Save Assignment'}
                             </button>
                           </div>
                         </div>
@@ -6569,24 +8273,30 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-5 sm:p-6 shadow-2xl space-y-4"
             >
               <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900">Edit Published Question &amp; Answers</h3>
-                  <p className="text-xs text-slate-500">
-                    Update the question prompt, topic, year group, points, answer type, slot questions, or accepted answers.
+                <div className="min-w-0">
+                  <h3 className="text-lg font-bold text-slate-900 break-words">
+                    {lang === 'ar' ? 'تعديل السؤال المنشور والإجابات' : 'Edit Published Question & Answers'}
+                  </h3>
+                  <p className="text-xs text-slate-500 break-words">
+                    {lang === 'ar'
+                      ? 'حدّث نص السؤال، الدرس، الصف الدراسي، النقاط، نوع الإجابة، أسئلة الخانات، أو الإجابات المقبولة.'
+                      : 'Update the question prompt, topic, year group, points, answer type, slot questions, or accepted answers.'}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEditingQuestion(null)}
-                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer shrink-0"
                 >
-                  Close
+                  {lang === 'ar' ? 'إغلاق' : 'Close'}
                 </button>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Question Title / Prompt</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'عنوان / نص السؤال' : 'Question Title / Prompt'}
+                  </label>
                   <input
                     type="text"
                     required
@@ -6599,7 +8309,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   )}
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Topic</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'الدرس' : 'Topic'}
+                  </label>
                   <select
                     required
                     value={editQTopicId}
@@ -6617,7 +8329,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Stage / Grade Level</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'المرحلة / الصف' : 'Stage / Grade Level'}
+                  </label>
                   <input
                     type="text"
                     value={editQStage}
@@ -6626,13 +8340,15 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Target Year Group</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'الصف الدراسي المستهدف' : 'Target Year Group'}
+                  </label>
                   <select
                     value={editQYearGroup}
                     onChange={(e) => setEditQYearGroup(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
-                    <option value="">All Year Groups</option>
+                    <option value="">{lang === 'ar' ? 'كل الصفوف الدراسية' : 'All Year Groups'}</option>
                     {yearGroupOptions.map((yg) => (
                       <option key={yg} value={yg}>
                         {yg}
@@ -6642,7 +8358,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Points</label>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {lang === 'ar' ? 'النقاط' : 'Points'}
+                    </label>
                     <input
                       type="number"
                       min={1}
@@ -6653,12 +8371,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Width (cm)</label>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {lang === 'ar' ? 'العرض (سم)' : 'Width (cm)'}
+                    </label>
                     <input
                       type="number"
                       step={0.1}
                       min={1}
-                      placeholder="Optional"
+                      placeholder={lang === 'ar' ? 'اختياري' : 'Optional'}
                       value={editQWidthCm}
                       onChange={(e) => setEditQWidthCm(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -6667,13 +8387,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Standards Tags (comma-separated)
+                    {lang === 'ar' ? 'وسوم المعايير (مفصولة بفواصل)' : 'Standards Tags (comma-separated)'}
                   </label>
                   <input
                     type="text"
                     value={editQStandardsRaw}
                     onChange={(e) => setEditQStandardsRaw(e.target.value)}
-                    placeholder="e.g. 5.NF.A.1, CAM-M-5Gg.02"
+                    placeholder={lang === 'ar' ? 'مثال: 5.NF.A.1, CAM-M-5Gg.02' : 'e.g. 5.NF.A.1, CAM-M-5Gg.02'}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -6682,12 +8402,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               {/* Image & Audio replacement */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700">Question Image</label>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'صورة السؤال' : 'Question Image'}
+                  </label>
                   {editQImageUrl && !editQNewImageFile && (
                     <div className="flex items-center gap-2">
                       <img
                         src={editQImageUrl}
-                        alt="Current question diagram"
+                        alt={lang === 'ar' ? 'صورة السؤال الحالية' : 'Current question diagram'}
                         className="h-14 w-20 rounded border border-slate-200 bg-white object-contain"
                       />
                       {editQMode !== 'short' && (
@@ -6696,7 +8418,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           onClick={() => setEditQImageUrl('')}
                           className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
                         >
-                          Remove Image
+                          {lang === 'ar' ? 'إزالة الصورة' : 'Remove Image'}
                         </button>
                       )}
                     </div>
@@ -6705,15 +8427,19 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     type="file"
                     accept="image/*"
                     onChange={(e) => setEditQNewImageFile(e.target.files?.[0] || null)}
-                    className="block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-blue-50 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-blue-700"
+                    className="block w-full text-xs text-slate-600 file:me-2 file:rounded-lg file:border-0 file:bg-blue-50 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-blue-700"
                   />
                 </div>
                 {(canAttachAudio || editQAudioUrl) && (
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-700">Listening Audio</label>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {lang === 'ar' ? 'ملف الاستماع الصوتي' : 'Listening Audio'}
+                    </label>
                     {editQAudioUrl && !editQNewAudioFile && (
                       <div className="flex items-center justify-between gap-2 rounded bg-white px-2 py-1 border border-slate-200 text-xs">
-                        <span className="truncate text-teal-800">{editQAudioName || 'Attached audio'}</span>
+                        <span className="truncate text-teal-800">
+                          {editQAudioName || (lang === 'ar' ? 'صوت مرفق' : 'Attached audio')}
+                        </span>
                         <button
                           type="button"
                           onClick={() => {
@@ -6722,7 +8448,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           }}
                           className="text-rose-600 font-semibold hover:underline cursor-pointer"
                         >
-                          Remove
+                          {lang === 'ar' ? 'إزالة' : 'Remove'}
                         </button>
                       </div>
                     )}
@@ -6731,7 +8457,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         type="file"
                         accept="audio/*"
                         onChange={(e) => setEditQNewAudioFile(e.target.files?.[0] || null)}
-                        className="block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-teal-50 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-teal-700"
+                        className="block w-full text-xs text-slate-600 file:me-2 file:rounded-lg file:border-0 file:bg-teal-50 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-teal-700"
                       />
                     )}
                   </div>
@@ -6741,14 +8467,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               {/* Answer Mode Selector */}
               <div className="space-y-3 rounded-xl border border-slate-200 p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-800">Answer Type &amp; Solutions</span>
+                  <span className="text-xs font-bold text-slate-800">
+                    {lang === 'ar' ? 'نوع الإجابة والحلول' : 'Answer Type & Solutions'}
+                  </span>
                   <div className="flex flex-wrap gap-1.5">
                     {(
                       [
-                        { id: 'short', label: 'Short Answer Slots' },
-                        { id: 'mcq', label: 'Multiple Choice' },
-                        { id: 'match', label: 'Match Pairs' },
-                        { id: 'explanation', label: 'AI Explanation' },
+                        { id: 'short', label: lang === 'ar' ? 'خانات إجابة قصيرة' : 'Short Answer Slots' },
+                        { id: 'mcq', label: lang === 'ar' ? 'اختيار من متعدد' : 'Multiple Choice' },
+                        { id: 'match', label: lang === 'ar' ? 'توصيل الأزواج' : 'Match Pairs' },
+                        { id: 'explanation', label: lang === 'ar' ? 'شرح بالذكاء الاصطناعي' : 'AI Explanation' },
                       ] as const
                     ).map((m) => (
                       <button
@@ -6772,7 +8500,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     {editQShortSlots.map((slot, sIdx) => (
                       <div key={sIdx} className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-slate-700">Slot {sIdx + 1}</span>
+                          <span className="text-xs font-bold text-slate-700">
+                            {lang === 'ar' ? `الخانة ${sIdx + 1}` : `Slot ${sIdx + 1}`}
+                          </span>
                           {editQShortSlots.length > 1 && (
                             <button
                               type="button"
@@ -6781,13 +8511,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               }
                               className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
                             >
-                              Remove Slot
+                              {lang === 'ar' ? 'إزالة الخانة' : 'Remove Slot'}
                             </button>
                           )}
                         </div>
                         <input
                           type="text"
-                          placeholder={`Optional question/label for Slot ${sIdx + 1} (e.g. Find angle a)`}
+                          placeholder={
+                            lang === 'ar'
+                              ? `سؤال أو عنوان اختياري للخانة ${sIdx + 1}`
+                              : `Optional question/label for Slot ${sIdx + 1} (e.g. Find angle a)`
+                          }
                           value={slot.prompt}
                           onChange={(e) =>
                             setEditQShortSlots((prev) =>
@@ -6799,7 +8533,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         <input
                           type="text"
                           required
-                          placeholder="Accepted answer(s), comma-separated (e.g. 48, 48 deg)"
+                          placeholder={
+                            lang === 'ar'
+                              ? 'الإجابات المقبولة، مفصولة بفاصلة (مثال: 48، 48 درجة)'
+                              : 'Accepted answer(s), comma-separated (e.g. 48, 48 deg)'
+                          }
                           value={slot.answers}
                           onChange={(e) =>
                             setEditQShortSlots((prev) =>
@@ -6829,7 +8567,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       }
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                     >
-                      <Plus className="h-3.5 w-3.5" /> Add Another Answer Slot
+                      <Plus className="h-3.5 w-3.5" /> {lang === 'ar' ? 'إضافة خانة إجابة أخرى' : 'Add Another Answer Slot'}
                     </button>
                   </div>
                 )}
@@ -6837,7 +8575,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 {editQMode === 'mcq' && (
                   <div className="space-y-2">
                     <p className="text-[11px] text-slate-500">
-                      Select the radio button next to the correct option.
+                      {lang === 'ar'
+                        ? 'اختر الدائرة بجانب الإجابة الصحيحة.'
+                        : 'Select the radio button next to the correct option.'}
                     </p>
                     {editQMcqOptions.map((opt, oIdx) => (
                       <div key={oIdx} className="flex items-center gap-2">
@@ -6850,7 +8590,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         <input
                           type="text"
                           value={opt}
-                          placeholder={`Option ${String.fromCharCode(65 + oIdx)}`}
+                          placeholder={
+                            lang === 'ar'
+                              ? `الاختيار ${String.fromCharCode(65 + oIdx)}`
+                              : `Option ${String.fromCharCode(65 + oIdx)}`
+                          }
                           onChange={(e) =>
                             setEditQMcqOptions((prev) =>
                               prev.map((val, idx) => (idx === oIdx ? e.target.value : val)),
@@ -6869,7 +8613,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             }}
                             className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
                           >
-                            Remove
+                            {lang === 'ar' ? 'إزالة' : 'Remove'}
                           </button>
                         )}
                       </div>
@@ -6880,7 +8624,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         onClick={() => setEditQMcqOptions((prev) => [...prev, ''])}
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                       >
-                        <Plus className="h-3 w-3" /> Add Option
+                        <Plus className="h-3 w-3" /> {lang === 'ar' ? 'إضافة اختيار' : 'Add Option'}
                       </button>
                     )}
                   </div>
@@ -6894,7 +8638,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   <div className="space-y-2">
                     <input
                       type="text"
-                      placeholder="Optional sub-question prompt"
+                      placeholder={lang === 'ar' ? 'سؤال فرعي اختياري' : 'Optional sub-question prompt'}
                       value={editQExplanationPrompt}
                       onChange={(e) => setEditQExplanationPrompt(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
@@ -6902,7 +8646,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     <textarea
                       rows={3}
                       required
-                      placeholder="Model meaning / expected explanation for AI checking"
+                      placeholder={
+                        lang === 'ar'
+                          ? 'المعنى النموذجي / الشرح المتوقع للتصحيح بالذكاء الاصطناعي'
+                          : 'Model meaning / expected explanation for AI checking'
+                      }
                       value={editQExplanationText}
                       onChange={(e) => setEditQExplanationText(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
@@ -6917,14 +8665,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   onClick={() => setEditingQuestion(null)}
                   className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  Cancel
+                  {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
                   disabled={savingQuestionEdit}
                   className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                 >
-                  {savingQuestionEdit ? 'Saving Changes…' : 'Save Question Changes'}
+                  {savingQuestionEdit
+                    ? lang === 'ar'
+                      ? 'جاري حفظ التعديلات…'
+                      : 'Saving Changes…'
+                    : lang === 'ar'
+                      ? 'حفظ تعديلات السؤال'
+                      : 'Save Question Changes'}
                 </button>
               </div>
             </form>
@@ -6960,32 +8714,40 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 sm:p-6 shadow-2xl space-y-4"
               >
                 <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-900">
-                      Send Question{modalQuestions.length === 1 ? '' : 's'} to Teachers
+                  <div className="min-w-0">
+                    <h3 className="text-lg font-bold text-slate-900 break-words">
+                      {lang === 'ar'
+                        ? `إرسال ${modalQuestions.length === 1 ? 'السؤال' : 'الأسئلة'} إلى المعلمين`
+                        : `Send Question${modalQuestions.length === 1 ? '' : 's'} to Teachers`}
                     </h3>
-                    <p className="text-xs text-slate-500">
-                      Recipients will see {modalQuestions.length === 1 ? 'this question' : `these ${modalQuestions.length} questions`} in their Question Bank and can assign {modalQuestions.length === 1 ? 'it' : 'them'} to their students.
+                    <p className="text-xs text-slate-500 break-words">
+                      {lang === 'ar'
+                        ? `سيظهر ${modalQuestions.length === 1 ? 'هذا السؤال' : `هذه الأسئلة (${modalQuestions.length})`} في بنك أسئلة المستلمين ويمكنهم تعيينها لطلابهم.`
+                        : `Recipients will see ${modalQuestions.length === 1 ? 'this question' : `these ${modalQuestions.length} questions`} in their Question Bank and can assign ${modalQuestions.length === 1 ? 'it' : 'them'} to their students.`}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setShareModalQIds([])}
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer shrink-0"
                   >
-                    Close
+                    {lang === 'ar' ? 'إغلاق' : 'Close'}
                   </button>
                 </div>
 
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5 text-xs">
                   <p className="font-bold text-slate-800 tabular-nums">
-                    Selected Question{modalQuestions.length === 1 ? '' : 's'} ({modalQuestions.length})
+                    {lang === 'ar'
+                      ? `الأسئلة المحددة (${modalQuestions.length})`
+                      : `Selected Question${modalQuestions.length === 1 ? '' : 's'} (${modalQuestions.length})`}
                   </p>
                   <div className="max-h-24 overflow-y-auto space-y-1 text-slate-700">
                     {modalQuestions.map((mq) => (
                       <div key={mq.id} className="truncate">
                         • {mq.title}
-                        {mq.created_by_name ? ` (Added by ${mq.created_by_name})` : ''}
+                        {mq.created_by_name
+                          ? `${lang === 'ar' ? ' (أضافه ' : ' (Added by '}${mq.created_by_name})`
+                          : ''}
                       </div>
                     ))}
                   </div>
@@ -6994,7 +8756,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 {singleSharedQuestion?.shared_to_teachers && singleSharedQuestion.shared_to_teachers.length > 0 && (
                   <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3 space-y-2 text-xs">
                     <p className="font-bold text-slate-900 tabular-nums">
-                      Already Sent To ({singleSharedQuestion.shared_to_teachers.length})
+                      {lang === 'ar'
+                        ? `تم الإرسال مسبقًا إلى (${singleSharedQuestion.shared_to_teachers.length})`
+                        : `Already Sent To (${singleSharedQuestion.shared_to_teachers.length})`}
                     </p>
                     <div className="space-y-1.5 max-h-28 overflow-y-auto">
                       {singleSharedQuestion.shared_to_teachers.map((st) => {
@@ -7014,7 +8778,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               onClick={() => handleRevokeTeacherShare(singleSharedQuestion.id, st.teacher_id)}
                               className="text-xs font-semibold text-rose-600 hover:underline disabled:opacity-50 shrink-0 cursor-pointer"
                             >
-                              {revokingShareKey === revokeKey ? 'Removing…' : 'Remove'}
+                              {revokingShareKey === revokeKey
+                                ? lang === 'ar'
+                                  ? 'جاري الإزالة…'
+                                  : 'Removing…'
+                                : lang === 'ar'
+                                  ? 'إزالة'
+                                  : 'Remove'}
                             </button>
                           </div>
                         );
@@ -7026,13 +8796,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="relative flex-1 min-w-[160px]">
-                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                       <input
                         type="text"
                         value={shareTeacherSearch}
                         onChange={(e) => setShareTeacherSearch(e.target.value)}
-                        placeholder="Search teachers by name, email, or school…"
-                        className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs"
+                        placeholder={
+                          lang === 'ar'
+                            ? 'ابحث عن معلم بالاسم أو البريد أو المدرسة…'
+                            : 'Search teachers by name, email, or school…'
+                        }
+                        className="w-full rounded-lg border border-slate-300 py-1.5 ps-8 pe-3 text-xs"
                       />
                     </div>
                     <select
@@ -7040,7 +8814,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       onChange={(e) => setShareTeacherSchoolFilter(e.target.value)}
                       className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                     >
-                      <option value="all">All Schools</option>
+                      <option value="all">{lang === 'ar' ? 'كل المدارس' : 'All Schools'}</option>
                       {schools.map((sc) => (
                         <option key={sc.id} value={sc.id}>
                           {sc.name}
@@ -7051,7 +8825,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-slate-700 tabular-nums">
-                      Select Teachers ({shareTargetTeacherIds.length} selected)
+                      {lang === 'ar'
+                        ? `اختر المعلمين (${shareTargetTeacherIds.length} محدد)`
+                        : `Select Teachers (${shareTargetTeacherIds.length} selected)`}
                     </span>
                     <div className="flex items-center gap-2">
                       <button
@@ -7063,7 +8839,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         }
                         className="font-semibold text-teal-700 hover:underline cursor-pointer"
                       >
-                        Select All Visible ({visibleTeachers.length})
+                        {lang === 'ar'
+                          ? `تحديد كل الظاهرين (${visibleTeachers.length})`
+                          : `Select All Visible (${visibleTeachers.length})`}
                       </button>
                       {shareTargetTeacherIds.length > 0 && (
                         <button
@@ -7071,7 +8849,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           onClick={() => setShareTargetTeacherIds([])}
                           className="font-semibold text-slate-500 hover:underline cursor-pointer"
                         >
-                          Clear
+                          {lang === 'ar' ? 'مسح' : 'Clear'}
                         </button>
                       )}
                     </div>
@@ -7079,11 +8857,15 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
                   <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/50 p-2.5 space-y-1.5 text-xs">
                     {visibleTeachers.length === 0 ? (
-                      <p className="p-2 text-center text-slate-500">No teacher accounts match your search.</p>
+                      <p className="p-2 text-center text-slate-500">
+                        {lang === 'ar' ? 'لا توجد حسابات معلمين تطابق بحثك.' : 'No teacher accounts match your search.'}
+                      </p>
                     ) : (
                       visibleTeachers.map((t) => {
                         const checked = shareTargetTeacherIds.includes(t.id);
-                        const tSchool = schools.find((s) => s.id === t.school_id)?.name || 'Unassigned School';
+                        const tSchool =
+                          schools.find((s) => s.id === t.school_id)?.name ||
+                          (lang === 'ar' ? 'مدرسة غير معينة' : 'Unassigned School');
                         const tSubjects = (t.subject_ids || [])
                           .map((sid) => subjects.find((s) => s.id === sid)?.name)
                           .filter(Boolean)
@@ -7115,7 +8897,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               </div>
                             </div>
                             {alreadySent && (
-                              <span className="text-[11px] font-semibold text-blue-700 shrink-0">Already sent</span>
+                              <span className="text-[11px] font-semibold text-blue-700 shrink-0">
+                                {lang === 'ar' ? 'أُرسل مسبقًا' : 'Already sent'}
+                              </span>
                             )}
                           </label>
                         );
@@ -7125,13 +8909,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      Optional Note to Teachers
+                      {lang === 'ar' ? 'ملاحظة اختيارية للمعلمين' : 'Optional Note to Teachers'}
                     </label>
                     <input
                       type="text"
                       value={shareNote}
                       onChange={(e) => setShareNote(e.target.value)}
-                      placeholder="e.g. Recommended practice set for Stage 5 fractions"
+                      placeholder={
+                        lang === 'ar'
+                          ? 'مثال: مجموعة تدريبية مقترحة لدرس الكسور للصف الخامس'
+                          : 'e.g. Recommended practice set for Stage 5 fractions'
+                      }
                       className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
                     />
                   </div>
@@ -7143,7 +8931,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     onClick={() => setShareModalQIds([])}
                     className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                   >
-                    Cancel
+                    {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                   </button>
                   <button
                     type="submit"
@@ -7152,8 +8940,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   >
                     <Send className="h-3.5 w-3.5" />
                     {sendingShare
-                      ? 'Sending…'
-                      : `Send to ${shareTargetTeacherIds.length} Teacher${shareTargetTeacherIds.length === 1 ? '' : 's'}`}
+                      ? lang === 'ar'
+                        ? 'جاري الإرسال…'
+                        : 'Sending…'
+                      : lang === 'ar'
+                        ? `إرسال إلى ${shareTargetTeacherIds.length} ${shareTargetTeacherIds.length === 1 ? 'معلم' : 'معلمين'}`
+                        : `Send to ${shareTargetTeacherIds.length} Teacher${shareTargetTeacherIds.length === 1 ? '' : 's'}`}
                   </button>
                 </div>
               </form>
@@ -7217,10 +9009,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Classroom &amp; User Management</h2>
-          <p className="mt-0.5 text-sm text-slate-600">
-            Filter students by Year Group or Class, organize rosters, and export leaderboards to PDF or Excel.
+        <div className="min-w-0 flex-1">
+          <h2 className="text-2xl font-bold text-slate-900">
+            {lang === 'ar' ? 'إدارة الفصول والطلاب والمستخدمين' : 'Classroom & User Management'}
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-600 break-words">
+            {lang === 'ar'
+              ? 'صنّف الطلاب حسب الصف الدراسي أو الفصل، ونظّم القوائم، وصدّر الترتيب إلى PDF أو Excel.'
+              : 'Filter students by Year Group or Class, organize rosters, and export leaderboards to PDF or Excel.'}
           </p>
         </div>
 
@@ -7241,7 +9037,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
             <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-            Excel
+            {lang === 'ar' ? 'إكسل' : 'Excel'}
           </button>
           <button
             type="button"
@@ -7258,18 +9054,24 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">
-            {hasClassroomFilters ? `Matching Students (${classroomFilteredBase.length} of ${students.length})` : 'Students'}
+            {hasClassroomFilters
+              ? lang === 'ar'
+                ? `الطلاب المطابقون (${classroomFilteredBase.length} من ${students.length})`
+                : `Matching Students (${classroomFilteredBase.length} of ${students.length})`
+              : lang === 'ar' ? 'الطلاب' : 'Students'}
           </p>
           <p className="mt-1 font-mono-num text-2xl font-bold text-slate-900">{classroomFilteredBase.length}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Average Score</p>
-          <p className="mt-1 font-mono-num text-2xl font-bold text-blue-700">{avgScore} pts</p>
+          <p className="text-xs text-slate-500">{lang === 'ar' ? 'متوسط النقاط' : 'Average Score'}</p>
+          <p className="mt-1 font-mono-num text-2xl font-bold text-blue-700">
+            {avgScore} {lang === 'ar' ? 'نقطة' : 'pts'}
+          </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Top Score</p>
+          <p className="text-xs text-slate-500">{lang === 'ar' ? 'أعلى مجموع' : 'Top Score'}</p>
           <p className="mt-1 font-mono-num text-2xl font-bold text-amber-600">
-            {rankedStudents[0]?.score || 0} pts
+            {rankedStudents[0]?.score || 0} {lang === 'ar' ? 'نقطة' : 'pts'}
           </p>
         </div>
       </div>
@@ -7280,15 +9082,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         <div className="space-y-5 min-w-0 lg:col-span-4">
           <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <div>
-              <h3 className="text-base font-bold text-slate-900">Customize Year Groups</h3>
-              <p className="text-xs text-slate-500">
-                Rename or add custom Year Group names used across classes, students, posts, quizzes, and leaderboards.
+              <h3 className="text-base font-bold text-slate-900">
+                {lang === 'ar' ? 'تخصيص الصفوف والمراحل الدراسية' : 'Customize Year Groups'}
+              </h3>
+              <p className="text-xs text-slate-500 break-words">
+                {lang === 'ar'
+                  ? 'أعد تسمية أو أضف أسماء الصفوف المستخدمة في الفصول والطلاب والاختبارات والترتيب.'
+                  : 'Rename or add custom Year Group names used across classes, students, posts, quizzes, and leaderboards.'}
               </p>
             </div>
             <div className="flex gap-2">
               <input
                 type="text"
-                placeholder="New Year Group (e.g. Grade 5, Year 7)"
+                dir="auto"
+                placeholder={lang === 'ar' ? 'صف جديد (مثال: الصف الخامس)' : 'New Year Group (e.g. Grade 5, Year 7)'}
                 value={customYgName}
                 onChange={(e) => setCustomYgName(e.target.value)}
                 className="flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
@@ -7303,7 +9110,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       body: JSON.stringify({ name: customYgName.trim() }),
                     });
                     setCustomYgName('');
-                    onNotify('Year Group added!', 'success');
+                    onNotify(lang === 'ar' ? 'تمت إضافة الصف الدراسي.' : 'Year Group added!', 'success');
                     await onRefresh();
                   } catch (err: any) {
                     onNotify(err.message, 'error');
@@ -7311,7 +9118,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 }}
                 className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap"
               >
-                Add
+                {lang === 'ar' ? 'إضافة' : 'Add'}
               </button>
             </div>
             <div className="max-h-48 space-y-1.5 overflow-y-auto">
@@ -7321,6 +9128,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     <div className="flex flex-1 min-w-0 items-center gap-1.5">
                       <input
                         type="text"
+                        dir="auto"
                         value={editingYgName}
                         onChange={(e) => setEditingYgName(e.target.value)}
                         className="flex-1 min-w-0 rounded border border-teal-400 bg-white px-2 py-1 text-xs"
@@ -7334,7 +9142,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               body: JSON.stringify({ name: editingYgName }),
                             });
                             setEditingYgId(null);
-                            onNotify('Year Group renamed across workspace.', 'success');
+                            onNotify(lang === 'ar' ? 'تم تعديل اسم الصف.' : 'Year Group renamed across workspace.', 'success');
                             await onRefresh();
                           } catch (err: any) {
                             onNotify(err.message, 'error');
@@ -7342,14 +9150,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         }}
                         className="font-semibold text-teal-700 hover:underline cursor-pointer"
                       >
-                        Save
+                        {lang === 'ar' ? 'حفظ' : 'Save'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditingYgId(null)}
                         className="text-slate-500 hover:underline cursor-pointer"
                       >
-                        Cancel
+                        {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                       </button>
                     </div>
                   ) : (
@@ -7365,18 +9173,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             }}
                             className="inline-flex items-center gap-1 text-slate-600 hover:text-teal-700 cursor-pointer"
                           >
-                            <Pencil className="h-3 w-3" /> Rename
+                            <Pencil className="h-3 w-3" /> {lang === 'ar' ? 'تعديل' : 'Rename'}
                           </button>
                           <button
                             type="button"
                             onClick={async () => {
                               await apiRequest(`/api/year-groups/${yg.id}`, { method: 'DELETE' });
-                              onNotify('Year Group removed.', 'info');
+                              onNotify(lang === 'ar' ? 'تم حذف الصف الدراسي.' : 'Year Group removed.', 'info');
                               await onRefresh();
                             }}
                             className="text-rose-600 hover:underline cursor-pointer"
                           >
-                            Delete
+                            {lang === 'ar' ? 'حذف' : 'Delete'}
                           </button>
                         </div>
                       )}
@@ -7589,18 +9397,18 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             </div>
           </form>
 
-          {/* Excel Student Bulk Import */}
+          {/* Excel / PDF Student Bulk Import */}
           <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 text-base font-bold text-slate-900">
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-                  {lang === 'ar' ? 'استيراد الطلاب من ملف إكسل' : 'Import Students from Excel'}
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
+                  {lang === 'ar' ? 'استيراد الطلاب من ملف إكسل أو PDF' : 'Import Students from Excel or PDF'}
                 </div>
-                <p className="mt-0.5 text-xs text-slate-500">
+                <p className="mt-0.5 text-xs text-slate-500 break-words">
                   {lang === 'ar'
-                    ? 'ارفع ملف (.xlsx / .xls / .csv) بأسماء الطلاب فقط أو مع بيانات الدخول، واختر الإنشاء التلقائي لأسماء المستخدمين وكلمات المرور.'
-                    : 'Upload a .xlsx, .xls, or .csv sheet with student names. Enable auto-generate to create usernames & passwords automatically, or leave unchecked to assign manually later.'}
+                    ? 'ارفع ملف (.xlsx / .xls / .csv / .pdf) بأسماء الطلاب فقط أو مع بيانات الدخول، وسيتم إنشاء أسماء المستخدمين بصيغة Name.surname@schoolname.com تلقائياً.'
+                    : 'Upload a .xlsx, .xls, .csv, or .pdf roster with student names. Auto-generate creates Name.surname@schoolname.com logins & passwords automatically.'}
                 </p>
               </div>
               <button
@@ -7657,13 +9465,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 <div className="flex items-center gap-1.5 text-xs font-bold text-teal-950">
                   <Sparkles className="h-3.5 w-3.5 text-teal-600 shrink-0" />
                   {lang === 'ar'
-                    ? 'إنشاء اسم المستخدم وكلمة المرور تلقائياً للطلاب'
-                    : 'Auto-generate usernames & passwords for missing logins'}
+                    ? 'إنشاء اسم المستخدم (Name.surname@schoolname.com) وكلمة المرور تلقائياً'
+                    : 'Auto-generate Name.surname@schoolname.com usernames & passwords'}
                 </div>
-                <p className="mt-0.5 text-[11px] text-teal-800/80">
+                <p className="mt-0.5 text-[11px] text-teal-800/80 break-words">
                   {lang === 'ar'
-                    ? 'عند التفعيل، يقوم النظام بإنشاء اسم مستخدم وكلمة مرور فريدة لأي طالب بدون بيانات دخول، مع إمكانية تنزيلها فوراً في ملف إكسل.'
-                    : 'When enabled, the platform creates a unique username & secure password for every student without logins, ready to download as an Excel sheet.'}
+                    ? 'عند التفعيل، يقوم النظام بإنشاء اسم مستخدم بصيغة المدرسة وكلمة مرور فريدة لأي طالب، مع إمكانية تنزيل جدول إكسل أو بطاقات PDF فوراً.'
+                    : 'When enabled, the platform creates a unique Name.surname@schoolname.com username & password for every student, ready to download as Excel or Login Cards PDF.'}
                 </p>
               </div>
             </label>
@@ -7676,12 +9484,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     ? `تم اختيار: ${excelFileName}`
                     : `Selected: ${excelFileName}`
                   : lang === 'ar'
-                    ? 'اختر ملف إكسل أو CSV (.xlsx, .xls, .csv)'
-                    : 'Choose Excel / CSV File (.xlsx, .xls, .csv)'}
+                    ? 'اختر ملف إكسل أو CSV أو PDF (.xlsx, .xls, .csv, .pdf)'
+                    : 'Choose Excel / CSV / PDF File (.xlsx, .xls, .csv, .pdf)'}
               </span>
               <input
                 type="file"
-                accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+                accept=".xlsx,.xls,.csv,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0] || null;
@@ -7919,24 +9727,25 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
           <form onSubmit={handleRegisterUser} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <UserPlus className="h-4 w-4 text-blue-700" />
-              Register Student or Parent
+              <UserPlus className="h-4 w-4 text-blue-700 shrink-0" />
+              {lang === 'ar' ? 'تسجيل طالب أو ولي أمر أو معلم' : 'Register Student or Parent'}
             </div>
             <select
               value={effectiveClassroomRole}
               onChange={(e) => setNewRole(e.target.value as UserRole)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
-              <option value="student">Student</option>
-              <option value="parent">Parent</option>
+              <option value="student">{lang === 'ar' ? 'طالب' : 'Student'}</option>
+              <option value="parent">{lang === 'ar' ? 'ولي أمر' : 'Parent'}</option>
               {(currentUser.role === 'admin' || currentUser.role === 'owner') && (
-                <option value="teacher">Teacher</option>
+                <option value="teacher">{lang === 'ar' ? 'معلم' : 'Teacher'}</option>
               )}
             </select>
             <input
               type="text"
+              dir="auto"
               required
-              placeholder="Full Name"
+              placeholder={lang === 'ar' ? 'الاسم الكامل' : 'Full Name'}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -7945,8 +9754,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <>
                 <input
                   type="text"
+                  dir="ltr"
                   required
-                  placeholder="Username (e.g. sara.m5)"
+                  placeholder={lang === 'ar' ? 'اسم المستخدم (مثال: amina.hassan@school.com)' : 'Username (e.g. amina.hassan@school.com)'}
                   value={newUsername}
                   onChange={(e) => setNewUsername(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -7956,7 +9766,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   onChange={(e) => setNewClassId(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
-                  <option value="">Assign Class (optional)</option>
+                  <option value="">{lang === 'ar' ? 'تعيين فصل (اختياري)' : 'Assign Class (optional)'}</option>
                   {classes.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -7968,7 +9778,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   onChange={(e) => setNewYearGroup(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
-                  <option value="">Assign Year Group (inherits class if empty)</option>
+                  <option value="">{lang === 'ar' ? 'تعيين الصف الدراسي (اختياري)' : 'Assign Year Group (inherits class if empty)'}</option>
                   {yearGroupOptions.map((yg) => (
                     <option key={yg} value={yg}>
                       {yg}
@@ -7981,7 +9791,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     onChange={(e) => setNewStudentTeacherId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
-                    <option value="">Assign Teacher (defaults to creator)</option>
+                    <option value="">{lang === 'ar' ? 'تعيين معلم (اختياري)' : 'Assign Teacher (defaults to creator)'}</option>
                     {teachers.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.full_name}
@@ -7994,8 +9804,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <>
                 <input
                   type="email"
+                  dir="ltr"
                   required
-                  placeholder="Email"
+                  placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'}
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -8003,7 +9814,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 {effectiveClassroomRole === 'parent' && (
                   <input
                     type="text"
-                    placeholder="Child's Student Username"
+                    dir="ltr"
+                    placeholder={lang === 'ar' ? 'اسم مستخدم الطالب للربط' : "Child's Student Username"}
                     value={newParentChildUsername}
                     onChange={(e) => setNewParentChildUsername(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -8013,9 +9825,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             )}
             <input
               type="password"
+              dir="ltr"
               required
               minLength={6}
-              placeholder="Password (min 6)"
+              placeholder={lang === 'ar' ? 'كلمة المرور (6 أحرف على الأقل)' : 'Password (min 6)'}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -8024,7 +9837,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-semibold text-slate-700">
-                    Subject(s) ({newTeacherSubjectIds.length} selected)
+                    {lang === 'ar'
+                      ? `المواد (${newTeacherSubjectIds.length} مختارة)`
+                      : `Subject(s) (${newTeacherSubjectIds.length} selected)`}
                   </p>
                   <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
                     <button
@@ -8039,7 +9854,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      One
+                      {lang === 'ar' ? 'واحدة' : 'One'}
                     </button>
                     <button
                       type="button"
@@ -8050,7 +9865,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Multiple
+                      {lang === 'ar' ? 'متعددة' : 'Multiple'}
                     </button>
                   </div>
                 </div>
@@ -8062,7 +9877,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     }
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                   >
-                    <option value="">Select 1 subject (optional)…</option>
+                    <option value="">{lang === 'ar' ? 'اختر مادة واحدة (اختياري)…' : 'Select 1 subject (optional)…'}</option>
                     {subjects.map((sub) => (
                       <option key={sub.id} value={sub.id}>
                         {sub.icon} {sub.name}
@@ -8099,7 +9914,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               disabled={creatingUser}
               className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
             >
-              {creatingUser ? 'Creating…' : `Create ${effectiveClassroomRole}`}
+              {creatingUser
+                ? lang === 'ar' ? 'جارٍ الإنشاء…' : 'Creating…'
+                : lang === 'ar' ? 'إنشاء الحساب' : `Create ${effectiveClassroomRole}`}
             </button>
           </form>
         </div>
@@ -8111,7 +9928,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-base font-bold text-slate-900">
-                  Class Roster &amp; Rankings ({rankedStudents.length})
+                  {lang === 'ar' ? `قائمة الفصل والترتيب (${rankedStudents.length})` : `Class Roster & Rankings (${rankedStudents.length})`}
                 </h3>
                 {pendingLoginCount > 0 && (
                   <button
@@ -8125,7 +9942,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                     }`}
                   >
-                    {pendingLoginCount} Pending Login{pendingLoginCount === 1 ? '' : 's'}
+                    {lang === 'ar'
+                      ? `${pendingLoginCount} بانتظار بيانات الدخول`
+                      : `${pendingLoginCount} Pending Login${pendingLoginCount === 1 ? '' : 's'}`}
                   </button>
                 )}
               </div>
@@ -8166,7 +9985,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 aria-label="Filter by Year Group"
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm"
               >
-                <option value="all">All Year Groups</option>
+                <option value="all">{lang === 'ar' ? 'كل الصفوف الدراسية' : 'All Year Groups'}</option>
                 {Array.from(
                   new Set([
                     ...yearGroupOptions,
@@ -8184,13 +10003,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 aria-label="Filter by Class"
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm"
               >
-                <option value="all">All Classes</option>
+                <option value="all">{lang === 'ar' ? 'كل الفصول' : 'All Classes'}</option>
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
                 ))}
-                <option value="__unassigned__">No Class Assigned</option>
+                <option value="__unassigned__">{lang === 'ar' ? 'بدون فصل' : 'No Class Assigned'}</option>
               </select>
               <select
                 value={classroomFilterLoginStatus}
@@ -8198,13 +10017,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 aria-label="Filter by Login Status"
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm"
               >
-                <option value="all">All Login Statuses</option>
-                <option value="pending">Needs Username / Password ({pendingLoginCount})</option>
-                <option value="ready">Login Set</option>
+                <option value="all">{lang === 'ar' ? 'كل حالات الدخول' : 'All Login Statuses'}</option>
+                <option value="pending">
+                  {lang === 'ar' ? `يحتاج بيانات دخول (${pendingLoginCount})` : `Needs Username / Password (${pendingLoginCount})`}
+                </option>
+                <option value="ready">{lang === 'ar' ? 'بيانات الدخول جاهزة' : 'Login Set'}</option>
               </select>
               <input
                 type="search"
-                placeholder="Search student…"
+                dir="auto"
+                placeholder={lang === 'ar' ? 'ابحث عن طالب…' : 'Search student…'}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
@@ -8213,25 +10035,25 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[960px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[960px] border-collapse text-start text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="px-3 py-2 whitespace-nowrap">Rank</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Student</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Class</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Year Group</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Teacher</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الترتيب' : 'Rank'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الطالب' : 'Student'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الفصل' : 'Class'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الصف الدراسي' : 'Year Group'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'المعلم' : 'Teacher'}</th>
                   <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'المواد' : 'Subjects'}</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Solved</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Score</th>
-                  <th className="px-3 py-2 text-right whitespace-nowrap">Actions</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'المحلول' : 'Solved'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'النقاط' : 'Score'}</th>
+                  <th className="px-3 py-2 text-end whitespace-nowrap">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {rankedStudents.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="px-3 py-8 text-center text-sm text-slate-500">
-                      No students match this view yet.
+                      {lang === 'ar' ? 'لا يوجد طلاب يطابقون هذه التصفية.' : 'No students match this view yet.'}
                     </td>
                   </tr>
                 ) : (
@@ -8250,7 +10072,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     <tr key={s.id} className="hover:bg-slate-50">
                       <td className="px-3 py-2.5 font-mono-num font-bold whitespace-nowrap">
                         #{s.rank}
-                        {s.tied && <span className="ml-1 text-xs font-normal text-amber-700">(tied)</span>}
+                        {s.tied && (
+                          <span className="ms-1 text-xs font-normal text-amber-700">
+                            {lang === 'ar' ? '(متعادل)' : '(tied)'}
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 font-medium text-slate-900 min-w-[180px] max-w-[230px]">
                         <div className="flex items-center gap-2 min-w-0">
@@ -8261,18 +10087,25 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             <span className="block truncate">{s.full_name}</span>
                             {isCredPending ? (
                               <span className="block truncate text-xs font-semibold text-amber-700">
-                                Username &amp; password pending
+                                {lang === 'ar' ? 'بانتظار اسم المستخدم وكلمة المرور' : 'Username & password pending'}
                               </span>
                             ) : (
                               <span className="block truncate text-xs text-slate-400">
                                 {s.username}
                                 {!hideSubscriptionUi && s.subscription_waived ? (
-                                  <span className="ml-1.5 text-[10px] font-semibold text-emerald-700">
-                                    · {s.waiver_expires_at ? `Waived to ${new Date(s.waiver_expires_at).toLocaleDateString()}` : 'Fee Waived'}
+                                  <span className="ms-1.5 text-[10px] font-semibold text-emerald-700">
+                                    ·{' '}
+                                    {s.waiver_expires_at
+                                      ? lang === 'ar'
+                                        ? `معفى حتى ${new Date(s.waiver_expires_at).toLocaleDateString()}`
+                                        : `Waived to ${new Date(s.waiver_expires_at).toLocaleDateString()}`
+                                      : lang === 'ar'
+                                        ? 'معفى من الرسوم'
+                                        : 'Fee Waived'}
                                   </span>
                                 ) : !hideSubscriptionUi && s.redeemed_promo_code ? (
-                                  <span className="ml-1.5 text-[10px] font-semibold text-teal-700">
-                                    · Gift: {s.redeemed_promo_code}
+                                  <span className="ms-1.5 text-[10px] font-semibold text-teal-700">
+                                    · {lang === 'ar' ? `هدية: ${s.redeemed_promo_code}` : `Gift: ${s.redeemed_promo_code}`}
                                   </span>
                                 ) : null}
                               </span>
@@ -8283,7 +10116,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       <td className="px-3 py-2.5">
                         {readOnly ? (
                           <span className="text-xs text-slate-600">
-                            {classes.find((c) => c.id === s.class_id)?.name || 'No Class'}
+                            {classes.find((c) => c.id === s.class_id)?.name || (lang === 'ar' ? 'بدون فصل' : 'No Class')}
                           </span>
                         ) : (
                           <select
@@ -8293,12 +10126,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 method: 'PATCH',
                                 body: JSON.stringify({ class_id: e.target.value || null }),
                               });
-                              onNotify('Updated student class.', 'success');
+                              onNotify(lang === 'ar' ? 'تم تحديث فصل الطالب.' : 'Updated student class.', 'success');
                               await onRefresh();
                             }}
                             className="rounded border border-slate-200 px-2 py-1 text-xs"
                           >
-                            <option value="">No Class</option>
+                            <option value="">{lang === 'ar' ? 'بدون فصل' : 'No Class'}</option>
                             {classes.map((c) => (
                               <option key={c.id} value={c.id}>
                                 {c.name}
@@ -8318,12 +10151,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 method: 'PATCH',
                                 body: JSON.stringify({ year_group: e.target.value || null }),
                               });
-                              onNotify('Updated student Year Group.', 'success');
+                              onNotify(lang === 'ar' ? 'تم تحديث الصف الدراسي للطالب.' : 'Updated student Year Group.', 'success');
                               await onRefresh();
                             }}
                             className="rounded border border-slate-200 px-2 py-1 text-xs"
                           >
-                            <option value="">Unset</option>
+                            <option value="">{lang === 'ar' ? 'غير محدد' : 'Unset'}</option>
                             {yearGroupOptions.map((yg) => (
                               <option key={yg} value={yg}>
                                 {yg}
@@ -8341,12 +10174,15 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 method: 'PATCH',
                                 body: JSON.stringify({ teacher_id: e.target.value || null }),
                               });
-                              onNotify('Updated student teacher assignment.', 'success');
+                              onNotify(
+                                lang === 'ar' ? 'تم تحديث تعيين معلم الطالب.' : 'Updated student teacher assignment.',
+                                'success',
+                              );
                               await onRefresh();
                             }}
                             className="rounded border border-slate-200 px-2 py-1 text-xs"
                           >
-                            <option value="">Unassigned</option>
+                            <option value="">{lang === 'ar' ? 'غير معيّن' : 'Unassigned'}</option>
                             {teachers.map((t) => (
                               <option key={t.id} value={t.id}>
                                 {t.full_name}
@@ -8355,7 +10191,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           </select>
                         ) : (
                           <span className="text-xs text-slate-600">
-                            {users.find((u) => u.id === s.teacher_id)?.full_name || 'Assigned'}
+                            {users.find((u) => u.id === s.teacher_id)?.full_name || (lang === 'ar' ? 'معيّن' : 'Assigned')}
                           </span>
                         )}
                       </td>
@@ -8400,8 +10236,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         </div>
                       </td>
                       <td className="px-3 py-2.5 font-mono-num">{s.questions_solved}</td>
-                      <td className="px-3 py-2.5 font-mono-num font-bold text-blue-700">{s.score} pts</td>
-                      <td className="px-3 py-2.5 text-right">
+                      <td className="px-3 py-2.5 font-mono-num font-bold text-blue-700 whitespace-nowrap">
+                        {s.score} {lang === 'ar' ? 'نقطة' : 'pts'}
+                      </td>
+                      <td className="px-3 py-2.5 text-end">
                         <div className="flex justify-end gap-2">
                           {isCredPending && canAdd && (
                             <button
@@ -8410,7 +10248,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               className="inline-flex items-center gap-1 rounded border border-teal-300 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer whitespace-nowrap"
                             >
                               <KeyRound className="h-3 w-3" />
-                              Add Login
+                              {lang === 'ar' ? 'إضافة دخول' : 'Add Login'}
                             </button>
                           )}
                           {!isCredPending && !readOnly && (
@@ -8420,7 +10258,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
                             >
                               <KeyRound className="h-3 w-3" />
-                              Edit Login
+                              {lang === 'ar' ? 'تعديل الدخول' : 'Edit Login'}
                             </button>
                           )}
                           <button
@@ -8428,7 +10266,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             onClick={() => onOpenInboxWith(s.id)}
                             className="rounded border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                           >
-                            {readOnly ? 'View Messages' : 'Message'}
+                            {readOnly
+                              ? lang === 'ar' ? 'عرض الرسائل' : 'View Messages'
+                              : lang === 'ar' ? 'مراسلة' : 'Message'}
                           </button>
                           {!hideSubscriptionUi && isOwner && !readOnly && (
                             <button
@@ -8440,15 +10280,21 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                 });
                                 onNotify(
                                   s.subscription_waived
-                                    ? 'Student fee waiver revoked.'
-                                    : 'Fee waived for this student.',
+                                    ? lang === 'ar'
+                                      ? 'تم إلغاء إعفاء الرسوم للطالب.'
+                                      : 'Student fee waiver revoked.'
+                                    : lang === 'ar'
+                                      ? 'تم إعفاء الطالب من الرسوم.'
+                                      : 'Fee waived for this student.',
                                   'success',
                                 );
                                 await onRefresh();
                               }}
                               className="rounded border border-amber-200 px-2 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 cursor-pointer whitespace-nowrap"
                             >
-                              {s.subscription_waived ? 'Revoke Waiver' : 'Waive Fee'}
+                              {s.subscription_waived
+                                ? lang === 'ar' ? 'إلغاء الإعفاء' : 'Revoke Waiver'
+                                : lang === 'ar' ? 'إعفاء الرسوم' : 'Waive Fee'}
                             </button>
                           )}
                           {!readOnly && (
@@ -8456,12 +10302,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               type="button"
                               onClick={async () => {
                                 await apiRequest(`/api/users/${s.id}`, { method: 'DELETE' });
-                                onNotify('Student removed.', 'info');
+                                onNotify(
+                                  lang === 'ar'
+                                    ? 'تمت إزالة الطالب وتقييد بيانات دخوله.'
+                                    : 'Student removed and credentials restricted.',
+                                  'info',
+                                );
                                 await onRefresh();
                               }}
                               className="rounded border border-rose-200 px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
                             >
-                              Delete
+                              {lang === 'ar' ? 'حذف' : 'Delete'}
                             </button>
                           )}
                         </div>
@@ -8478,16 +10329,20 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
       {isOwnerOrAdmin && !readOnly && teachers.length > 0 && (
         <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0">
-          <h3 className="text-base font-bold text-slate-900">Subject Staff &amp; Teacher Assignments</h3>
-          <p className="mt-0.5 mb-3 text-xs text-slate-500">
-            Assign each teacher or subject staff member to one or multiple subjects so they can divide those subjects into topics and manage questions.
+          <h3 className="text-base font-bold text-slate-900">
+            {lang === 'ar' ? 'هيئة التدريس وتعيين المواد الدراسية' : 'Subject Staff & Teacher Assignments'}
+          </h3>
+          <p className="mt-0.5 mb-3 text-xs text-slate-500 break-words">
+            {lang === 'ar'
+              ? 'عيّن كل معلم لمادة واحدة أو عدة مواد لإدارة المواضيع وبنك الأسئلة.'
+              : 'Assign each teacher or subject staff member to one or multiple subjects so they can divide those subjects into topics and manage questions.'}
           </p>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[540px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[540px] border-collapse text-start text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="px-3 py-2 whitespace-nowrap">Subject Staff</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Assigned Subjects (One or Multiple)</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'المعلم / عضو الهيئة' : 'Subject Staff'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'المواد المعينة (مادة أو عدة مواد)' : 'Assigned Subjects (One or Multiple)'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -8496,7 +10351,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     <td className="px-3 py-2.5 font-medium text-slate-900">
                       {t.full_name}
                       <span className="block text-xs text-slate-400">
-                        {t.staff_title || 'Subject Staff'} · {t.email}
+                        {t.staff_title || (lang === 'ar' ? 'معلم مادة' : 'Subject Staff')} · {t.email}
                       </span>
                     </td>
                     <td className="px-3 py-2.5 text-xs">
@@ -8520,9 +10375,11 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         </div>
                         <div className="flex items-center gap-2 text-[11px] text-slate-500">
                           <span className="tabular-nums font-medium">
-                            {(t.subject_ids || []).length === 1
-                              ? '1 subject'
-                              : `${(t.subject_ids || []).length} subjects`}
+                            {lang === 'ar'
+                              ? `${(t.subject_ids || []).length} مادة`
+                              : (t.subject_ids || []).length === 1
+                                ? '1 subject'
+                                : `${(t.subject_ids || []).length} subjects`}
                           </span>
                           <span>·</span>
                           <button
@@ -8530,7 +10387,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             onClick={() => handleSetTeacherSubjects(t, subjects.map((s) => s.id))}
                             className="font-semibold text-teal-700 hover:underline cursor-pointer"
                           >
-                            All
+                            {lang === 'ar' ? 'الكل' : 'All'}
                           </button>
                           {(t.subject_ids || []).length > 0 && (
                             <button
@@ -8538,7 +10395,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               onClick={() => handleSetTeacherSubjects(t, [])}
                               className="font-semibold text-slate-500 hover:underline cursor-pointer"
                             >
-                              Clear
+                              {lang === 'ar' ? 'مسح' : 'Clear'}
                             </button>
                           )}
                         </div>
@@ -8570,8 +10427,8 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-slate-900 truncate">
                     {credStudent.credentials_pending || !credStudent.username
-                      ? 'Add Student Login'
-                      : 'Edit Student Login'}
+                      ? lang === 'ar' ? 'إضافة بيانات دخول الطالب' : 'Add Student Login'
+                      : lang === 'ar' ? 'تعديل بيانات دخول الطالب' : 'Edit Student Login'}
                   </h3>
                   <p className="text-xs text-slate-500 truncate">{credStudent.full_name}</p>
                 </div>
@@ -8591,55 +10448,59 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               <div>
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <label htmlFor="cred-username-input" className="text-xs font-semibold text-slate-700">
-                    Student Username
+                    {lang === 'ar' ? 'اسم المستخدم للطالب' : 'Student Username'}
                   </label>
                   <button
                     type="button"
                     onClick={() => setCredUsername(suggestUsernameFromName(credStudent.full_name))}
                     className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
                   >
-                    Suggest username
+                    {lang === 'ar' ? 'اقتراح تلقائي (Name.surname@school.com)' : 'Suggest Name.surname@school.com'}
                   </button>
                 </div>
                 <input
                   id="cred-username-input"
                   type="text"
+                  dir="ltr"
                   required
                   minLength={3}
                   autoFocus
-                  placeholder="e.g. amina.hassan5"
+                  placeholder="e.g. amina.hassan@schoolname.com"
                   value={credUsername}
                   onChange={(e) =>
-                    setCredUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.]/g, ''))
+                    setCredUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.@-]/g, ''))
                   }
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono focus:border-teal-600 focus:outline-none"
                 />
                 <p className="mt-1 text-[11px] text-slate-500">
-                  Lowercase letters, numbers, dots (.), or underscores (_).
+                  {lang === 'ar'
+                    ? 'أحرف إنجليزية صغيرة، أرقام، نقطة (.)، شرطة (-)، شرطة سفلية (_) أو @.'
+                    : 'Lowercase letters, numbers, dots (.), underscores (_), hyphens (-), or @.'}
                 </p>
               </div>
 
               <div>
                 <label htmlFor="cred-password-input" className="mb-1 block text-xs font-semibold text-slate-700">
                   {credStudent.credentials_pending || !credStudent.username
-                    ? 'Student Password (min 6 characters)'
-                    : 'New Password (leave blank to keep current password)'}
+                    ? lang === 'ar' ? 'كلمة مرور الطالب (6 أحرف على الأقل)' : 'Student Password (min 6 characters)'
+                    : lang === 'ar' ? 'كلمة مرور جديدة (اتركها فارغة للإبقاء على الحالية)' : 'New Password (leave blank to keep current password)'}
                 </label>
                 <div className="relative">
                   <input
                     id="cred-password-input"
                     type={credShowPassword ? 'text' : 'password'}
+                    dir="ltr"
                     required={Boolean(credStudent.credentials_pending || !credStudent.username)}
                     minLength={credPassword.length > 0 || credStudent.credentials_pending || !credStudent.username ? 6 : undefined}
-                    placeholder="Minimum 6 characters"
+                    placeholder={lang === 'ar' ? '6 أحرف على الأقل' : 'Minimum 6 characters'}
                     value={credPassword}
                     onChange={(e) => setCredPassword(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 py-2 pl-3 pr-10 text-sm focus:border-teal-600 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-300 py-2 ps-3 pe-10 text-sm focus:border-teal-600 focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setCredShowPassword((v) => !v)}
-                    className="absolute right-2.5 top-2 rounded p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    className="absolute end-2.5 top-2 rounded p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
                     aria-label={credShowPassword ? 'Hide password' : 'Show password'}
                   >
                     {credShowPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -8655,7 +10516,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 onClick={() => setCredStudent(null)}
                 className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                Cancel
+                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
               </button>
               <button
                 type="submit"
@@ -8664,10 +10525,10 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               >
                 <KeyRound className="h-3.5 w-3.5" />
                 {savingCreds
-                  ? 'Saving…'
+                  ? lang === 'ar' ? 'جارٍ الحفظ…' : 'Saving…'
                   : credStudent.credentials_pending || !credStudent.username
-                    ? 'Save Login Credentials'
-                    : 'Update Login'}
+                    ? lang === 'ar' ? 'حفظ بيانات الدخول' : 'Save Login Credentials'
+                    : lang === 'ar' ? 'تحديث بيانات الدخول' : 'Update Login'}
               </button>
             </div>
           </form>
@@ -9055,7 +10916,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         {lang === 'ar' ? 'لا يوجد معلمون في هذه المدرسة بعد.' : 'No teachers found in this school yet.'}
                       </p>
                     ) : (
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 max-h-40 overflow-y-auto pr-1">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 max-h-40 overflow-y-auto pe-1">
                         {schoolTeachers.map((t) => {
                           const checked = manageClassTeacherIds.includes(t.id);
                           const tSubNames = subjects
@@ -9157,7 +11018,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         {lang === 'ar' ? 'لا يوجد طلاب مطابقون.' : 'No matching students found.'}
                       </p>
                     ) : (
-                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 max-h-48 overflow-y-auto pr-1">
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 max-h-48 overflow-y-auto pe-1">
                         {filteredStudents.map((st) => {
                           const checked = selectedSet.has(st.id);
                           const otherCls =

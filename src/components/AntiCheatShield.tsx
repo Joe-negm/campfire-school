@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, EyeOff, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 import type { QuizIntegrityEventType } from '../types';
 
 export interface ExamViolationCounts {
@@ -27,6 +28,8 @@ export function useExamFocusMonitor({
   onAutoSubmit,
   onWarn,
 }: UseExamFocusMonitorOptions) {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
   const [focusLost, setFocusLost] = useState(false);
   const [counts, setCounts] = useState<ExamViolationCounts>({
     tabSwitches: 0,
@@ -90,7 +93,11 @@ export function useExamFocusMonitor({
           .then((res) => {
             if (res && res.should_auto_submit && !autoLockedRef.current) {
               autoLockedRef.current = true;
-              onAutoSubmit?.(`Exceeded tab-switch limit (${maxTabSwitches})`);
+              onAutoSubmit?.(
+                ar
+                  ? `تم تجاوز حد تبديل التبويبات (${maxTabSwitches})`
+                  : `Exceeded tab-switch limit (${maxTabSwitches})`,
+              );
             }
           })
           .catch(() => {
@@ -105,16 +112,19 @@ export function useExamFocusMonitor({
         tabSwitchesRef.current + 1 >= maxTabSwitches &&
         !autoLockedRef.current
       ) {
-        // Note: tabSwitchesRef increments inside setCounts; check exact count on next microtask
         queueMicrotask(() => {
           if (tabSwitchesRef.current >= maxTabSwitches && !autoLockedRef.current) {
             autoLockedRef.current = true;
-            onAutoSubmit?.(`Exceeded tab-switch limit (${maxTabSwitches})`);
+            onAutoSubmit?.(
+              ar
+                ? `تم تجاوز حد تبديل التبويبات (${maxTabSwitches})`
+                : `Exceeded tab-switch limit (${maxTabSwitches})`,
+            );
           }
         });
       }
     },
-    [active, maxTabSwitches, onAutoSubmit, onReportEvent],
+    [active, ar, maxTabSwitches, onAutoSubmit, onReportEvent],
   );
 
   useEffect(() => {
@@ -129,23 +139,34 @@ export function useExamFocusMonitor({
         if (now - lastLeaveAtRef.current < 500) return;
         lastLeaveAtRef.current = now;
         recordViolation('tab_switch', 'Switched browser tab or minimized window');
-        onWarn?.('Tab switch detected — questions hidden and logged for teacher review.');
+        onWarn?.(
+          ar
+            ? 'تم رصد تبديل التبويب — تم إخفاء الأسئلة وتسجيل الحدث لمراجعة المعلم.'
+            : 'Tab switch detected — questions hidden and logged for teacher review.',
+        );
       }
     };
 
     const handleWindowBlur = () => {
-      // Ignore brief focus shifts inside embedded iframe or hidden state handled by visibilitychange
       if (document.hidden) return;
       const now = Date.now();
       if (now - lastLeaveAtRef.current < 800) return;
       lastLeaveAtRef.current = now;
       recordViolation('window_blur', 'Left quiz window focus');
-      onWarn?.('Window focus lost — keep only this quiz open while answering.');
+      onWarn?.(
+        ar
+          ? 'تم فقدان التركيز على النافذة — أبقِ هذه الصفحة مفتوحة فقط أثناء الإجابة.'
+          : 'Window focus lost — keep only this quiz open while answering.',
+      );
     };
 
     const handleBeforePrint = () => {
       recordViolation('print_attempt', 'Opened print dialog');
-      onWarn?.('Printing or saving questions to PDF is disabled for students.');
+      onWarn?.(
+        ar
+          ? 'طباعة الأسئلة أو حفظها بصيغة PDF معطّلة للطلاب.'
+          : 'Printing or saving questions to PDF is disabled for students.',
+      );
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
@@ -156,7 +177,7 @@ export function useExamFocusMonitor({
       window.removeEventListener('blur', handleWindowBlur);
       window.removeEventListener('beforeprint', handleBeforePrint);
     };
-  }, [active, onWarn, recordViolation]);
+  }, [active, ar, onWarn, recordViolation]);
 
   return {
     focusLost,
@@ -181,11 +202,18 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
   enabled,
   blockPaste = true,
   studentWatermark,
-  badgeLabel = 'Anti-AI Protection Active — Copy, right-click, drag, print & external paste disabled',
+  badgeLabel,
   onViolation,
   onWarn,
   children,
 }) => {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
+  const resolvedBadgeLabel =
+    badgeLabel ||
+    (ar
+      ? 'حماية مكافحة الغش مفعّلة — النسخ والنقر الأيمن والسحب والطباعة واللصق الخارجي معطّل'
+      : 'Anti-AI Protection Active — Copy, right-click, drag, print & external paste disabled');
   const [bannerWarning, setBannerWarning] = useState<string | null>(null);
   const clearTimerRef = useRef<number | null>(null);
 
@@ -219,14 +247,22 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
         e.preventDefault();
         e.stopPropagation();
         onViolation?.('shortcut_attempt', `Blocked ${e.key}`);
-        showWarning('Developer/Inspect shortcuts are disabled while viewing student questions.');
+        showWarning(
+          ar
+            ? 'اختصارات أدوات المطور والفحص معطّلة أثناء عرض الأسئلة.'
+            : 'Developer/Inspect shortcuts are disabled while viewing student questions.',
+        );
         return;
       }
 
       if (e.key === 'PrintScreen' || (mod && e.shiftKey && ['s', '3', '4', '5'].includes(key))) {
         e.preventDefault();
         onViolation?.('print_attempt', `Screenshot shortcut (${e.key})`);
-        showWarning('Screen capture shortcuts are flagged while protected questions are open.');
+        showWarning(
+          ar
+            ? 'يتم تسجيل اختصارات لقطة الشاشة أثناء فتح الأسئلة المحمية.'
+            : 'Screen capture shortcuts are flagged while protected questions are open.',
+        );
         return;
       }
 
@@ -234,7 +270,9 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
         e.preventDefault();
         e.stopPropagation();
         onViolation?.(key === 'p' ? 'print_attempt' : 'shortcut_attempt', `Blocked Ctrl/Cmd+${key.toUpperCase()}`);
-        showWarning('Saving or printing protected questions is disabled.');
+        showWarning(
+          ar ? 'حفظ أو طباعة الأسئلة المحمية معطّل.' : 'Saving or printing protected questions is disabled.',
+        );
         return;
       }
 
@@ -242,7 +280,9 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
         e.preventDefault();
         e.stopPropagation();
         onViolation?.('copy_attempt', 'Blocked keyboard copy');
-        showWarning('Copying questions is disabled — solve using your own reasoning.');
+        showWarning(
+          ar ? 'نسخ الأسئلة معطّل — حل باستخدام تفكيرك الخاص.' : 'Copying questions is disabled — solve using your own reasoning.',
+        );
         return;
       }
 
@@ -250,7 +290,7 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
         e.preventDefault();
         e.stopPropagation();
         onViolation?.('copy_attempt', 'Blocked keyboard cut');
-        showWarning('Cutting protected text is disabled.');
+        showWarning(ar ? 'قص النص المحمي معطّل.' : 'Cutting protected text is disabled.');
         return;
       }
 
@@ -258,7 +298,7 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
         e.preventDefault();
         e.stopPropagation();
         onViolation?.('copy_attempt', 'Blocked select-all');
-        showWarning('Selecting all question text is disabled.');
+        showWarning(ar ? 'تحديد كل نص السؤال معطّل.' : 'Selecting all question text is disabled.');
         return;
       }
 
@@ -266,13 +306,15 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
         e.preventDefault();
         e.stopPropagation();
         onViolation?.('paste_attempt', 'Blocked Ctrl/Cmd+V paste into answer field');
-        showWarning('Pasting external answers is blocked — please type your own answer.');
+        showWarning(
+          ar ? 'اللصق من مصادر خارجية معطّل — اكتب إجابتك بنفسك.' : 'Pasting external answers is blocked — please type your own answer.',
+        );
       }
     };
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [blockPaste, enabled, onViolation, showWarning]);
+  }, [ar, blockPaste, enabled, onViolation, showWarning]);
 
   if (!enabled) {
     return <>{children}</>;
@@ -286,14 +328,16 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
         if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return;
         e.preventDefault();
         onViolation?.('copy_attempt', 'Blocked copy event');
-        showWarning('Copying questions is disabled to protect academic integrity.');
+        showWarning(
+          ar ? 'نسخ الأسئلة معطّل لحماية النزاهة الأكاديمية.' : 'Copying questions is disabled to protect academic integrity.',
+        );
       }}
       onCut={(e) => {
         const target = e.target as HTMLElement | null;
         if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return;
         e.preventDefault();
         onViolation?.('copy_attempt', 'Blocked cut event');
-        showWarning('Cutting question text is disabled.');
+        showWarning(ar ? 'قص نص السؤال معطّل.' : 'Cutting question text is disabled.');
       }}
       onPaste={(e) => {
         if (!blockPaste) return;
@@ -301,28 +345,30 @@ export const AntiCheatShield: React.FC<AntiCheatShieldProps> = ({
         if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') {
           e.preventDefault();
           onViolation?.('paste_attempt', 'Blocked paste into answer field');
-          showWarning('Pasting answers from external sources is disabled — type your own answer.');
+          showWarning(
+            ar ? 'لصق إجابات من مصادر خارجية معطّل — اكتب إجابتك بنفسك.' : 'Pasting answers from external sources is disabled — type your own answer.',
+          );
         }
       }}
       onContextMenu={(e) => {
         e.preventDefault();
         onViolation?.('right_click', 'Blocked right-click context menu');
-        showWarning('Right-click is disabled on student questions.');
+        showWarning(ar ? 'النقر بزر الفأرة الأيمن معطّل على أسئلة الطلاب.' : 'Right-click is disabled on student questions.');
       }}
       onDragStart={(e) => {
         e.preventDefault();
         onViolation?.('copy_attempt', 'Blocked drag-and-drop');
-        showWarning('Dragging question content is disabled.');
+        showWarning(ar ? 'سحب محتوى السؤال معطّل.' : 'Dragging question content is disabled.');
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs text-teal-900 min-w-0">
         <span className="flex items-start sm:items-center gap-1.5 font-semibold min-w-0 flex-1 break-words">
           <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5 sm:mt-0" />
-          <span className="min-w-0 break-words">{badgeLabel}</span>
+          <span className="min-w-0 break-words">{resolvedBadgeLabel}</span>
         </span>
         {studentWatermark && (
           <span className="text-[11px] font-medium text-teal-700 break-words">
-            Session ID: {studentWatermark}
+            {ar ? `معرّف الجلسة: ${studentWatermark}` : `Session ID: ${studentWatermark}`}
           </span>
         )}
       </div>
@@ -372,6 +418,8 @@ export const ExamFocusCurtain: React.FC<ExamFocusCurtainProps> = ({
   maxTabSwitches,
   onResume,
 }) => {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
   if (!visible) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-4 backdrop-blur-md">
@@ -380,17 +428,24 @@ export const ExamFocusCurtain: React.FC<ExamFocusCurtainProps> = ({
           <EyeOff className="h-7 w-7" />
         </div>
         <div className="space-y-1.5">
-          <h3 className="text-lg font-bold text-white">Questions Hidden — Window Focus Lost</h3>
+          <h3 className="text-lg font-bold text-white">
+            {ar ? 'تم إخفاء الأسئلة — فقدان التركيز على النافذة' : 'Questions Hidden — Window Focus Lost'}
+          </h3>
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            Switching tabs, minimizing the browser, or opening another app while answering is logged and reported to your teacher.
+            {ar
+              ? 'يتم تسجيل تبديل التبويبات أو تصغير المتصفح أو فتح تطبيق آخر أثناء الإجابة وإبلاغ المعلم بذلك.'
+              : 'Switching tabs, minimizing the browser, or opening another app while answering is logged and reported to your teacher.'}
           </p>
         </div>
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs font-semibold text-amber-200 flex items-center justify-center gap-2">
           <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
           <span>
-            Tab/Focus switches recorded: <strong>{tabSwitches}</strong>
+            {ar ? 'مرات تبديل التبويب/النافذة المسجلة:' : 'Tab/Focus switches recorded:'}{' '}
+            <strong>{tabSwitches}</strong>
             {maxTabSwitches && maxTabSwitches > 0
-              ? ` of ${maxTabSwitches} max (auto-submits at limit)`
+              ? ar
+                ? ` من ${maxTabSwitches} كحد أقصى (يتم التسليم تلقائياً عند الحد)`
+                : ` of ${maxTabSwitches} max (auto-submits at limit)`
               : ''}
           </span>
         </div>
@@ -399,7 +454,7 @@ export const ExamFocusCurtain: React.FC<ExamFocusCurtainProps> = ({
           onClick={onResume}
           className="w-full rounded-xl bg-teal-600 px-5 py-3 text-sm font-bold text-white hover:bg-teal-500 cursor-pointer"
         >
-          Return to Quiz &amp; Unlock Questions
+          {ar ? 'العودة إلى الاختبار وفتح الأسئلة' : 'Return to Quiz & Unlock Questions'}
         </button>
       </div>
     </div>

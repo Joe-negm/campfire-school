@@ -329,7 +329,10 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
     if (q?.answer_mode === 'match') {
       const rawJson = sourceArr[0] || '{}';
       if (!isMatchAnswerComplete(q.match_left_items, rawJson)) {
-        onNotify('Match every item on the left before submitting.', 'error');
+        onNotify(
+          isAr ? 'صِل كل عنصر على اليسار قبل الإرسال.' : 'Match every item on the left before submitting.',
+          'error',
+        );
         return;
       }
       payloadAnswer = rawJson;
@@ -337,7 +340,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
       const count = Math.max(1, q?.slot_count || 1);
       const answers = Array.from({ length: count }, (_, i) => (sourceArr[i] || '').trim());
       if (answers.some((a) => !a)) {
-        onNotify('Fill in every answer box.', 'error');
+        onNotify(isAr ? 'املأ جميع خانات الإجابة.' : 'Fill in every answer box.', 'error');
         return;
       }
       payloadAnswer = JSON.stringify(answers);
@@ -355,13 +358,22 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
       if (res.is_correct) {
         onNotify(
           steal
-            ? `Stolen! +${res.points_awarded} points!`
-            : `Correct! +${res.points_awarded} points!`,
+            ? isAr
+              ? `سرقة ناجحة! +${res.points_awarded} نقطة!`
+              : `Stolen! +${res.points_awarded} points!`
+            : isAr
+              ? `إجابة صحيحة! +${res.points_awarded} نقطة!`
+              : `Correct! +${res.points_awarded} points!`,
           'success',
         );
         onScoreUpdate(res.new_score);
       } else {
-        onNotify(steal ? 'Steal attempt incorrect.' : 'Wrong — opponent may steal!', 'error');
+        onNotify(
+          steal
+            ? isAr ? 'محاولة السرقة غير صحيحة.' : 'Steal attempt incorrect.'
+            : isAr ? 'خطأ — يمكن للخصم سرقة النقاط!' : 'Wrong — opponent may steal!',
+          'error',
+        );
       }
       await loadChallenges();
     } catch (err: any) {
@@ -383,10 +395,13 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
           setSoloSolved(next);
           if (Object.keys(next).length >= soloQIds.length) {
             setSoloStatus('completed');
-            onNotify('Solo Crossword Complete! Great practice.', 'success');
+            onNotify(
+              isAr ? 'اكتملت الكلمات المتقاطعة الفردية! تدريب رائع.' : 'Solo Crossword Complete! Great practice.',
+              'success',
+            );
           }
         } else {
-          onNotify('Incorrect answer, try again.', 'error');
+          onNotify(isAr ? 'إجابة غير صحيحة، حاول مجدداً.' : 'Incorrect answer, try again.', 'error');
         }
       } catch (err: any) {
         onNotify(err.message, 'error');
@@ -405,12 +420,15 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
       );
       if (res.is_correct) {
         if (res.won_game) {
-          onNotify('You completed the Crossword Race first! +50 Points!', 'success');
+          onNotify(
+            isAr ? 'أكملت سباق الكلمات المتقاطعة أولاً! +50 نقطة!' : 'You completed the Crossword Race first! +50 Points!',
+            'success',
+          );
           onScoreUpdate(res.new_score);
         }
         await loadChallenges();
       } else {
-        onNotify('Incorrect answer.', 'error');
+        onNotify(isAr ? 'إجابة غير صحيحة.' : 'Incorrect answer.', 'error');
       }
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -510,9 +528,11 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
               key={c.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white p-3"
             >
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-slate-900">
-                  {c.challenger_name} challenges you to a 1v1 Duel!
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="text-sm font-semibold text-slate-900 break-words">
+                  {isAr
+                    ? `${c.challenger_name} يتحداك في مواجهة 1 ضد 1!`
+                    : `${c.challenger_name} challenges you to a 1v1 Duel!`}
                 </span>
                 {c.subject_name && (
                   <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
@@ -524,16 +544,16 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => accept1v1(c.id)}
-                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
                 >
-                  Accept
+                  {isAr ? 'قبول' : 'Accept'}
                 </button>
                 <button
                   type="button"
                   onClick={() => decline1v1(c.id)}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
-                  Decline
+                  {isAr ? 'رفض' : 'Decline'}
                 </button>
               </div>
             </div>
@@ -543,9 +563,11 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
               key={c.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white p-3"
             >
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-slate-900">
-                  {c.challenger_name} challenged you to a Crossword Race (+50 pts)!
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="text-sm font-semibold text-slate-900 break-words">
+                  {isAr
+                    ? `${c.challenger_name} يتحداك في سباق الكلمات المتقاطعة (+50 نقطة)!`
+                    : `${c.challenger_name} challenged you to a Crossword Race (+50 pts)!`}
                 </span>
                 {c.subject_name && (
                   <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
@@ -557,16 +579,16 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => acceptCw(c.id)}
-                  className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                  className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
                 >
-                  Accept Race
+                  {isAr ? 'قبول السباق' : 'Accept Race'}
                 </button>
                 <button
                   type="button"
                   onClick={() => declineCw(c.id)}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
-                  Decline
+                  {isAr ? 'رفض' : 'Decline'}
                 </button>
               </div>
             </div>
@@ -585,10 +607,12 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
             return (
               <div
                 key={c.id}
-                className="flex items-center justify-between rounded-lg border border-blue-200 bg-white p-3"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white p-3"
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-slate-900">1v1 Duel vs {opp}</span>
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="text-sm font-semibold text-slate-900 break-words">
+                    {isAr ? `مواجهة 1 ضد 1 مع ${opp}` : `1v1 Duel vs ${opp}`}
+                  </span>
                   {c.subject_name && (
                     <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
                       {c.subject_name}
@@ -602,9 +626,9 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                     setStealInputs([]);
                     setActiveChallengeId(c.id);
                   }}
-                  className="rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                  className="rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
                 >
-                  Enter Room
+                  {isAr ? 'دخول الغرفة' : 'Enter Room'}
                 </button>
               </div>
             );
@@ -614,10 +638,12 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
             return (
               <div
                 key={c.id}
-                className="flex items-center justify-between rounded-lg border border-amber-200 bg-white p-3"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white p-3"
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-slate-900">Crossword Race vs {opp}</span>
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="text-sm font-semibold text-slate-900 break-words">
+                    {isAr ? `سباق كلمات متقاطعة ضد ${opp}` : `Crossword Race vs ${opp}`}
+                  </span>
                   {c.subject_name && (
                     <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
                       {c.subject_name}
@@ -631,9 +657,9 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                     setCwCellInputs({});
                     setActiveCwId(c.id);
                   }}
-                  className="rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                  className="rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
                 >
-                  Enter Grid
+                  {isAr ? 'دخول الشبكة' : 'Enter Grid'}
                 </button>
               </div>
             );
@@ -659,20 +685,22 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
             </p>
           </div>
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="search"
-              placeholder="Search classmate…"
+              placeholder={isAr ? 'ابحث عن زميل…' : 'Search classmate…'}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
+              className="rounded-lg border border-slate-200 py-2 ps-9 pe-3 text-sm focus:border-blue-600 focus:outline-none"
             />
           </div>
         </div>
 
         {classmates.length === 0 ? (
           <p className="py-6 text-center text-sm text-slate-500">
-            No other students available yet. Ask your teacher to register classmates!
+            {isAr
+              ? 'لا يوجد طلاب آخرون متاحون بعد. اطلب من معلمك تسجيل زملائك!'
+              : 'No other students available yet. Ask your teacher to register classmates!'}
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -682,17 +710,17 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                 className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3.5"
               >
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-bold text-slate-900">{c.full_name}</p>
-                  <p className="text-xs text-slate-500 tabular-nums">
-                    {c.username} · {c.score} pts
+                  <p dir="auto" className="truncate text-sm font-bold text-slate-900">{c.full_name}</p>
+                  <p className="text-xs text-slate-500 tabular-nums truncate">
+                    <span dir="ltr">{c.username}</span> · {c.score} {isAr ? 'نقطة' : 'pts'}
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-1.5">
                   <button
                     type="button"
                     onClick={() => send1v1(c.id)}
-                    title="Send 1v1 Duel"
-                    className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                    title={isAr ? 'إرسال تحدي 1 ضد 1' : 'Send 1v1 Duel'}
+                    className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
                   >
                     <Swords className="h-3.5 w-3.5" />
                     1v1
@@ -700,11 +728,11 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => sendCrossword(c.id)}
-                    title="Send Crossword Race"
-                    className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                    title={isAr ? 'إرسال سباق الكلمات المتقاطعة' : 'Send Crossword Race'}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
                   >
                     <Grid3X3 className="h-3.5 w-3.5" />
-                    Race
+                    {isAr ? 'سباق' : 'Race'}
                   </button>
                 </div>
               </div>
@@ -715,20 +743,24 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
 
       {/* History */}
       <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <h3 className="mb-3 text-base font-bold text-slate-900">Challenge History</h3>
+        <h3 className="mb-3 text-base font-bold text-slate-900">
+          {isAr ? 'سجل التحديات' : 'Challenge History'}
+        </h3>
         {past1v1.length === 0 ? (
-          <p className="text-sm text-slate-500">No completed challenges yet.</p>
+          <p className="text-sm text-slate-500">
+            {isAr ? 'لا توجد تحديات مكتملة بعد.' : 'No completed challenges yet.'}
+          </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[580px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[580px] border-collapse text-start text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="px-3 py-2 whitespace-nowrap">When</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Subject</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Opponent</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Your Pts</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Their Pts</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Result</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{isAr ? 'التاريخ' : 'When'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{isAr ? 'المادة' : 'Subject'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{isAr ? 'المنافس' : 'Opponent'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{isAr ? 'نقاطك' : 'Your Pts'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{isAr ? 'نقاطه' : 'Their Pts'}</th>
+                  <th className="px-3 py-2 whitespace-nowrap">{isAr ? 'النتيجة' : 'Result'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -739,21 +771,21 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                   const theirPts = iAm ? c.opponent_points : c.challenger_points;
                   const outcome =
                     c.status === 'declined'
-                      ? 'Declined'
+                      ? (isAr ? 'مرفوض' : 'Declined')
                       : myPts > theirPts
-                        ? 'Win'
+                        ? (isAr ? 'فوز' : 'Win')
                         : theirPts > myPts
-                          ? 'Loss'
-                          : 'Draw';
+                          ? (isAr ? 'خسارة' : 'Loss')
+                          : (isAr ? 'تعادل' : 'Draw');
                   return (
                     <tr key={c.id}>
                       <td className="px-3 py-2 text-xs text-slate-500">
                         {new Date(c.created_at).toLocaleDateString()}
                       </td>
                       <td className="px-3 py-2 text-xs font-semibold text-teal-800">
-                        {c.subject_name || 'All'}
+                        {c.subject_name || (isAr ? 'الكل' : 'All')}
                       </td>
-                      <td className="px-3 py-2 font-medium text-slate-900">{opp}</td>
+                      <td dir="auto" className="px-3 py-2 font-medium text-slate-900">{opp}</td>
                       <td className="px-3 py-2 font-mono-num font-semibold">{myPts}</td>
                       <td className="px-3 py-2 font-mono-num text-slate-600">{theirPts}</td>
                       <td className="px-3 py-2 text-xs font-semibold">{outcome}</td>
@@ -773,7 +805,9 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <div className="flex items-center gap-2">
-                  <p className="text-xs font-semibold text-slate-500">Round Timer</p>
+                  <p className="text-xs font-semibold text-slate-500">
+                    {isAr ? 'مؤقت الجولة' : 'Round Timer'}
+                  </p>
                   {activeChallenge.subject_name && (
                     <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
                       {activeChallenge.subject_name}
@@ -791,7 +825,8 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveChallengeId(null)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                aria-label={isAr ? 'إغلاق' : 'Close'}
               >
                 <X className="h-5 w-5" />
               </button>
@@ -830,19 +865,27 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                   enabled={currentUser.role === 'student'}
                   blockPaste={true}
                   studentWatermark={`${currentUser.full_name} · ${currentUser.id.slice(-6)}`}
-                  badgeLabel="Challenge Shield — Copy, right-click & paste disabled"
+                  badgeLabel={
+                    isAr
+                      ? 'حماية التحدي — تم تعطيل النسخ واللصق والنقر الأيمن'
+                      : 'Challenge Shield — Copy, right-click & paste disabled'
+                  }
                   onWarn={(msg) => onNotify(msg, 'info')}
                 >
                 <div className="mt-4 space-y-5">
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 items-center rounded-xl bg-slate-50 p-3 text-center">
                     <div>
-                      <p className="text-xs text-slate-500">You</p>
-                      <p className="font-mono-num text-lg font-bold text-blue-700">{myPts} pts</p>
+                      <p className="text-xs text-slate-500">{isAr ? 'أنت' : 'You'}</p>
+                      <p className="font-mono-num text-lg font-bold text-blue-700">
+                        {myPts} {isAr ? 'نقطة' : 'pts'}
+                      </p>
                     </div>
-                    <p className="text-sm font-bold text-slate-400">VS</p>
+                    <p className="text-sm font-bold text-slate-400">{isAr ? 'ضد' : 'VS'}</p>
                     <div>
-                      <p className="text-xs text-slate-500">{oppName}</p>
-                      <p className="font-mono-num text-lg font-bold text-amber-600">{oppPts} pts</p>
+                      <p dir="auto" className="text-xs text-slate-500">{oppName}</p>
+                      <p className="font-mono-num text-lg font-bold text-amber-600">
+                        {oppPts} {isAr ? 'نقطة' : 'pts'}
+                      </p>
                     </div>
                   </div>
 
@@ -851,22 +894,23 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                       <Trophy className="mx-auto h-8 w-8 text-amber-500" />
                       <p className="mt-2 text-lg font-bold text-slate-900">
                         {activeChallenge.winner_id === currentUser.id
-                          ? `You Won! ${myPts} vs ${oppPts}`
+                          ? (isAr ? `لقد فزت! ${myPts} مقابل ${oppPts}` : `You Won! ${myPts} vs ${oppPts}`)
                           : !activeChallenge.winner_id
-                            ? `Draw — ${myPts} vs ${oppPts}`
-                            : `Match Complete — ${myPts} vs ${oppPts}`}
+                            ? (isAr ? `تعادل — ${myPts} مقابل ${oppPts}` : `Draw — ${myPts} vs ${oppPts}`)
+                            : (isAr ? `انتهت المباراة — ${myPts} مقابل ${oppPts}` : `Match Complete — ${myPts} vs ${oppPts}`)}
                       </p>
                     </div>
                   ) : myResult ? (
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center text-sm font-semibold text-slate-800">
-                      Your question result: <span className="uppercase">{myResult}</span>
+                      {isAr ? 'نتيجة سؤالك:' : 'Your question result:'}{' '}
+                      <span className="uppercase">{myResult}</span>
                     </div>
                   ) : (
                     myQ && (
                       <div className="space-y-3 rounded-xl border border-slate-200 p-4">
                         <div className="flex items-center justify-between text-xs text-slate-500">
-                          <span>{myQ.title}</span>
-                          <span className="font-semibold text-amber-700">+{myQ.points} pts</span>
+                          <span dir="auto">{myQ.title}</span>
+                          <span className="font-semibold text-amber-700">+{myQ.points} {isAr ? 'نقطة' : 'pts'}</span>
                         </div>
                         {myQ.image_url && (
                           <div className="relative overflow-hidden rounded bg-slate-50">
@@ -888,7 +932,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                           <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-2.5">
                             <div className="mb-1 flex items-center gap-1 text-xs font-semibold text-teal-900">
                               <Headphones className="h-3.5 w-3.5 text-teal-700" />
-                              <span>{myQ.audio_name || 'Listening Audio'}</span>
+                              <span>{myQ.audio_name || (isAr ? 'مقطع صوتي للاستماع' : 'Listening Audio')}</span>
                             </div>
                             <audio controls preload="metadata" src={myQ.audio_url} className="h-8 w-full" />
                           </div>
@@ -898,16 +942,16 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenMeasure(myQ.image_url, 'protractor', myQ.image_width_cm)}
-                              className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold"
+                              className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold cursor-pointer"
                             >
-                              <TriangleRight className="h-3.5 w-3.5" /> Protractor
+                              <TriangleRight className="h-3.5 w-3.5" /> {isAr ? 'منقلة' : 'Protractor'}
                             </button>
                             <button
                               type="button"
                               onClick={() => onOpenMeasure(myQ.image_url, 'ruler', myQ.image_width_cm)}
-                              className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold"
+                              className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold cursor-pointer"
                             >
-                              <Ruler className="h-3.5 w-3.5" /> Ruler
+                              <Ruler className="h-3.5 w-3.5" /> {isAr ? 'مسطرة' : 'Ruler'}
                             </button>
                           </div>
                         )}
@@ -932,13 +976,13 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                                     key={oIdx}
                                     type="button"
                                     onClick={() => setOwnInputs([opt])}
-                                    className={`w-full rounded-lg border px-3 py-2 text-left text-sm cursor-pointer ${
+                                    className={`w-full rounded-lg border px-3 py-2 text-start text-sm cursor-pointer ${
                                       selected
                                         ? 'border-blue-600 bg-blue-50 font-semibold text-blue-950'
                                         : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
                                     }`}
                                   >
-                                    {String.fromCharCode(65 + oIdx)}. {opt}
+                                    {String.fromCharCode(65 + oIdx)}. <span dir="auto">{opt}</span>
                                   </button>
                                 );
                               })}
@@ -949,18 +993,19 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                               return (
                                 <div key={idx}>
                                   {slotPrompt && (
-                                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                                    <label dir="auto" className="mb-1 block text-xs font-semibold text-slate-700">
                                       {myQ.slot_count > 1 ? `${idx + 1}. ` : ''}
                                       {slotPrompt}
                                     </label>
                                   )}
                                   <input
                                     type="text"
+                                    dir="auto"
                                     required
                                     placeholder={
                                       slotPrompt
-                                        ? 'Type your answer…'
-                                        : `Answer ${myQ.slot_count > 1 ? `#${idx + 1}` : ''}`
+                                        ? (isAr ? 'اكتب إجابتك…' : 'Type your answer…')
+                                        : (isAr ? `الإجابة ${myQ.slot_count > 1 ? `#${idx + 1}` : ''}` : `Answer ${myQ.slot_count > 1 ? `#${idx + 1}` : ''}`)
                                     }
                                     value={ownInputs[idx] || ''}
                                     onChange={(e) => {
@@ -976,9 +1021,9 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                           )}
                           <button
                             type="submit"
-                            className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                            className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
                           >
-                            Submit Answer
+                            {isAr ? 'إرسال الإجابة' : 'Submit Answer'}
                           </button>
                         </form>
                       </div>
@@ -988,7 +1033,9 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                   {canSteal && oppQ && (
                     <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
                       <h4 className="text-sm font-bold text-amber-900">
-                        Steal Opportunity! {oppName} missed — solve to steal +{oppQ.points} pts
+                        {isAr
+                          ? `فرصة خطف النقاط! أخطأ ${oppName} — حل السؤال لخطف +${oppQ.points} نقطة`
+                          : `Steal Opportunity! ${oppName} missed — solve to steal +${oppQ.points} pts`}
                       </h4>
                       {oppQ.image_url && (
                         <img
@@ -1024,13 +1071,13 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                                   key={oIdx}
                                   type="button"
                                   onClick={() => setStealInputs([opt])}
-                                  className={`w-full rounded-lg border px-3 py-2 text-left text-sm cursor-pointer ${
+                                  className={`w-full rounded-lg border px-3 py-2 text-start text-sm cursor-pointer ${
                                     selected
                                       ? 'border-amber-600 bg-amber-100 font-semibold text-amber-950'
                                       : 'border-amber-200 bg-white text-slate-800 hover:bg-amber-50'
                                   }`}
                                 >
-                                  {String.fromCharCode(65 + oIdx)}. {opt}
+                                  {String.fromCharCode(65 + oIdx)}. <span dir="auto">{opt}</span>
                                 </button>
                               );
                             })}
@@ -1041,18 +1088,19 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                             return (
                               <div key={idx}>
                                 {slotPrompt && (
-                                  <label className="mb-1 block text-xs font-semibold text-amber-950">
+                                  <label dir="auto" className="mb-1 block text-xs font-semibold text-amber-950">
                                     {oppQ.slot_count > 1 ? `${idx + 1}. ` : ''}
                                     {slotPrompt}
                                   </label>
                                 )}
                                 <input
                                   type="text"
+                                  dir="auto"
                                   required
                                   placeholder={
                                     slotPrompt
-                                      ? 'Type your answer…'
-                                      : `Steal Answer ${oppQ.slot_count > 1 ? `#${idx + 1}` : ''}`
+                                      ? (isAr ? 'اكتب إجابتك…' : 'Type your answer…')
+                                      : (isAr ? `إجابة الخطف ${oppQ.slot_count > 1 ? `#${idx + 1}` : ''}` : `Steal Answer ${oppQ.slot_count > 1 ? `#${idx + 1}` : ''}`)
                                   }
                                   value={stealInputs[idx] || ''}
                                   onChange={(e) => {
@@ -1068,9 +1116,9 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                         )}
                         <button
                           type="submit"
-                          className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+                          className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
                         >
-                          Steal Points
+                          {isAr ? 'خطف النقاط' : 'Steal Points'}
                         </button>
                       </form>
                     </div>
@@ -1091,7 +1139,9 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
               <div>
                 <div className="flex items-center gap-2">
                   <p className="text-xs font-semibold text-slate-500">
-                    {cwMode === 'solo' ? 'Solo Practice Timer' : 'Crossword Race Timer'}
+                    {cwMode === 'solo'
+                      ? (isAr ? 'مؤقت التدريب الفردي' : 'Solo Practice Timer')
+                      : (isAr ? 'مؤقت سباق الكلمات المتقاطعة' : 'Crossword Race Timer')}
                   </p>
                   {(cwMode === 'solo' ? selectedSubject?.name : activeCrossword?.subject_name) && (
                     <span className="rounded bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-800">
@@ -1106,7 +1156,8 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveCwId(null)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                aria-label={isAr ? 'إغلاق' : 'Close'}
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1135,17 +1186,25 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                   enabled={currentUser.role === 'student'}
                   blockPaste={true}
                   studentWatermark={`${currentUser.full_name} · ${currentUser.id.slice(-6)}`}
-                  badgeLabel="Crossword Integrity Guard — Copy, right-click & paste disabled"
+                  badgeLabel={
+                    isAr
+                      ? 'حماية الكلمات المتقاطعة — تم تعطيل النسخ واللصق والنقر الأيمن'
+                      : 'Crossword Integrity Guard — Copy, right-click & paste disabled'
+                  }
                   onWarn={(msg) => onNotify(msg, 'info')}
                 >
                 <div className="mt-4 space-y-4">
                   <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-2.5 text-sm font-semibold">
                     <span>
-                      You: {Object.keys(myProg).length}/{qIds.length} Solved
+                      {isAr
+                        ? `أنت: ${Object.keys(myProg).length}/${qIds.length} محلول`
+                        : `You: ${Object.keys(myProg).length}/${qIds.length} Solved`}
                     </span>
                     {cwMode === 'race' && activeCrossword && (
                       <span className="text-amber-700">
-                        Opponent: {Object.keys(oppProg).length}/{qIds.length} Solved
+                        {isAr
+                          ? `المنافس: ${Object.keys(oppProg).length}/${qIds.length} محلول`
+                          : `Opponent: ${Object.keys(oppProg).length}/${qIds.length} Solved`}
                       </span>
                     )}
                   </div>
@@ -1153,16 +1212,20 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                   {cwMode === 'solo' && soloStatus !== 'active' && (
                     <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center text-sm font-bold text-emerald-800">
                       {soloStatus === 'completed'
-                        ? `Solo Practice Complete! ${Object.keys(soloSolved).length}/${qIds.length} solved.`
-                        : `Time's up! You solved ${Object.keys(soloSolved).length}/${qIds.length}.`}
+                        ? (isAr
+                            ? `اكتمل التدريب الفردي! تم حل ${Object.keys(soloSolved).length}/${qIds.length}.`
+                            : `Solo Practice Complete! ${Object.keys(soloSolved).length}/${qIds.length} solved.`)
+                        : (isAr
+                            ? `انتهى الوقت! حللت ${Object.keys(soloSolved).length}/${qIds.length}.`
+                            : `Time's up! You solved ${Object.keys(soloSolved).length}/${qIds.length}.`)}
                     </div>
                   )}
 
                   {cwMode === 'race' && activeCrossword?.status === 'completed' && (
                     <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-center text-sm font-bold text-amber-900">
                       {activeCrossword.winner_id === currentUser.id
-                        ? 'You Won the Crossword Race! +50 Points!'
-                        : 'Opponent finished the grid first!'}
+                        ? (isAr ? 'فزت بسباق الكلمات المتقاطعة! +50 نقطة!' : 'You Won the Crossword Race! +50 Points!')
+                        : (isAr ? 'أنهى المنافس الشبكة أولاً!' : 'Opponent finished the grid first!')}
                     </div>
                   )}
 
@@ -1200,7 +1263,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                             </div>
                           ) : (
                             <div className="flex h-24 w-full flex-col items-center justify-center gap-1 bg-teal-50/50 p-2 text-center">
-                              <span className="text-[11px] font-semibold text-teal-900 line-clamp-1">{q.title}</span>
+                              <span dir="auto" className="text-[11px] font-semibold text-teal-900 line-clamp-1">{q.title}</span>
                               {q.audio_url && (
                                 <audio controls preload="metadata" src={q.audio_url} className="h-8 w-full" />
                               )}
@@ -1215,14 +1278,14 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                               <div className="w-full space-y-1 bg-white p-1.5">
                                 {isSolvedByMe ? (
                                   <div className="py-1 text-center text-xs font-semibold text-emerald-700">
-                                    Matched ✓
+                                    {isAr ? 'تمت المطابقة ✓' : 'Matched ✓'}
                                   </div>
                                 ) : (
                                   q.match_left_items.map((leftItem, lIdx) => {
                                     const currentMap = parseMatchAnswerMap(cwCellInputs[qid]);
                                     return (
                                       <div key={`${leftItem}-${lIdx}`} className="flex items-center gap-1">
-                                        <span className="max-w-[45%] truncate text-[10px] font-semibold text-slate-700">
+                                        <span dir="auto" className="max-w-[45%] truncate text-[10px] font-semibold text-slate-700">
                                           {leftItem}
                                         </span>
                                         <select
@@ -1240,7 +1303,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                                           }}
                                           className="min-w-0 flex-1 rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[10px] focus:border-blue-600 focus:outline-none"
                                         >
-                                          <option value="">Match…</option>
+                                          <option value="">{isAr ? 'طابق…' : 'Match…'}</option>
                                           {q.match_right_items!.map((rOpt, rIdx) => (
                                             <option key={`${rOpt}-${rIdx}`} value={rOpt}>
                                               {rOpt}
@@ -1263,7 +1326,11 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                                 }}
                                 className="w-full px-1.5 py-1.5 text-center text-xs bg-white focus:bg-blue-50 focus:outline-none disabled:bg-transparent"
                               >
-                                <option value="">{isSolvedByMe ? 'Solved ✓' : 'Pick choice…'}</option>
+                                <option value="">
+                                  {isSolvedByMe
+                                    ? (isAr ? 'تم الحل ✓' : 'Solved ✓')
+                                    : (isAr ? 'اختر إجابة…' : 'Pick choice…')}
+                                </option>
                                 {q.mcq_options.map((opt, oIdx) => (
                                   <option key={oIdx} value={opt}>
                                     {opt}
@@ -1273,6 +1340,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                             ) : (
                               <input
                                 type="text"
+                                dir="auto"
                                 disabled={isSolvedByMe || disabledGrid}
                                 value={cwCellInputs[qid] || ''}
                                 onChange={(e) =>
@@ -1284,7 +1352,11 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                                     submitCrosswordCell(qid);
                                   }
                                 }}
-                                placeholder={isSolvedByMe ? 'Solved' : 'Answer + Enter'}
+                                placeholder={
+                                  isSolvedByMe
+                                    ? (isAr ? 'تم الحل' : 'Solved')
+                                    : (isAr ? 'الإجابة + Enter' : 'Answer + Enter')
+                                }
                                 className="w-full px-2 py-1.5 text-center text-xs focus:bg-blue-50 focus:outline-none disabled:bg-transparent"
                               />
                             )}

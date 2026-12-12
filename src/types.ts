@@ -32,6 +32,9 @@ export interface UserProfile {
   whatsapp_enabled?: boolean;
   whatsapp_linked_at?: string | null;
   whatsapp_preferences?: WhatsAppNotificationPreferences;
+  created_by?: string | null;
+  created_by_name?: string | null;
+  created_by_role?: string | null;
   created_at: string;
 }
 
@@ -59,7 +62,66 @@ export interface School {
   theme_primary?: string | null;
   theme_secondary?: string | null;
   theme_accent?: string | null;
+  created_by?: string | null;
+  created_by_name?: string | null;
+  created_by_role?: string | null;
+  approved_by?: string | null;
+  approved_by_name?: string | null;
+  approved_at?: string | null;
+  is_demo?: boolean;
   updated_at?: string | null;
+  created_at: string;
+}
+
+export interface SchoolCreationRequest {
+  id: string;
+  name: string;
+  district?: string;
+  notes?: string;
+  requested_by: string;
+  requested_by_name: string;
+  requested_by_role: UserRole;
+  requested_by_email?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewed_by?: string | null;
+  reviewed_by_name?: string | null;
+  reviewed_at?: string | null;
+  rejection_reason?: string | null;
+  created_school_id?: string | null;
+  created_at: string;
+}
+
+export interface RestrictedAccountSummary {
+  id: string;
+  original_user_id: string;
+  role: UserRole;
+  full_name: string;
+  school_id?: string | null;
+  school_name?: string;
+  staff_title?: string;
+  year_group?: string | null;
+  former_identifier_hint: string;
+  status: 'restricted' | 'reestablished';
+  removed_by: string;
+  removed_by_name: string;
+  removed_by_role: string;
+  removed_at: string;
+  reestablished_by?: string | null;
+  reestablished_by_name?: string | null;
+  reestablished_at?: string | null;
+}
+
+export interface OwnerAuditAlert {
+  id: string;
+  event_type: 'school_added' | 'school_requested' | 'teacher_added' | 'user_removed' | 'user_reestablished';
+  actor_id: string;
+  actor_name: string;
+  actor_role: string;
+  summary: string;
+  school_id?: string | null;
+  school_name?: string | null;
+  target_id?: string | null;
+  target_name?: string | null;
   created_at: string;
 }
 

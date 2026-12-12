@@ -56,14 +56,36 @@ const RPT = {
 };
 
 const PRESET_CRITERIA = ['Behavior', 'Participation', 'Homework', 'Effort', 'Teamwork'];
+const PRESET_CRITERIA_AR: Record<string, string> = {
+  Behavior: 'السلوك',
+  Participation: 'المشاركة',
+  Homework: 'الواجب المنزلي',
+  Effort: 'المجهود',
+  Teamwork: 'العمل الجماعي',
+};
 const NOTE_CATEGORIES = ['General', 'Behavior', 'Participation', 'Academic', 'Parent Follow-Up'];
+const NOTE_CATEGORIES_AR: Record<string, string> = {
+  General: 'عام',
+  Behavior: 'السلوك',
+  Participation: 'المشاركة',
+  Academic: 'أكاديمي',
+  'Parent Follow-Up': 'متابعة ولي الأمر',
+};
+
+function getCriterionLabel(name: string, lang: 'en' | 'ar'): string {
+  return lang === 'ar' ? PRESET_CRITERIA_AR[name] || name : name;
+}
+
+function getNoteCategoryLabel(cat: string, lang: 'en' | 'ar'): string {
+  return lang === 'ar' ? NOTE_CATEGORIES_AR[cat] || cat : cat;
+}
 
 function daysSince(iso: string | null): number | null {
   if (!iso) return null;
   return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
 }
 
-function classifyStudent(r: StudentDiagnosticRow) {
+function classifyStudent(r: StudentDiagnosticRow, lang: 'en' | 'ar' = 'en') {
   const acc = r.attempts > 0 ? (r.correct_attempts / r.attempts) * 100 : null;
   const days = daysSince(r.last_active);
   const enough = r.attempts >= RPT.minAttempts;
@@ -72,41 +94,73 @@ function classifyStudent(r: StudentDiagnosticRow) {
     (r.evaluation_avg_pct !== null && r.evaluation_avg_pct < RPT.evalLow) ||
     (enough && acc !== null && acc < RPT.mid)
   ) {
-    return { key: 'support', label: 'Needs support', tone: 'bg-rose-50 text-rose-800 border-rose-200' };
+    return {
+      key: 'support',
+      label: lang === 'ar' ? 'يحتاج دعماً' : 'Needs support',
+      tone: 'bg-rose-50 text-rose-800 border-rose-200',
+    };
   }
   if (
     (r.attempts === 0 || days === null || days > RPT.inactiveDays) &&
     r.quiz_count === 0 &&
     r.evaluation_avg_pct === null
   ) {
-    return { key: 'inactive', label: 'Inactive', tone: 'bg-slate-100 text-slate-700 border-slate-200' };
+    return {
+      key: 'inactive',
+      label: lang === 'ar' ? 'غير نشط' : 'Inactive',
+      tone: 'bg-slate-100 text-slate-700 border-slate-200',
+    };
   }
   if (
     (enough && acc !== null && acc < RPT.watchAcc) ||
     (r.quiz_avg_pct !== null && r.quiz_avg_pct < RPT.quizWatch) ||
     (r.evaluation_avg_pct !== null && r.evaluation_avg_pct < RPT.evalWatch)
   ) {
-    return { key: 'watch', label: 'Keep an eye', tone: 'bg-amber-50 text-amber-800 border-amber-200' };
+    return {
+      key: 'watch',
+      label: lang === 'ar' ? 'يحتاج متابعة' : 'Keep an eye',
+      tone: 'bg-amber-50 text-amber-800 border-amber-200',
+    };
   }
-  return { key: 'ok', label: 'On track', tone: 'bg-emerald-50 text-emerald-800 border-emerald-200' };
+  return {
+    key: 'ok',
+    label: lang === 'ar' ? 'على المسار الصحيح' : 'On track',
+    tone: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  };
 }
 
-function buildDiagnosis(rep: StudentFullReport): Array<{ tone: 'good' | 'bad' | 'warn' | 'info'; text: string }> {
+function buildDiagnosis(
+  rep: StudentFullReport,
+  lang: 'en' | 'ar' = 'en',
+): Array<{ tone: 'good' | 'bad' | 'warn' | 'info'; text: string }> {
   const out: Array<{ tone: 'good' | 'bad' | 'warn' | 'info'; text: string }> = [];
   const attempts = rep.totals.attempts;
   const acc = attempts > 0 ? (rep.totals.correct / attempts) * 100 : null;
   const days = daysSince(rep.totals.last_active);
+  const isAr = lang === 'ar';
 
   if (!attempts) {
-    out.push({ tone: 'warn', text: 'Has not answered online practice questions yet.' });
+    out.push({
+      tone: 'warn',
+      text: isAr
+        ? 'لم يجب عن أسئلة التدريب الإلكتروني بعد.'
+        : 'Has not answered online practice questions yet.',
+    });
   } else if (days !== null && days > RPT.inactiveDays) {
-    out.push({ tone: 'warn', text: `Inactive for ${days} days on practice questions.` });
+    out.push({
+      tone: 'warn',
+      text: isAr
+        ? `غير نشط منذ ${days} يوماً في أسئلة التدريب.`
+        : `Inactive for ${days} days on practice questions.`,
+    });
   }
 
   if (acc !== null && attempts >= RPT.minAttempts) {
     out.push({
       tone: acc >= RPT.strong ? 'good' : acc >= RPT.mid ? 'info' : 'bad',
-      text: `Overall online accuracy is ${Math.round(acc)}% across ${attempts} attempts.`,
+      text: isAr
+        ? `الدقة الإجمالية للتدريب الإلكتروني ${Math.round(acc)}% عبر ${attempts} محاولات.`
+        : `Overall online accuracy is ${Math.round(acc)}% across ${attempts} attempts.`,
     });
   }
 
@@ -115,20 +169,26 @@ function buildDiagnosis(rep: StudentFullReport): Array<{ tone: 'good' | 'bad' | 
   if (strong.length) {
     out.push({
       tone: 'good',
-      text: `Strengths: ${strong.map((x) => `${x.name} (${Math.round((x.correct / x.attempts) * 100)}%)`).join(', ')}.`,
+      text: isAr
+        ? `نقاط القوة: ${strong.map((x) => `${x.name} (${Math.round((x.correct / x.attempts) * 100)}%)`).join('، ')}.`
+        : `Strengths: ${strong.map((x) => `${x.name} (${Math.round((x.correct / x.attempts) * 100)}%)`).join(', ')}.`,
     });
   }
   if (weak.length) {
     out.push({
       tone: 'bad',
-      text: `Needs help with: ${weak.map((x) => `${x.name} (${Math.round((x.correct / x.attempts) * 100)}%)`).join(', ')}.`,
+      text: isAr
+        ? `يحتاج مساعدة في: ${weak.map((x) => `${x.name} (${Math.round((x.correct / x.attempts) * 100)}%)`).join('، ')}.`
+        : `Needs help with: ${weak.map((x) => `${x.name} (${Math.round((x.correct / x.attempts) * 100)}%)`).join(', ')}.`,
     });
   }
 
   if (rep.attendance.rate !== null) {
     out.push({
       tone: rep.attendance.rate >= 90 ? 'good' : rep.attendance.rate >= 75 ? 'info' : 'warn',
-      text: `Attendance rate is ${Math.round(rep.attendance.rate)}% (${rep.attendance.present} present, ${rep.attendance.late} late, ${rep.attendance.absent} absent).`,
+      text: isAr
+        ? `نسبة الحضور ${Math.round(rep.attendance.rate)}% (${rep.attendance.present} حضور، ${rep.attendance.late} تأخير، ${rep.attendance.absent} غياب).`
+        : `Attendance rate is ${Math.round(rep.attendance.rate)}% (${rep.attendance.present} present, ${rep.attendance.late} late, ${rep.attendance.absent} absent).`,
     });
   }
 
@@ -136,13 +196,15 @@ function buildDiagnosis(rep: StudentFullReport): Array<{ tone: 'good' | 'bad' | 
     const qAvg = rep.quizzes.reduce((s, q) => s + q.pct, 0) / rep.quizzes.length;
     out.push({
       tone: qAvg >= RPT.quizWatch ? 'good' : qAvg >= RPT.quizLow ? 'info' : 'bad',
-      text: `Quiz average is ${Math.round(qAvg)}% across ${rep.quizzes.length} quiz(zes).`,
+      text: isAr
+        ? `متوسط الاختبارات ${Math.round(qAvg)}% عبر ${rep.quizzes.length} اختبار(ات).`
+        : `Quiz average is ${Math.round(qAvg)}% across ${rep.quizzes.length} quiz(zes).`,
     });
   }
 
   if (rep.evaluation_summary.avg_pct !== null && rep.evaluation_summary.by_criterion.length > 0) {
     const breakdown = rep.evaluation_summary.by_criterion
-      .map((c) => `${c.criterion}: ${Math.round(c.avg_pct)}%`)
+      .map((c) => `${getCriterionLabel(c.criterion, lang)}: ${Math.round(c.avg_pct)}%`)
       .join(' · ');
     out.push({
       tone:
@@ -151,7 +213,9 @@ function buildDiagnosis(rep: StudentFullReport): Array<{ tone: 'good' | 'bad' | 
           : rep.evaluation_summary.avg_pct >= RPT.evalLow
             ? 'info'
             : 'bad',
-      text: `Behavior & criteria average is ${Math.round(rep.evaluation_summary.avg_pct)}% (${breakdown}).`,
+      text: isAr
+        ? `متوسط السلوك والمعايير ${Math.round(rep.evaluation_summary.avg_pct)}% (${breakdown}).`
+        : `Behavior & criteria average is ${Math.round(rep.evaluation_summary.avg_pct)}% (${breakdown}).`,
     });
   }
 
@@ -159,7 +223,9 @@ function buildDiagnosis(rep: StudentFullReport): Array<{ tone: 'good' | 'bad' | 
     const latest = rep.notes[0];
     out.push({
       tone: latest.category === 'Behavior' ? 'warn' : 'info',
-      text: `${rep.notes.length} dated teacher note(s) recorded — latest on ${latest.date} (${latest.category}): "${latest.note}"`,
+      text: isAr
+        ? `تم تسجيل ${rep.notes.length} ملاحظة مؤرخة — الأحدث بتاريخ ${latest.date} (${getNoteCategoryLabel(latest.category, lang)}): "${latest.note}"`
+        : `${rep.notes.length} dated teacher note(s) recorded — latest on ${latest.date} (${latest.category}): "${latest.note}"`,
     });
   }
 
@@ -399,15 +465,15 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   const handleCreateQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
     if (qAssignScope === 'class' && !qClassId) {
-      onNotify('Select a class for this quiz.', 'error');
+      onNotify(lang === 'ar' ? 'اختر فصلاً لهذا الاختبار.' : 'Select a class for this quiz.', 'error');
       return;
     }
     if (qAssignScope === 'year_group' && !qYearGroup) {
-      onNotify('Select a year group for this quiz.', 'error');
+      onNotify(lang === 'ar' ? 'اختر صفاً دراسياً لهذا الاختبار.' : 'Select a year group for this quiz.', 'error');
       return;
     }
     if (qAssignScope === 'selected' && qStudentIds.length === 0) {
-      onNotify('Select at least one student for this quiz.', 'error');
+      onNotify(lang === 'ar' ? 'اختر طالباً واحداً على الأقل لهذا الاختبار.' : 'Select at least one student for this quiz.', 'error');
       return;
     }
     try {
@@ -427,7 +493,12 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
       setQTitle('');
       setQStudentIds([]);
       setSelectedQuizId(res.quiz.id);
-      onNotify('Quiz created! Enter student marks on the right.', 'success');
+      onNotify(
+        lang === 'ar'
+          ? 'تم إنشاء الاختبار! أدخل درجات الطلاب في الجدول.'
+          : 'Quiz created! Enter student marks on the right.',
+        'success',
+      );
       await loadQuizzesAndExtras();
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -437,7 +508,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   const handleDeleteQuiz = async (id: string) => {
     await apiRequest(`/api/quizzes/${id}`, { method: 'DELETE' });
     setSelectedQuizId(null);
-    onNotify('Quiz deleted.', 'info');
+    onNotify(lang === 'ar' ? 'تم حذف الاختبار.' : 'Quiz deleted.', 'info');
     await loadQuizzesAndExtras();
   };
 
@@ -489,7 +560,12 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           })
         : quizStudents;
     if (readOnly && addOnly && targetStudents.length === 0) {
-      onNotify('Enter at least one mark for an unmarked student first.', 'info');
+      onNotify(
+        lang === 'ar'
+          ? 'أدخل درجة واحدة على الأقل لطالب غير مقيم أولاً.'
+          : 'Enter at least one mark for an unmarked student first.',
+        'info',
+      );
       return;
     }
     const payload = targetStudents.map((s) => ({
@@ -503,7 +579,12 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
         method: 'POST',
         body: JSON.stringify({ marks: payload }),
       });
-      onNotify(`Saved marks for ${payload.length} student(s).`, 'success');
+      onNotify(
+        lang === 'ar'
+          ? `تم حفظ الدرجات لـ ${payload.length} طالب(ة).`
+          : `Saved marks for ${payload.length} student(s).`,
+        'success',
+      );
       await loadQuizzesAndExtras();
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -529,11 +610,16 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
         ...prev,
         [aiGradeStudentId]: {
           mark: String(res.score),
-          note: prev[aiGradeStudentId]?.note || 'AI graded',
+          note: prev[aiGradeStudentId]?.note || (lang === 'ar' ? 'تصحيح بالذكاء الاصطناعي' : 'AI graded'),
           ai_feedback: res.feedback,
         },
       }));
-      onNotify(`AI suggested ${res.score}/${selectedQuiz.max_mark}. Click Save Marks to persist.`, 'success');
+      onNotify(
+        lang === 'ar'
+          ? `اقترح الذكاء الاصطناعي ${res.score}/${selectedQuiz.max_mark}. اضغط حفظ الدرجات للتأكيد.`
+          : `AI suggested ${res.score}/${selectedQuiz.max_mark}. Click Save Marks to persist.`,
+        'success',
+      );
       setAiGradeStudentId(null);
       setAiWorkText('');
     } catch (err: any) {
@@ -545,11 +631,11 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
   const handleSaveEvaluations = async () => {
     if (!activeCriterionName) {
-      onNotify('Enter a variable / criterion name first.', 'error');
+      onNotify(lang === 'ar' ? 'أدخل اسم المعيار أو المتغير أولاً.' : 'Enter a variable / criterion name first.', 'error');
       return;
     }
     if (!(evalMaxScore > 0)) {
-      onNotify('Max mark must be greater than zero.', 'error');
+      onNotify(lang === 'ar' ? 'الدرجة العظمى يجب أن تكون أكبر من صفر.' : 'Max mark must be greater than zero.', 'error');
       return;
     }
     const targetStudents = students.filter((s) => {
@@ -572,8 +658,8 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
     if (entries.length === 0) {
       onNotify(
         readOnly && addOnly
-          ? 'Enter at least one new mark for an unmarked student.'
-          : 'Enter at least one student mark to save.',
+          ? lang === 'ar' ? 'أدخل درجة جديدة لطالب غير مقيم على الأقل.' : 'Enter at least one new mark for an unmarked student.'
+          : lang === 'ar' ? 'أدخل درجة طالب واحدة على الأقل للحفظ.' : 'Enter at least one student mark to save.',
         'error',
       );
       return;
@@ -584,7 +670,12 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
         method: 'POST',
         body: JSON.stringify({ entries }),
       });
-      onNotify(`Saved ${activeCriterionName} marks for ${entries.length} student(s).`, 'success');
+      onNotify(
+        lang === 'ar'
+          ? `تم حفظ درجات ${getCriterionLabel(activeCriterionName, lang)} لـ ${entries.length} طالب(ة).`
+          : `Saved ${activeCriterionName} marks for ${entries.length} student(s).`,
+        'success',
+      );
       await loadQuizzesAndExtras();
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -608,7 +699,12 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
         }),
       });
       setNoteBody('');
-      onNotify('Dated student note saved and included in student reports.', 'success');
+      onNotify(
+        lang === 'ar'
+          ? 'تم حفظ الملاحظة المؤرخة وإدراجها في تقارير الطالب.'
+          : 'Dated student note saved and included in student reports.',
+        'success',
+      );
       await loadQuizzesAndExtras();
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -706,10 +802,14 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900">Marks, Criteria &amp; Student Notes</h2>
-            <p className="mt-0.5 text-sm text-slate-600">
-              Record quiz marks, calculate equivalent scores, grade behavior/participation or custom variables, and save dated student notes for reports.
+          <div className="min-w-0 flex-1">
+            <h2 className="text-2xl font-bold text-slate-900 break-words">
+              {lang === 'ar' ? 'الدرجات والمعايير وملاحظات الطلاب' : 'Marks, Criteria & Student Notes'}
+            </h2>
+            <p className="mt-0.5 text-sm text-slate-600 break-words">
+              {lang === 'ar'
+                ? 'سجّل درجات الاختبارات، احسب الدرجات المكافئة، قيّم السلوك والمشاركة أو المتغيرات المخصصة، واحفظ ملاحظات الطلاب المؤرخة للتقارير.'
+                : 'Record quiz marks, calculate equivalent scores, grade behavior/participation or custom variables, and save dated student notes for reports.'}
             </p>
           </div>
           {quizzes.length > 0 && marksTab === 'quizzes' && (
@@ -717,7 +817,10 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               type="button"
               onClick={() => {
                 const rows = students.map((s) => {
-                  const row: Record<string, unknown> = { Student: s.full_name, Username: s.username || '' };
+                  const row: Record<string, unknown> = {
+                    [lang === 'ar' ? 'الطالب' : 'Student']: s.full_name,
+                    [lang === 'ar' ? 'اسم المستخدم' : 'Username']: s.username || '',
+                  };
                   quizzes.forEach((qz) => {
                     const m = marks.find((x) => x.quiz_id === qz.id && x.student_id === s.id);
                     row[`${qz.title} (/${qz.max_mark})`] = m?.mark ?? '';
@@ -726,10 +829,10 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 });
                 exportJsonToExcel(rows, 'All Quiz Marks', `all-quiz-marks-${new Date().toISOString().slice(0, 10)}.xlsx`);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
             >
               <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-              Export All Marks
+              {lang === 'ar' ? 'تصدير كل الدرجات' : 'Export All Marks'}
             </button>
           )}
         </div>
@@ -746,7 +849,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
             }`}
           >
             <Calculator className="h-3.5 w-3.5" />
-            Quizzes &amp; Equivalent Marks
+            {lang === 'ar' ? 'الاختبارات والدرجات المكافئة' : 'Quizzes & Equivalent Marks'}
           </button>
           <button
             type="button"
@@ -758,7 +861,9 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
             }`}
           >
             <ClipboardList className="h-3.5 w-3.5" />
-            Behavior, Participation &amp; Custom Variables ({evaluations.length})
+            {lang === 'ar'
+              ? `السلوك والمشاركة والمتغيرات المخصصة (${evaluations.length})`
+              : `Behavior, Participation & Custom Variables (${evaluations.length})`}
           </button>
           <button
             type="button"
@@ -770,7 +875,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
             }`}
           >
             <NotebookPen className="h-3.5 w-3.5" />
-            Dated Student Notes ({studentNotes.length})
+            {lang === 'ar' ? `ملاحظات الطلاب المؤرخة (${studentNotes.length})` : `Dated Student Notes (${studentNotes.length})`}
           </button>
         </div>
 
@@ -780,11 +885,14 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               <div className="space-y-5 min-w-0 lg:col-span-4">
                 {canAdd && (
                   <form onSubmit={handleCreateQuiz} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                    <h3 className="text-base font-bold text-slate-900">Create New Quiz</h3>
+                    <h3 className="text-base font-bold text-slate-900">
+                      {lang === 'ar' ? 'إنشاء اختبار جديد' : 'Create New Quiz'}
+                    </h3>
                     <input
                       type="text"
+                      dir="auto"
                       required
-                      placeholder="Quiz title (e.g. Angles Unit Test)"
+                      placeholder={lang === 'ar' ? 'عنوان الاختبار (مثال: اختبار وحدة الزوايا)' : 'Quiz title (e.g. Angles Unit Test)'}
                       value={qTitle}
                       onChange={(e) => setQTitle(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -808,14 +916,16 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                       />
                     </div>
                     <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                      <p className="text-[11px] font-semibold text-slate-700">Assign Quiz To</p>
+                      <p className="text-[11px] font-semibold text-slate-700">
+                        {lang === 'ar' ? 'تعيين الاختبار إلى' : 'Assign Quiz To'}
+                      </p>
                       <div className="grid grid-cols-2 gap-1">
                         {(
                           [
-                            { id: 'all', label: 'All Students' },
-                            { id: 'class', label: 'Class' },
-                            { id: 'year_group', label: 'Year Group' },
-                            { id: 'selected', label: 'Students' },
+                            { id: 'all', label: lang === 'ar' ? 'كل الطلاب' : 'All Students' },
+                            { id: 'class', label: lang === 'ar' ? 'فصل' : 'Class' },
+                            { id: 'year_group', label: lang === 'ar' ? 'صف دراسي' : 'Year Group' },
+                            { id: 'selected', label: lang === 'ar' ? 'طلاب محددين' : 'Students' },
                           ] as const
                         ).map((opt) => (
                           <button
@@ -838,7 +948,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                           onChange={(e) => setQClassId(e.target.value)}
                           className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                         >
-                          <option value="">Select Class…</option>
+                          <option value="">{lang === 'ar' ? 'اختر الفصل…' : 'Select Class…'}</option>
                           {classes.map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.name}
@@ -852,7 +962,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                           onChange={(e) => setQYearGroup(e.target.value)}
                           className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                         >
-                          <option value="">Select Year Group…</option>
+                          <option value="">{lang === 'ar' ? 'اختر الصف الدراسي…' : 'Select Year Group…'}</option>
                           {yearGroupOptions.map((yg) => (
                             <option key={yg} value={yg}>
                               {yg}
@@ -887,7 +997,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                       onChange={(e) => setQTopicId(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     >
-                      <option value="">No Specific Topic</option>
+                      <option value="">{lang === 'ar' ? 'بدون موضوع محدد' : 'No Specific Topic'}</option>
                       {topics.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name}
@@ -898,17 +1008,23 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                       type="submit"
                       className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer"
                     >
-                      Create Quiz
+                      {lang === 'ar' ? 'إنشاء الاختبار' : 'Create Quiz'}
                     </button>
                   </form>
                 )}
 
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <h3 className="mb-3 text-sm font-bold text-slate-900">
-                    {readOnly ? (addOnly ? 'Staff Quizzes (Add-Only)' : 'Staff Quizzes (Read-Only)') : 'My Quizzes'}
+                    {readOnly
+                      ? addOnly
+                        ? lang === 'ar' ? 'اختبارات المعلمين (إضافة فقط)' : 'Staff Quizzes (Add-Only)'
+                        : lang === 'ar' ? 'اختبارات المعلمين (للقراءة فقط)' : 'Staff Quizzes (Read-Only)'
+                      : lang === 'ar' ? 'اختباراتي' : 'My Quizzes'}
                   </h3>
                   {quizzes.length === 0 ? (
-                    <p className="text-xs text-slate-500">No quizzes created yet.</p>
+                    <p className="text-xs text-slate-500">
+                      {lang === 'ar' ? 'لم يتم إنشاء اختبارات بعد.' : 'No quizzes created yet.'}
+                    </p>
                   ) : (
                     <div className="space-y-2">
                       {quizzes.map((qz) => (
@@ -916,15 +1032,15 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                           key={qz.id}
                           type="button"
                           onClick={() => setSelectedQuizId(qz.id)}
-                          className={`w-full rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                          className={`w-full rounded-xl border p-3 text-start transition-colors cursor-pointer ${
                             qz.id === selectedQuizId
                               ? 'border-blue-600 bg-blue-50'
                               : 'border-slate-200 bg-white hover:border-blue-300'
                           }`}
                         >
-                          <p className="text-sm font-bold text-slate-900">{qz.title}</p>
+                          <p dir="auto" className="text-sm font-bold text-slate-900 break-words">{qz.title}</p>
                           <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                            {qz.quiz_date} · Out of {qz.max_mark}
+                            {qz.quiz_date} · {lang === 'ar' ? `من ${qz.max_mark}` : `Out of ${qz.max_mark}`}
                           </p>
                         </button>
                       ))}
@@ -935,25 +1051,29 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
               <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-8">
                 {!selectedQuiz ? (
-                  <p className="py-12 text-center text-sm text-slate-500">Create or select a quiz to enter marks.</p>
+                  <p className="py-12 text-center text-sm text-slate-500">
+                    {lang === 'ar' ? 'أنشئ أو اختر اختباراً لإدخال الدرجات.' : 'Create or select a quiz to enter marks.'}
+                  </p>
                 ) : (
                   <div className="space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-                      <div>
-                        <h3 className="text-lg font-bold text-slate-900">{selectedQuiz.title}</h3>
+                      <div className="min-w-0 flex-1">
+                        <h3 dir="auto" className="text-lg font-bold text-slate-900 break-words">{selectedQuiz.title}</h3>
                         <p className="text-xs text-slate-500 tabular-nums">
-                          {selectedQuiz.quiz_date} · Out of {selectedQuiz.max_mark}
-                          {avg !== null && ` · Class Avg ${Math.round((avg / selectedQuiz.max_mark) * 100)}%`}
+                          {selectedQuiz.quiz_date} · {lang === 'ar' ? `من ${selectedQuiz.max_mark}` : `Out of ${selectedQuiz.max_mark}`}
+                          {avg !== null && (lang === 'ar'
+                            ? ` · متوسط الفصل ${Math.round((avg / selectedQuiz.max_mark) * 100)}%`
+                            : ` · Class Avg ${Math.round((avg / selectedQuiz.max_mark) * 100)}%`)}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700">
-                          <span>Equivalent /</span>
+                          <span>{lang === 'ar' ? 'الدرجة المكافئة /' : 'Equivalent /'}</span>
                           <input
                             type="number"
                             min={1}
                             step={1}
-                            placeholder="Off"
+                            placeholder={lang === 'ar' ? 'معطل' : 'Off'}
                             value={quizEqOutOf}
                             onChange={(e) => setQuizEqOutOf(e.target.value)}
                             className="w-16 rounded border border-slate-300 bg-white px-2 py-0.5 text-center font-mono-num text-xs"
@@ -965,7 +1085,9 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                             onClick={handleSaveMarks}
                             className="rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
                           >
-                            {readOnly && addOnly ? 'Add New Marks' : 'Save Marks'}
+                            {readOnly && addOnly
+                              ? lang === 'ar' ? 'إضافة درجات جديدة' : 'Add New Marks'
+                              : lang === 'ar' ? 'حفظ الدرجات' : 'Save Marks'}
                           </button>
                         )}
                         <button
@@ -980,19 +1102,19 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                                   ? roundToOne((num / selectedQuiz.max_mark) * eqTarget)
                                   : undefined;
                               return {
-                                Student: s.full_name,
-                                Mark: m ?? '',
-                                'Out of': selectedQuiz.max_mark,
+                                [lang === 'ar' ? 'الطالب' : 'Student']: s.full_name,
+                                [lang === 'ar' ? 'الدرجة' : 'Mark']: m ?? '',
+                                [lang === 'ar' ? 'من' : 'Out of']: selectedQuiz.max_mark,
                                 '%': pct,
-                                ...(eqTarget ? { [`Equivalent (/${eqTarget})`]: eq ?? '' } : {}),
-                                Note: draftMarks[s.id]?.note || '',
+                                ...(eqTarget ? { [`${lang === 'ar' ? 'المكافئة' : 'Equivalent'} (/${eqTarget})`]: eq ?? '' } : {}),
+                                [lang === 'ar' ? 'ملاحظة' : 'Note']: draftMarks[s.id]?.note || '',
                               };
                             });
                             exportJsonToExcel(rows, 'Marks', `marks-${selectedQuiz.title}.xlsx`);
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                         >
-                          <Download className="h-3.5 w-3.5" /> Excel
+                          <Download className="h-3.5 w-3.5" /> {lang === 'ar' ? 'إكسل' : 'Excel'}
                         </button>
                         {canEditSelectedQuiz && (
                           <button
@@ -1000,7 +1122,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                             onClick={() => handleDeleteQuiz(selectedQuiz.id)}
                             className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                           >
-                            <Trash2 className="h-3.5 w-3.5" /> Delete
+                            <Trash2 className="h-3.5 w-3.5" /> {lang === 'ar' ? 'حذف' : 'Delete'}
                           </button>
                         )}
                       </div>
@@ -1008,19 +1130,27 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
                     {quizStudents.length === 0 ? (
                       <p className="py-8 text-center text-sm text-slate-500">
-                        No students in this class yet.
+                        {lang === 'ar' ? 'لا يوجد طلاب في هذا الفصل بعد.' : 'No students in this class yet.'}
                       </p>
                     ) : (
                       <div className="overflow-x-auto">
-                        <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+                        <table className="w-full min-w-[640px] border-collapse text-start text-sm">
                           <thead>
                             <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                              <th className="px-3 py-2 whitespace-nowrap">Student</th>
-                              <th className="px-3 py-2 whitespace-nowrap">Mark /{selectedQuiz.max_mark}</th>
+                              <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الطالب' : 'Student'}</th>
+                              <th className="px-3 py-2 whitespace-nowrap">
+                                {lang === 'ar' ? `الدرجة /${selectedQuiz.max_mark}` : `Mark /${selectedQuiz.max_mark}`}
+                              </th>
                               <th className="px-3 py-2 whitespace-nowrap">%</th>
-                              {eqTarget && <th className="px-3 py-2 whitespace-nowrap">Equivalent /{eqTarget}</th>}
-                              <th className="px-3 py-2 whitespace-nowrap">Note</th>
-                              {canAddMarksOnQuiz && <th className="px-3 py-2 whitespace-nowrap">AI Grade</th>}
+                              {eqTarget && (
+                                <th className="px-3 py-2 whitespace-nowrap">
+                                  {lang === 'ar' ? `المكافئة /${eqTarget}` : `Equivalent /${eqTarget}`}
+                                </th>
+                              )}
+                              <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'ملاحظة' : 'Note'}</th>
+                              {canAddMarksOnQuiz && (
+                                <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'تصحيح AI' : 'AI Grade'}</th>
+                              )}
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -1062,7 +1192,8 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                                   <td className="px-3 py-2.5">
                                     <input
                                       type="text"
-                                      placeholder={canEditStudentMark ? 'Optional note' : '—'}
+                                      dir="auto"
+                                      placeholder={canEditStudentMark ? (lang === 'ar' ? 'ملاحظة اختيارية' : 'Optional note') : '—'}
                                       disabled={!canEditStudentMark}
                                       value={d.note}
                                       onChange={(e) =>
@@ -1086,10 +1217,12 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                                           className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer"
                                         >
                                           <Sparkles className="h-3.5 w-3.5" />
-                                          AI Grade
+                                          {lang === 'ar' ? 'تصحيح AI' : 'AI Grade'}
                                         </button>
                                       ) : (
-                                        <span className="text-[11px] font-medium text-slate-400">Locked</span>
+                                        <span className="text-[11px] font-medium text-slate-400">
+                                          {lang === 'ar' ? 'مقفول' : 'Locked'}
+                                        </span>
                                       )}
                                     </td>
                                   )}
@@ -1108,12 +1241,16 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
             {/* Equivalent Marks Calculator for Combined Quizzes & Assessments */}
             <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Equivalent Marks Calculator (Quizzes &amp; Criteria Assessments)
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-base font-bold text-slate-900 break-words">
+                    {lang === 'ar'
+                      ? 'حاسبة الدرجات المكافئة (الاختبارات وتقييمات المعايير)'
+                      : 'Equivalent Marks Calculator (Quizzes & Criteria Assessments)'}
                   </h3>
-                  <p className="text-xs text-slate-500">
-                    Combine any quizzes and behavior/participation/custom criteria marks and convert them into an equivalent score out of any target total.
+                  <p className="text-xs text-slate-500 break-words">
+                    {lang === 'ar'
+                      ? 'اجمع أي اختبارات ودرجات السلوك/المشاركة/المعايير المخصصة وحوّلها إلى درجة مكافئة من أي مجموع مستهدف.'
+                      : 'Combine any quizzes and behavior/participation/custom criteria marks and convert them into an equivalent score out of any target total.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1127,7 +1264,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                       aria-label="Filter calculator by Year Group"
                       className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold"
                     >
-                      <option value="">All Year Groups</option>
+                      <option value="">{lang === 'ar' ? 'كل الصفوف الدراسية' : 'All Year Groups'}</option>
                       {yearGroupOptions.map((yg) => (
                         <option key={yg} value={yg}>
                           {yg}
@@ -1141,7 +1278,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                     aria-label="Filter calculator by Class"
                     className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold"
                   >
-                    <option value="">All Classes</option>
+                    <option value="">{lang === 'ar' ? 'كل الفصول' : 'All Classes'}</option>
                     {classes
                       .filter((c) => !calcYearGroup || (c.year_group || '').trim() === calcYearGroup)
                       .map((c) => (
@@ -1151,7 +1288,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                       ))}
                   </select>
                   <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700">
-                    <span>Scale Out Of:</span>
+                    <span>{lang === 'ar' ? 'التحويل من:' : 'Scale Out Of:'}</span>
                     <input
                       type="number"
                       min={1}
@@ -1165,11 +1302,11 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                     type="button"
                     onClick={() => {
                       const rows = calcRows.map((r) => ({
-                        Student: r.student.full_name,
-                        'Assessments Included': r.itemsCount,
-                        'Raw Total': r.rawMax > 0 ? `${r.rawSum}/${r.rawMax}` : '',
-                        'Combined Avg %': r.avgPct !== null ? Math.round(r.avgPct) : '',
-                        [`Equivalent (/${calcTargetOutOf})`]: r.eqMark ?? '',
+                        [lang === 'ar' ? 'الطالب' : 'Student']: r.student.full_name,
+                        [lang === 'ar' ? 'التقييمات المشمولة' : 'Assessments Included']: r.itemsCount,
+                        [lang === 'ar' ? 'المجموع الخام' : 'Raw Total']: r.rawMax > 0 ? `${r.rawSum}/${r.rawMax}` : '',
+                        [lang === 'ar' ? 'المتوسط المجمع %' : 'Combined Avg %']: r.avgPct !== null ? Math.round(r.avgPct) : '',
+                        [`${lang === 'ar' ? 'المكافئة' : 'Equivalent'} (/${calcTargetOutOf})`]: r.eqMark ?? '',
                       }));
                       exportJsonToExcel(
                         rows,
@@ -1179,16 +1316,20 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                   >
-                    <Download className="h-3.5 w-3.5" /> Export Excel
+                    <Download className="h-3.5 w-3.5" /> {lang === 'ar' ? 'تصدير إكسل' : 'Export Excel'}
                   </button>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <p className="mb-2 text-xs font-semibold text-slate-700">Include Quizzes</p>
+                  <p className="mb-2 text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'تضمين الاختبارات' : 'Include Quizzes'}
+                  </p>
                   {quizzes.length === 0 ? (
-                    <p className="text-xs text-slate-500">No quizzes created yet.</p>
+                    <p className="text-xs text-slate-500">
+                      {lang === 'ar' ? 'لم يتم إنشاء اختبارات بعد.' : 'No quizzes created yet.'}
+                    </p>
                   ) : (
                     <div className="flex flex-wrap gap-3">
                       {quizzes.map((qz) => {
@@ -1204,7 +1345,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                                 )
                               }
                             />
-                            <span>
+                            <span dir="auto">
                               {qz.title} (/{qz.max_mark})
                             </span>
                           </label>
@@ -1216,11 +1357,15 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <p className="mb-2 text-xs font-semibold text-slate-700">
-                    Include Behavior / Participation / Custom Criteria
+                    {lang === 'ar'
+                      ? 'تضمين السلوك / المشاركة / المعايير المخصصة'
+                      : 'Include Behavior / Participation / Custom Criteria'}
                   </p>
                   {recordedCriteriaNames.length === 0 ? (
                     <p className="text-xs text-slate-500">
-                      Record criteria marks in the Behavior &amp; Custom Variables tab to include them here.
+                      {lang === 'ar'
+                        ? 'سجّل درجات المعايير في تبويب السلوك والمتغيرات المخصصة لتضمينها هنا.'
+                        : 'Record criteria marks in the Behavior & Custom Variables tab to include them here.'}
                     </p>
                   ) : (
                     <div className="flex flex-wrap gap-3">
@@ -1237,7 +1382,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                                 )
                               }
                             />
-                            <span>{crit}</span>
+                            <span>{getCriterionLabel(crit, lang)}</span>
                           </label>
                         );
                       })}
@@ -1247,21 +1392,23 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[560px] border-collapse text-left text-sm">
+                <table className="w-full min-w-[560px] border-collapse text-start text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="px-3 py-2 whitespace-nowrap">Student</th>
-                      <th className="px-3 py-2 whitespace-nowrap">Items Recorded</th>
-                      <th className="px-3 py-2 whitespace-nowrap">Raw Sum</th>
-                      <th className="px-3 py-2 whitespace-nowrap">Combined %</th>
-                      <th className="px-3 py-2 whitespace-nowrap">Equivalent /{calcTargetOutOf}</th>
+                      <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الطالب' : 'Student'}</th>
+                      <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'العناصر المسجلة' : 'Items Recorded'}</th>
+                      <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'المجموع الخام' : 'Raw Sum'}</th>
+                      <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'النسبة المجمعة %' : 'Combined %'}</th>
+                      <th className="px-3 py-2 whitespace-nowrap">
+                        {lang === 'ar' ? `المكافئة /${calcTargetOutOf}` : `Equivalent /${calcTargetOutOf}`}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {calcRows.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="px-3 py-6 text-center text-xs text-slate-500">
-                          No students found for this selection.
+                          {lang === 'ar' ? 'لا يوجد طلاب في هذا الاختيار.' : 'No students found for this selection.'}
                         </td>
                       </tr>
                     ) : (
@@ -1295,10 +1442,14 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 min-w-0">
                 <div className="min-w-0 flex-1">
                   <h3 className="text-base font-bold text-slate-900 break-words">
-                    Record Behavior, Participation &amp; Custom Variable Marks
+                    {lang === 'ar'
+                      ? 'تسجيل درجات السلوك والمشاركة والمتغيرات المخصصة'
+                      : 'Record Behavior, Participation & Custom Variable Marks'}
                   </h3>
                   <p className="text-xs text-slate-500 break-words">
-                    Choose a preset variable or define your own custom criterion. All saved marks automatically factor into student diagnostics and reports.
+                    {lang === 'ar'
+                      ? 'اختر متغيراً جاهزاً أو حدد معياراً مخصصاً. تدخل جميع الدرجات تلقائياً في تشخيص الطالب وتقاريره.'
+                      : 'Choose a preset variable or define your own custom criterion. All saved marks automatically factor into student diagnostics and reports.'}
                   </p>
                 </div>
                 <button
@@ -1307,13 +1458,17 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                   onClick={handleSaveEvaluations}
                   className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer shrink-0"
                 >
-                  {savingEvals ? 'Saving…' : 'Save Criteria Marks'}
+                  {savingEvals
+                    ? lang === 'ar' ? 'جاري الحفظ…' : 'Saving…'
+                    : lang === 'ar' ? 'حفظ درجات المعايير' : 'Save Criteria Marks'}
                 </button>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Variable / Criterion</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'المتغير / المعيار' : 'Variable / Criterion'}
+                  </label>
                   <select
                     value={evalCriterionChoice}
                     onChange={(e) => setEvalCriterionChoice(e.target.value)}
@@ -1321,19 +1476,22 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                   >
                     {availableCriteriaNames.map((name) => (
                       <option key={name} value={name}>
-                        {name}
+                        {getCriterionLabel(name, lang)}
                       </option>
                     ))}
-                    <option value="__custom__">+ Custom Variable…</option>
+                    <option value="__custom__">{lang === 'ar' ? '+ متغير مخصص…' : '+ Custom Variable…'}</option>
                   </select>
                 </div>
 
                 {evalCriterionChoice === '__custom__' && (
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Custom Variable Name</label>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {lang === 'ar' ? 'اسم المتغير المخصص' : 'Custom Variable Name'}
+                    </label>
                     <input
                       type="text"
-                      placeholder="e.g. Lab Safety, Presentation"
+                      dir="auto"
+                      placeholder={lang === 'ar' ? 'مثال: السلامة المخبرية، العرض التقديمي' : 'e.g. Lab Safety, Presentation'}
                       value={evalCustomCriterion}
                       onChange={(e) => setEvalCustomCriterion(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -1342,7 +1500,9 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 )}
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Date</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'التاريخ' : 'Date'}
+                  </label>
                   <input
                     type="date"
                     value={evalDate}
@@ -1352,7 +1512,9 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Max Mark</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'الدرجة العظمى' : 'Max Mark'}
+                  </label>
                   <input
                     type="number"
                     min={1}
@@ -1365,7 +1527,9 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
                 {yearGroupOptions.length > 0 && (
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Filter Year Group</label>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {lang === 'ar' ? 'تصفية الصف الدراسي' : 'Filter Year Group'}
+                    </label>
                     <select
                       value={evalYearGroup}
                       onChange={(e) => {
@@ -1374,7 +1538,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                       }}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     >
-                      <option value="">All Year Groups</option>
+                      <option value="">{lang === 'ar' ? 'كل الصفوف الدراسية' : 'All Year Groups'}</option>
                       {yearGroupOptions.map((yg) => (
                         <option key={yg} value={yg}>
                           {yg}
@@ -1385,13 +1549,15 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 )}
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Filter Class</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'تصفية الفصل' : 'Filter Class'}
+                  </label>
                   <select
                     value={evalClassId}
                     onChange={(e) => setEvalClassId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
-                    <option value="">All Classes</option>
+                    <option value="">{lang === 'ar' ? 'كل الفصول' : 'All Classes'}</option>
                     {classes
                       .filter((c) => !evalYearGroup || (c.year_group || '').trim() === evalYearGroup)
                       .map((c) => (
@@ -1404,22 +1570,22 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[560px] border-collapse text-left text-sm">
+                <table className="w-full min-w-[560px] border-collapse text-start text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="px-3 py-2 whitespace-nowrap">Student</th>
+                      <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الطالب' : 'Student'}</th>
                       <th className="px-3 py-2 whitespace-nowrap">
-                        {activeCriterionName || 'Criterion'} /{evalMaxScore}
+                        {activeCriterionName ? getCriterionLabel(activeCriterionName, lang) : (lang === 'ar' ? 'المعيار' : 'Criterion')} /{evalMaxScore}
                       </th>
                       <th className="px-3 py-2 whitespace-nowrap">%</th>
-                      <th className="px-3 py-2 whitespace-nowrap">Note</th>
+                      <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'ملاحظة' : 'Note'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {evalTargetStudents.length === 0 ? (
                       <tr>
                         <td colSpan={4} className="px-3 py-6 text-center text-xs text-slate-500">
-                          No students found.
+                          {lang === 'ar' ? 'لم يتم العثور على طلاب.' : 'No students found.'}
                         </td>
                       </tr>
                     ) : (
@@ -1454,8 +1620,9 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                             <td className="px-3 py-2.5">
                               <input
                                 type="text"
+                                dir="auto"
                                 disabled={evalLocked}
-                                placeholder="Observation or context"
+                                placeholder={lang === 'ar' ? 'ملاحظة أو سياق' : 'Observation or context'}
                                 value={d.note}
                                 onChange={(e) =>
                                   setEvalDrafts((prev) => ({
@@ -1478,13 +1645,15 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
             <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-base font-bold text-slate-900">Saved Criteria Marks History</h3>
+                <h3 className="text-base font-bold text-slate-900">
+                  {lang === 'ar' ? 'سجل درجات المعايير المحفوظة' : 'Saved Criteria Marks History'}
+                </h3>
                 <select
                   value={evalFilterStudentId}
                   onChange={(e) => setEvalFilterStudentId(e.target.value)}
                   className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
                 >
-                  <option value="all">All Students</option>
+                  <option value="all">{lang === 'ar' ? 'كل الطلاب' : 'All Students'}</option>
                   {students.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.full_name}
@@ -1493,44 +1662,48 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 </select>
               </div>
               {filteredEvaluations.length === 0 ? (
-                <p className="text-xs text-slate-500">No behavior or custom criteria marks recorded yet.</p>
+                <p className="text-xs text-slate-500">
+                  {lang === 'ar'
+                    ? 'لم يتم تسجيل درجات للسلوك أو المعايير المخصصة بعد.'
+                    : 'No behavior or custom criteria marks recorded yet.'}
+                </p>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                  <table className="w-full min-w-[640px] border-collapse text-start text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                        <th className="px-3 py-2 whitespace-nowrap">Date</th>
-                        <th className="px-3 py-2 whitespace-nowrap">Student</th>
-                        <th className="px-3 py-2 whitespace-nowrap">Variable</th>
-                        <th className="px-3 py-2 whitespace-nowrap">Score</th>
-                        <th className="px-3 py-2 whitespace-nowrap">Note</th>
+                        <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'التاريخ' : 'Date'}</th>
+                        <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الطالب' : 'Student'}</th>
+                        <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'المتغير' : 'Variable'}</th>
+                        <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الدرجة' : 'Score'}</th>
+                        <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'ملاحظة' : 'Note'}</th>
                         <th className="px-3 py-2"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredEvaluations.map((ev) => {
-                        const studentName = students.find((s) => s.id === ev.student_id)?.full_name || 'Student';
+                        const studentName = students.find((s) => s.id === ev.student_id)?.full_name || (lang === 'ar' ? 'طالب' : 'Student');
                         return (
                           <tr key={ev.id}>
                             <td className="px-3 py-2 font-mono-num text-slate-500">{ev.date}</td>
                             <td className="px-3 py-2 font-semibold text-slate-900">{studentName}</td>
-                            <td className="px-3 py-2 font-medium text-teal-800">{ev.criterion}</td>
+                            <td className="px-3 py-2 font-medium text-teal-800">{getCriterionLabel(ev.criterion, lang)}</td>
                             <td className="px-3 py-2 font-mono-num font-bold">
                               {ev.score}/{ev.max_score} ({Math.round((ev.score / ev.max_score) * 100)}%)
                             </td>
-                            <td className="px-3 py-2 text-slate-600">{ev.note || '—'}</td>
-                            <td className="px-3 py-2 text-right">
+                            <td dir="auto" className="px-3 py-2 text-slate-600">{ev.note || '—'}</td>
+                            <td className="px-3 py-2 text-end">
                               {!readOnly && (isLeader || ev.teacher_id === currentUser.id) && (
                                 <button
                                   type="button"
                                   onClick={async () => {
                                     await apiRequest(`/api/student-evaluations/${ev.id}`, { method: 'DELETE' });
-                                    onNotify('Entry removed.', 'info');
+                                    onNotify(lang === 'ar' ? 'تم حذف التقييم.' : 'Entry removed.', 'info');
                                     await loadQuizzesAndExtras();
                                   }}
                                   className="font-semibold text-rose-600 hover:underline cursor-pointer"
                                 >
-                                  Delete
+                                  {lang === 'ar' ? 'حذف' : 'Delete'}
                                 </button>
                               )}
                             </td>
@@ -1552,31 +1725,39 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 onSubmit={handleCreateNote}
                 className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-5"
               >
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Write Dated Student Note</h3>
-                  <p className="text-xs text-slate-500">
-                    Notes are saved by date and automatically considered in student report cards and AI summaries.
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 break-words">
+                    {lang === 'ar' ? 'كتابة ملاحظة طالب مؤرخة' : 'Write Dated Student Note'}
+                  </h3>
+                  <p className="text-xs text-slate-500 break-words">
+                    {lang === 'ar'
+                      ? 'تُحفظ الملاحظات حسب التاريخ وتُدرج تلقائياً في تقارير الطالب وملخصات الذكاء الاصطناعي.'
+                      : 'Notes are saved by date and automatically considered in student report cards and AI summaries.'}
                   </p>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Student</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'الطالب' : 'Student'}
+                  </label>
                   <select
                     required
                     value={noteStudentId}
                     onChange={(e) => setNoteStudentId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
-                    <option value="">Select student…</option>
+                    <option value="">{lang === 'ar' ? 'اختر طالباً…' : 'Select student…'}</option>
                     {students.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.full_name} ({s.username || 'pending login'})
+                        {s.full_name} ({s.username || (lang === 'ar' ? 'بانتظار الدخول' : 'pending login')})
                       </option>
                     ))}
                   </select>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Date</label>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {lang === 'ar' ? 'التاريخ' : 'Date'}
+                    </label>
                     <input
                       type="date"
                       required
@@ -1586,7 +1767,9 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Category</label>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {lang === 'ar' ? 'التصنيف' : 'Category'}
+                    </label>
                     <select
                       value={noteCategory}
                       onChange={(e) => setNoteCategory(e.target.value)}
@@ -1594,18 +1777,23 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                     >
                       {NOTE_CATEGORIES.map((cat) => (
                         <option key={cat} value={cat}>
-                          {cat}
+                          {getNoteCategoryLabel(cat, lang)}
                         </option>
                       ))}
                     </select>
                   </div>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Teacher Note</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'ملاحظة المعلم' : 'Teacher Note'}
+                  </label>
                   <textarea
                     rows={4}
+                    dir="auto"
                     required
-                    placeholder="Write observations about classwork, focus, behavior, or parent follow-up…"
+                    placeholder={lang === 'ar'
+                      ? 'اكتب ملاحظات عن أداء الفصل أو التركيز أو السلوك أو متابعة ولي الأمر…'
+                      : 'Write observations about classwork, focus, behavior, or parent follow-up…'}
                     value={noteBody}
                     onChange={(e) => setNoteBody(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -1616,7 +1804,9 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                   disabled={savingNote}
                   className="w-full rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                 >
-                  {savingNote ? 'Saving Note…' : 'Save Note by Date'}
+                  {savingNote
+                    ? lang === 'ar' ? 'جاري حفظ الملاحظة…' : 'Saving Note…'
+                    : lang === 'ar' ? 'حفظ الملاحظة بالتاريخ' : 'Save Note by Date'}
                 </button>
               </form>
             )}
@@ -1624,14 +1814,14 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
             <div className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 space-y-4 ${canAdd ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-base font-bold text-slate-900">
-                  Saved Student Notes ({filteredNotes.length})
+                  {lang === 'ar' ? `ملاحظات الطلاب المحفوظة (${filteredNotes.length})` : `Saved Student Notes (${filteredNotes.length})`}
                 </h3>
                 <select
                   value={noteFilterStudentId}
                   onChange={(e) => setNoteFilterStudentId(e.target.value)}
                   className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
                 >
-                  <option value="all">All Students</option>
+                  <option value="all">{lang === 'ar' ? 'كل الطلاب' : 'All Students'}</option>
                   {students.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.full_name}
@@ -1640,34 +1830,38 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 </select>
               </div>
               {filteredNotes.length === 0 ? (
-                <p className="py-8 text-center text-sm text-slate-500">No dated notes saved yet.</p>
+                <p className="py-8 text-center text-sm text-slate-500">
+                  {lang === 'ar' ? 'لا توجد ملاحظات مؤرخة محفوظة بعد.' : 'No dated notes saved yet.'}
+                </p>
               ) : (
                 <div className="space-y-3 max-h-[520px] overflow-y-auto">
                   {filteredNotes.map((n) => {
-                    const stName = students.find((s) => s.id === n.student_id)?.full_name || 'Student';
+                    const stName = students.find((s) => s.id === n.student_id)?.full_name || (lang === 'ar' ? 'طالب' : 'Student');
                     return (
-                      <div key={n.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-1.5">
+                      <div key={n.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-1.5 min-w-0">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="text-xs font-bold text-slate-900 tabular-nums">
-                            {stName} · {n.date} · <span className="text-teal-700">{n.category}</span>
+                            {stName} · {n.date} · <span className="text-teal-700">{getNoteCategoryLabel(n.category, lang)}</span>
                           </p>
                           {!readOnly && (isLeader || n.teacher_id === currentUser.id) && (
                             <button
                               type="button"
                               onClick={async () => {
                                 await apiRequest(`/api/student-notes/${n.id}`, { method: 'DELETE' });
-                                onNotify('Note deleted.', 'info');
+                                onNotify(lang === 'ar' ? 'تم حذف الملاحظة.' : 'Note deleted.', 'info');
                                 await loadQuizzesAndExtras();
                               }}
                               className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
                             >
-                              Delete
+                              {lang === 'ar' ? 'حذف' : 'Delete'}
                             </button>
                           )}
                         </div>
-                        <p className="text-sm text-slate-700">{n.note}</p>
+                        <p dir="auto" className="text-sm text-slate-700 break-words">{n.note}</p>
                         {n.teacher_name && (
-                          <p className="text-[11px] text-slate-400">Recorded by {n.teacher_name}</p>
+                          <p className="text-[11px] text-slate-400">
+                            {lang === 'ar' ? `سُجلت بواسطة ${n.teacher_name}` : `Recorded by ${n.teacher_name}`}
+                          </p>
                         )}
                       </div>
                     );
@@ -1685,16 +1879,17 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               onSubmit={handleAiGradeSubmit}
               className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
             >
-              <h3 className="text-lg font-bold text-slate-900">
-                AI Rubric Grading — {students.find((s) => s.id === aiGradeStudentId)?.full_name}
+              <h3 className="text-lg font-bold text-slate-900 break-words">
+                {lang === 'ar' ? 'التصحيح الذكي حسب المعيار' : 'AI Rubric Grading'} — {students.find((s) => s.id === aiGradeStudentId)?.full_name}
               </h3>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Rubric / Expected Solution (optional)
+                  {lang === 'ar' ? 'معيار التصحيح / الحل النموذجي (اختياري)' : 'Rubric / Expected Solution (optional)'}
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Full marks for showing 180 - (55 + 65) = 60"
+                  dir="auto"
+                  placeholder={lang === 'ar' ? 'مثال: الدرجة الكاملة عند توضيح خطوات الحل' : 'e.g. Full marks for showing 180 - (55 + 65) = 60'}
                   value={aiRubric}
                   onChange={(e) => setAiRubric(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -1702,12 +1897,13 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Student&apos;s Written Response / Workings
+                  {lang === 'ar' ? 'إجابة الطالب المكتوبة / خطوات الحل' : "Student's Written Response / Workings"}
                 </label>
                 <textarea
                   rows={4}
+                  dir="auto"
                   required
-                  placeholder="Paste or type the student's solution…"
+                  placeholder={lang === 'ar' ? 'الصق أو اكتب إجابة الطالب هنا…' : "Paste or type the student's solution…"}
                   value={aiWorkText}
                   onChange={(e) => setAiWorkText(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -1717,16 +1913,18 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 <button
                   type="button"
                   onClick={() => setAiGradeStudentId(null)}
-                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700"
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
                 >
-                  Cancel
+                  {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
                   disabled={aiGrading}
-                  className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                  className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
                 >
-                  {aiGrading ? 'Grading with AI…' : `Grade out of ${selectedQuiz.max_mark}`}
+                  {aiGrading
+                    ? lang === 'ar' ? 'جاري التصحيح بالذكاء الاصطناعي…' : 'Grading with AI…'
+                    : lang === 'ar' ? `تقدير الدرجة من ${selectedQuiz.max_mark}` : `Grade out of ${selectedQuiz.max_mark}`}
                 </button>
               </div>
             </form>
@@ -1746,11 +1944,17 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
     if (!activeReport) {
       return (
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
-          <h2 className="text-xl font-bold text-slate-900">Student Progress &amp; Grade Report</h2>
-          <p className="mt-2 text-sm text-slate-600">
+          <h2 className="text-xl font-bold text-slate-900">
+            {lang === 'ar' ? 'تقرير التقدم والدرجات للطالب' : 'Student Progress & Grade Report'}
+          </h2>
+          <p className="mt-2 text-sm text-slate-600 break-words">
             {currentUser.role === 'parent'
-              ? 'No student linked to your parent account yet. Ask your child’s teacher to link their username or use your profile.'
-              : 'Loading your report…'}
+              ? lang === 'ar'
+                ? 'لا يوجد طالب مرتبط بحساب ولي الأمر بعد. اطلب من معلم ابنك ربط اسم المستخدم الخاص به.'
+                : 'No student linked to your parent account yet. Ask your child’s teacher to link their username or use your profile.'
+              : lang === 'ar'
+                ? 'جاري تحميل التقرير…'
+                : 'Loading your report…'}
           </p>
         </div>
       );
@@ -1768,7 +1972,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
       activeReport.evaluation_summary?.avg_pct !== null && activeReport.evaluation_summary?.avg_pct !== undefined
         ? Math.round(activeReport.evaluation_summary.avg_pct)
         : null;
-    const diagnosis = buildDiagnosis(activeReport);
+    const diagnosis = buildDiagnosis(activeReport, lang);
     const maxWk = Math.max(1, ...activeReport.weekly.map((w) => w.attempts));
     const rptEqTarget = reportEqOutOf && Number(reportEqOutOf) > 0 ? Number(reportEqOutOf) : null;
 
@@ -1782,7 +1986,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                 onClick={() => setActiveReport(null)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
                 {lang === 'ar' ? 'العودة لكل الطلاب' : 'Back to All Students'}
               </button>
             )}
@@ -1860,45 +2064,49 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               <p className="font-mono-num text-xl font-bold text-slate-900">
                 {activeReport.totals.distinct_solved}/{activeReport.totals.distinct_attempted}
               </p>
-              <p className="text-xs text-slate-500">Questions Solved</p>
+              <p className="text-xs text-slate-500">{lang === 'ar' ? 'الأسئلة المحلولة' : 'Questions Solved'}</p>
             </div>
             <div className="rounded-xl bg-slate-50 p-3 text-center">
               <p className="font-mono-num text-xl font-bold text-blue-700">
                 {quizAvg !== null ? `${quizAvg}%` : '—'}
               </p>
-              <p className="text-xs text-slate-500">Quiz Average</p>
+              <p className="text-xs text-slate-500">{lang === 'ar' ? 'متوسط الاختبارات' : 'Quiz Average'}</p>
             </div>
             <div className="rounded-xl bg-slate-50 p-3 text-center">
               <p className="font-mono-num text-xl font-bold text-teal-700">
                 {evalAvg !== null ? `${evalAvg}%` : '—'}
               </p>
-              <p className="text-xs text-slate-500">Behavior &amp; Criteria</p>
+              <p className="text-xs text-slate-500">{lang === 'ar' ? 'السلوك والمعايير' : 'Behavior & Criteria'}</p>
             </div>
             <div className="rounded-xl bg-slate-50 p-3 text-center">
               <p className="font-mono-num text-xl font-bold text-emerald-700">
                 {activeReport.attendance.rate !== null ? `${Math.round(activeReport.attendance.rate)}%` : '—'}
               </p>
-              <p className="text-xs text-slate-500">Attendance Rate</p>
+              <p className="text-xs text-slate-500">{lang === 'ar' ? 'نسبة الحضور' : 'Attendance Rate'}</p>
             </div>
             <div className="rounded-xl bg-slate-50 p-3 text-center">
               <p className="font-mono-num text-xl font-bold text-amber-600">{activeReport.student.score}</p>
-              <p className="text-xs text-slate-500">Arena Points</p>
+              <p className="text-xs text-slate-500">{lang === 'ar' ? 'نقاط الساحة' : 'Arena Points'}</p>
             </div>
           </div>
 
           {aiComment && (
             <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 space-y-1.5 min-w-0">
-              <p className="text-xs font-bold text-blue-900 break-words">AI Personalized Teacher Narrative</p>
-              <p className="text-sm leading-relaxed text-slate-800 break-words">{aiComment.summary}</p>
-              <p className="text-xs text-slate-600 break-words">
-                <strong>Home Tip:</strong> {aiComment.parentTip}
+              <p className="text-xs font-bold text-blue-900 break-words">
+                {lang === 'ar' ? 'التقييم السردي المخصص بالذكاء الاصطناعي' : 'AI Personalized Teacher Narrative'}
+              </p>
+              <p dir="auto" className="text-sm leading-relaxed text-slate-800 break-words">{aiComment.summary}</p>
+              <p dir="auto" className="text-xs text-slate-600 break-words">
+                <strong>{lang === 'ar' ? 'نصيحة للمنزل:' : 'Home Tip:'}</strong> {aiComment.parentTip}
               </p>
             </div>
           )}
 
           {/* Automated Diagnosis */}
           <div className="min-w-0">
-            <h3 className="mb-2 text-base font-bold text-slate-900">Diagnostic Summary</h3>
+            <h3 className="mb-2 text-base font-bold text-slate-900">
+              {lang === 'ar' ? 'ملخص التشخيص' : 'Diagnostic Summary'}
+            </h3>
             <div className="space-y-2">
               {diagnosis.map((d, i) => (
                 <div
@@ -1921,8 +2129,10 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
           {/* 8-Week Activity */}
           <div>
-            <h3 className="mb-2 text-base font-bold text-slate-900">8-Week Practice Activity</h3>
-            <div className="flex h-28 items-end gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <h3 className="mb-2 text-base font-bold text-slate-900">
+              {lang === 'ar' ? 'نشاط التدريب خلال 8 أسابيع' : '8-Week Practice Activity'}
+            </h3>
+            <div dir="ltr" className="flex h-28 items-end gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
               {activeReport.weekly.map((w) => {
                 const h = Math.max(8, Math.round((w.attempts / maxWk) * 72));
                 const corrPct = w.attempts > 0 ? Math.round((w.correct / w.attempts) * 100) : 0;
@@ -1944,22 +2154,24 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
           {/* By Topic */}
           <div>
-            <h3 className="mb-2 text-base font-bold text-slate-900">Topic Breakdown</h3>
+            <h3 className="mb-2 text-base font-bold text-slate-900">
+              {lang === 'ar' ? 'التفصيل حسب الموضوع' : 'Topic Breakdown'}
+            </h3>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[520px] border-collapse text-start text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="px-3 py-2 whitespace-nowrap">Topic</th>
-                    <th className="px-3 py-2 whitespace-nowrap">Attempts</th>
-                    <th className="px-3 py-2 whitespace-nowrap">Accuracy</th>
-                    <th className="px-3 py-2 whitespace-nowrap">Solved</th>
+                    <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الموضوع' : 'Topic'}</th>
+                    <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'المحاولات' : 'Attempts'}</th>
+                    <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الدقة' : 'Accuracy'}</th>
+                    <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'المحلول' : 'Solved'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {activeReport.topics.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="px-3 py-4 text-xs text-slate-500">
-                        No topic attempts yet.
+                        {lang === 'ar' ? 'لا توجد محاولات في المواضيع بعد.' : 'No topic attempts yet.'}
                       </td>
                     </tr>
                   ) : (
@@ -1986,15 +2198,17 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           {/* Quiz Marks with Equivalent Scaling */}
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-slate-900">Recorded Quiz Marks</h3>
+              <h3 className="text-base font-bold text-slate-900">
+                {lang === 'ar' ? 'درجات الاختبارات المسجلة' : 'Recorded Quiz Marks'}
+              </h3>
               <label className="no-print inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                <span>Show Equivalent /</span>
+                <span>{lang === 'ar' ? 'عرض المعادل من /' : 'Show Equivalent /'}</span>
                 <select
                   value={reportEqOutOf}
                   onChange={(e) => setReportEqOutOf(e.target.value)}
                   className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs"
                 >
-                  <option value="">Original Only</option>
+                  <option value="">{lang === 'ar' ? 'الأصلي فقط' : 'Original Only'}</option>
                   <option value="10">10</option>
                   <option value="20">20</option>
                   <option value="50">50</option>
@@ -2003,28 +2217,32 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               </label>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[520px] border-collapse text-start text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="px-3 py-2 whitespace-nowrap">Quiz</th>
-                    <th className="px-3 py-2 whitespace-nowrap">Date</th>
-                    <th className="px-3 py-2 whitespace-nowrap">Mark</th>
+                    <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الاختبار' : 'Quiz'}</th>
+                    <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'التاريخ' : 'Date'}</th>
+                    <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الدرجة' : 'Mark'}</th>
                     <th className="px-3 py-2 whitespace-nowrap">%</th>
-                    {rptEqTarget && <th className="px-3 py-2 whitespace-nowrap">Equivalent /{rptEqTarget}</th>}
-                    <th className="px-3 py-2 whitespace-nowrap">Class Avg</th>
+                    {rptEqTarget && (
+                      <th className="px-3 py-2 whitespace-nowrap">
+                        {lang === 'ar' ? `المعادل /${rptEqTarget}` : `Equivalent /${rptEqTarget}`}
+                      </th>
+                    )}
+                    <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'متوسط الفصل' : 'Class Avg'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {activeReport.quizzes.length === 0 ? (
                     <tr>
                       <td colSpan={rptEqTarget ? 6 : 5} className="px-3 py-4 text-xs text-slate-500">
-                        No quiz marks recorded yet.
+                        {lang === 'ar' ? 'لا توجد درجات اختبارات مسجلة بعد.' : 'No quiz marks recorded yet.'}
                       </td>
                     </tr>
                   ) : (
                     activeReport.quizzes.map((q) => (
                       <tr key={q.id}>
-                        <td className="px-3 py-2 font-medium">{q.title}</td>
+                        <td dir="auto" className="px-3 py-2 font-medium">{q.title}</td>
                         <td className="px-3 py-2 text-xs text-slate-500 tabular-nums">{q.quiz_date}</td>
                         <td className="px-3 py-2 font-mono-num">
                           {q.mark}/{q.max_mark}
@@ -2049,44 +2267,54 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           {/* Behavior, Participation & Custom Criteria Marks */}
           <div>
             <h3 className="mb-2 text-base font-bold text-slate-900">
-              Behavior, Participation &amp; Teacher Criteria
+              {lang === 'ar' ? 'السلوك والمشاركة ومعايير المعلم' : 'Behavior, Participation & Teacher Criteria'}
             </h3>
             {(!activeReport.evaluation_summary || activeReport.evaluation_summary.by_criterion.length === 0) ? (
-              <p className="text-xs text-slate-500">No behavior, participation, or custom criteria marks recorded yet.</p>
+              <p className="text-xs text-slate-500">
+                {lang === 'ar'
+                  ? 'لا توجد درجات سلوك أو مشاركة أو معايير خاصة مسجلة بعد.'
+                  : 'No behavior, participation, or custom criteria marks recorded yet.'}
+              </p>
             ) : (
               <div className="space-y-3">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   {activeReport.evaluation_summary.by_criterion.map((c) => (
-                    <div key={c.criterion} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <p className="text-xs font-semibold text-slate-600">{c.criterion}</p>
+                    <div key={c.criterion} className="rounded-xl border border-slate-200 bg-slate-50 p-3 min-w-0">
+                      <p className="text-xs font-semibold text-slate-600 break-words">
+                        {getCriterionLabel(c.criterion, lang)}
+                      </p>
                       <p className="mt-1 font-mono-num text-lg font-bold text-teal-700">
                         {Math.round(c.avg_pct)}%
                       </p>
                       <p className="text-[11px] text-slate-500 tabular-nums">
-                        Latest {c.latest_score}/{c.latest_max} · {c.count} entry(s)
+                        {lang === 'ar'
+                          ? `الأحدث ${c.latest_score}/${c.latest_max} · ${c.count} تقييم`
+                          : `Latest ${c.latest_score}/${c.latest_max} · ${c.count} entry(s)`}
                       </p>
                     </div>
                   ))}
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+                  <table className="w-full min-w-[560px] border-collapse text-start text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                        <th className="px-3 py-2 whitespace-nowrap">Date</th>
-                        <th className="px-3 py-2 whitespace-nowrap">Variable</th>
-                        <th className="px-3 py-2 whitespace-nowrap">Score</th>
-                        <th className="px-3 py-2 whitespace-nowrap">Teacher Note</th>
+                        <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'التاريخ' : 'Date'}</th>
+                        <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'المعيار' : 'Variable'}</th>
+                        <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الدرجة' : 'Score'}</th>
+                        <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'ملاحظة المعلم' : 'Teacher Note'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {activeReport.evaluations.map((ev) => (
                         <tr key={ev.id}>
                           <td className="px-3 py-2 font-mono-num text-slate-500">{ev.date}</td>
-                          <td className="px-3 py-2 font-semibold text-slate-900">{ev.criterion}</td>
+                          <td className="px-3 py-2 font-semibold text-slate-900">
+                            {getCriterionLabel(ev.criterion, lang)}
+                          </td>
                           <td className="px-3 py-2 font-mono-num font-bold text-teal-700">
                             {ev.score}/{ev.max_score} ({Math.round(ev.pct)}%)
                           </td>
-                          <td className="px-3 py-2 text-slate-600">{ev.note || '—'}</td>
+                          <td dir="auto" className="px-3 py-2 text-slate-600 break-words">{ev.note || '—'}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -2098,18 +2326,22 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
           {/* Dated Teacher Notes */}
           <div>
-            <h3 className="mb-2 text-base font-bold text-slate-900">Dated Teacher Notes</h3>
+            <h3 className="mb-2 text-base font-bold text-slate-900">
+              {lang === 'ar' ? 'ملاحظات المعلم المؤرخة' : 'Dated Teacher Notes'}
+            </h3>
             {(!activeReport.notes || activeReport.notes.length === 0) ? (
-              <p className="text-xs text-slate-500">No dated teacher notes recorded yet.</p>
+              <p className="text-xs text-slate-500">
+                {lang === 'ar' ? 'لا توجد ملاحظات مؤرخة مسجلة بعد.' : 'No dated teacher notes recorded yet.'}
+              </p>
             ) : (
               <div className="space-y-2">
                 {activeReport.notes.map((n) => (
-                  <div key={n.id} className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm">
+                  <div key={n.id} className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm min-w-0">
                     <p className="text-xs font-bold text-slate-700 tabular-nums">
-                      {n.date} · {n.category}
+                      {n.date} · {getNoteCategoryLabel(n.category, lang)}
                       {n.teacher_name ? ` · ${n.teacher_name}` : ''}
                     </p>
-                    <p className="mt-0.5 text-slate-800">{n.note}</p>
+                    <p dir="auto" className="mt-0.5 text-slate-800 break-words">{n.note}</p>
                   </div>
                 ))}
               </div>
@@ -2143,54 +2375,62 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   const totalAttempts = baseRows.reduce((s, r) => s + r.attempts, 0);
   const totalCorrect = baseRows.reduce((s, r) => s + r.correct_attempts, 0);
   const quizRows = baseRows.filter((r) => r.quiz_avg_pct !== null);
-  const supportCount = baseRows.filter((r) => classifyStudent(r).key === 'support').length;
+  const supportCount = baseRows.filter((r) => classifyStudent(r, lang).key === 'support').length;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Automated Reports &amp; Diagnostics</h2>
-          <p className="mt-0.5 text-sm text-slate-600">
-            Track class accuracy, attendance, quiz averages, behavior &amp; criteria marks, and dated teacher notes on every report card.
+        <div className="min-w-0 flex-1">
+          <h2 className="text-2xl font-bold text-slate-900 break-words">
+            {lang === 'ar' ? 'التقارير والتشخيصات التلقائية' : 'Automated Reports & Diagnostics'}
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-600 break-words">
+            {lang === 'ar'
+              ? 'تابع دقة الفصل والحضور ومتوسط الاختبارات ودرجات السلوك والمعايير وملاحظات المعلم المؤرخة في كل بطاقة تقرير.'
+              : 'Track class accuracy, attendance, quiz averages, behavior & criteria marks, and dated teacher notes on every report card.'}
           </p>
         </div>
         <button
           type="button"
           onClick={() => {
             const rows = filteredRows.map((r) => ({
-              Student: r.full_name,
-              Username: r.username || '',
-              Class: r.class_name || '',
-              Attempts: r.attempts,
-              'Accuracy %': r.attempts ? Math.round((r.correct_attempts / r.attempts) * 100) : '',
-              'Quiz Avg %': r.quiz_avg_pct !== null ? Math.round(r.quiz_avg_pct) : '',
-              'Criteria Avg %': r.evaluation_avg_pct !== null ? Math.round(r.evaluation_avg_pct) : '',
-              'Attendance %': r.attendance_rate !== null ? Math.round(r.attendance_rate) : '',
-              'Teacher Notes': r.notes_count || 0,
-              Status: classifyStudent(r).label,
+              [lang === 'ar' ? 'الطالب' : 'Student']: r.full_name,
+              [lang === 'ar' ? 'اسم المستخدم' : 'Username']: r.username || '',
+              [lang === 'ar' ? 'الفصل' : 'Class']: r.class_name || '',
+              [lang === 'ar' ? 'المحاولات' : 'Attempts']: r.attempts,
+              [lang === 'ar' ? 'نسبة الدقة' : 'Accuracy %']: r.attempts ? Math.round((r.correct_attempts / r.attempts) * 100) : '',
+              [lang === 'ar' ? 'متوسط الاختبارات %' : 'Quiz Avg %']: r.quiz_avg_pct !== null ? Math.round(r.quiz_avg_pct) : '',
+              [lang === 'ar' ? 'متوسط المعايير %' : 'Criteria Avg %']: r.evaluation_avg_pct !== null ? Math.round(r.evaluation_avg_pct) : '',
+              [lang === 'ar' ? 'نسبة الحضور %' : 'Attendance %']: r.attendance_rate !== null ? Math.round(r.attendance_rate) : '',
+              [lang === 'ar' ? 'ملاحظات المعلم' : 'Teacher Notes']: r.notes_count || 0,
+              [lang === 'ar' ? 'الحالة' : 'Status']: classifyStudent(r, lang).label,
             }));
-            exportJsonToExcel(rows, 'Diagnostics', `class-diagnostics-${new Date().toISOString().slice(0, 10)}.xlsx`);
+            exportJsonToExcel(
+              rows,
+              lang === 'ar' ? 'التشخيصات' : 'Diagnostics',
+              `class-diagnostics-${new Date().toISOString().slice(0, 10)}.xlsx`,
+            );
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
         >
           <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-          Export Excel
+          {lang === 'ar' ? 'تصدير Excel' : 'Export Excel'}
         </button>
       </div>
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Students</p>
+          <p className="text-xs text-slate-500">{lang === 'ar' ? 'الطلاب' : 'Students'}</p>
           <p className="mt-1 font-mono-num text-2xl font-bold text-slate-900">{baseRows.length}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Online Accuracy</p>
+          <p className="text-xs text-slate-500">{lang === 'ar' ? 'الدقة الإلكترونية' : 'Online Accuracy'}</p>
           <p className="mt-1 font-mono-num text-2xl font-bold text-blue-700">
             {totalAttempts ? `${Math.round((totalCorrect / totalAttempts) * 100)}%` : '—'}
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Quiz Average</p>
+          <p className="text-xs text-slate-500">{lang === 'ar' ? 'متوسط الاختبارات' : 'Quiz Average'}</p>
           <p className="mt-1 font-mono-num text-2xl font-bold text-amber-600">
             {quizRows.length
               ? `${Math.round(quizRows.reduce((s, r) => s + (r.quiz_avg_pct || 0), 0) / quizRows.length)}%`
@@ -2198,26 +2438,30 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Need Support</p>
+          <p className="text-xs text-slate-500">{lang === 'ar' ? 'يحتاجون لدعم' : 'Need Support'}</p>
           <p className="mt-1 font-mono-num text-2xl font-bold text-rose-600">{supportCount}</p>
         </div>
       </div>
 
       {/* Topic Accuracy Bars */}
       <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <h3 className="mb-3 text-base font-bold text-slate-900">Class Performance by Topic</h3>
+        <h3 className="mb-3 text-base font-bold text-slate-900">
+          {lang === 'ar' ? 'أداء الفصل حسب الموضوع' : 'Class Performance by Topic'}
+        </h3>
         {diagTopics.length === 0 ? (
-          <p className="text-sm text-slate-500">No topic attempts recorded yet.</p>
+          <p className="text-sm text-slate-500">
+            {lang === 'ar' ? 'لا توجد محاولات مسجلة في المواضيع بعد.' : 'No topic attempts recorded yet.'}
+          </p>
         ) : (
           <div className="space-y-3">
             {diagTopics.map((t) => {
               const pct = Math.round((t.correct_attempts / t.attempts) * 100);
               return (
                 <div key={t.topic_id} className="grid grid-cols-1 items-center gap-3 sm:grid-cols-12">
-                  <span className="text-sm font-semibold text-slate-800 sm:col-span-4">
+                  <span className="text-sm font-semibold text-slate-800 sm:col-span-4 break-words">
                     {t.icon} {t.topic_name}
                   </span>
-                  <div className="h-2.5 overflow-hidden rounded-full bg-slate-200 sm:col-span-5">
+                  <div dir="ltr" className="h-2.5 overflow-hidden rounded-full bg-slate-200 sm:col-span-5">
                     <div
                       className={`h-full rounded-full ${
                         pct >= 80 ? 'bg-emerald-500' : pct >= 50 ? 'bg-amber-500' : 'bg-rose-500'
@@ -2225,8 +2469,10 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                       style={{ width: `${Math.max(4, pct)}%` }}
                     />
                   </div>
-                  <span className="font-mono-num text-xs text-slate-600 sm:col-span-3 sm:text-right">
-                    {pct}% · {t.attempts} tries · {t.students_attempted} students
+                  <span className="font-mono-num text-xs text-slate-600 sm:col-span-3 sm:text-end">
+                    {lang === 'ar'
+                      ? `${pct}% · ${t.attempts} محاولة · ${t.students_attempted} طالب`
+                      : `${pct}% · ${t.attempts} tries · ${t.students_attempted} students`}
                   </span>
                 </div>
               );
@@ -2238,7 +2484,9 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
       {/* Students Table */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-base font-bold text-slate-900">Student Diagnostics</h3>
+          <h3 className="text-base font-bold text-slate-900">
+            {lang === 'ar' ? 'تشخيصات الطلاب' : 'Student Diagnostics'}
+          </h3>
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             {yearGroupOptions.length > 0 && (
               <select
@@ -2247,10 +2495,10 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                   setReportYearGroup(e.target.value);
                   setReportClassId('all');
                 }}
-                aria-label="Filter reports by Year Group"
+                aria-label={lang === 'ar' ? 'تصفية التقارير حسب المرحلة' : 'Filter reports by Year Group'}
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
               >
-                <option value="all">All Year Groups</option>
+                <option value="all">{lang === 'ar' ? 'كل المراحل الدراسية' : 'All Year Groups'}</option>
                 {yearGroupOptions.map((yg) => (
                   <option key={yg} value={yg}>
                     {yg}
@@ -2261,10 +2509,10 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
             <select
               value={reportClassId}
               onChange={(e) => setReportClassId(e.target.value)}
-              aria-label="Filter reports by Class"
+              aria-label={lang === 'ar' ? 'تصفية التقارير حسب الفصل' : 'Filter reports by Class'}
               className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
             >
-              <option value="all">All Classes</option>
+              <option value="all">{lang === 'ar' ? 'كل الفصول' : 'All Classes'}</option>
               {classes
                 .filter((c) => reportYearGroup === 'all' || (c.year_group || '').trim() === reportYearGroup)
                 .map((c) => (
@@ -2275,7 +2523,7 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
             </select>
             <input
               type="search"
-              placeholder="Search student…"
+              placeholder={lang === 'ar' ? 'ابحث عن طالب…' : 'Search student…'}
               value={reportSearch}
               onChange={(e) => setReportSearch(e.target.value)}
               className="flex-1 min-w-[140px] sm:w-52 rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
@@ -2283,17 +2531,17 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+          <table className="w-full min-w-[820px] border-collapse text-start text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <th className="px-3 py-2 whitespace-nowrap">Student</th>
-                <th className="px-3 py-2 whitespace-nowrap">Class</th>
-                <th className="px-3 py-2 whitespace-nowrap">Accuracy</th>
-                <th className="px-3 py-2 whitespace-nowrap">Quiz Avg</th>
-                <th className="px-3 py-2 whitespace-nowrap">Criteria Avg</th>
-                <th className="px-3 py-2 whitespace-nowrap">Attendance</th>
-                <th className="px-3 py-2 whitespace-nowrap">Notes</th>
-                <th className="px-3 py-2 whitespace-nowrap">Status</th>
+                <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الطالب' : 'Student'}</th>
+                <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الفصل' : 'Class'}</th>
+                <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الدقة' : 'Accuracy'}</th>
+                <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'متوسط الاختبار' : 'Quiz Avg'}</th>
+                <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'متوسط المعايير' : 'Criteria Avg'}</th>
+                <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الحضور' : 'Attendance'}</th>
+                <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الملاحظات' : 'Notes'}</th>
+                <th className="px-3 py-2 whitespace-nowrap">{lang === 'ar' ? 'الحالة' : 'Status'}</th>
                 <th className="px-3 py-2"></th>
               </tr>
             </thead>
@@ -2301,18 +2549,18 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
               {filteredRows.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-3 py-6 text-center text-sm text-slate-500">
-                    No students found.
+                    {lang === 'ar' ? 'لم يتم العثور على طلاب.' : 'No students found.'}
                   </td>
                 </tr>
               ) : (
                 filteredRows.map((r) => {
-                  const st = classifyStudent(r);
+                  const st = classifyStudent(r, lang);
                   const acc = r.attempts ? Math.round((r.correct_attempts / r.attempts) * 100) : null;
                   return (
                     <tr key={r.student_id} className="hover:bg-slate-50">
                       <td className="px-3 py-2.5 font-medium text-slate-900">
                         {r.full_name}
-                        <span className="ml-2 text-xs text-slate-400">{r.username}</span>
+                        <span className="ms-2 text-xs text-slate-400" dir="ltr">{r.username}</span>
                       </td>
                       <td className="px-3 py-2.5 text-xs text-slate-600">{r.class_name || '—'}</td>
                       <td className="px-3 py-2.5 font-mono-num">{acc !== null ? `${acc}%` : '—'}</td>
@@ -2333,13 +2581,13 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
                           {st.label}
                         </span>
                       </td>
-                      <td className="px-3 py-2.5 text-right">
+                      <td className="px-3 py-2.5 text-end">
                         <button
                           type="button"
                           onClick={() => openStudentReport(r.student_id)}
                           className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 cursor-pointer"
                         >
-                          Open Report
+                          {lang === 'ar' ? 'فتح التقرير' : 'Open Report'}
                         </button>
                       </td>
                     </tr>

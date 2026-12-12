@@ -15,6 +15,20 @@ import {
   hasAnyAiProviderConfigured,
 } from './server/ai.ts';
 import { deleteCloudAsset, downloadCloudAsset, uploadCloudAsset } from './server/cloudSync.ts';
+import {
+  DEMO_SCHOOL_ID,
+  ensureDemoSchoolSeeded,
+  getDemoCredentialsOverview,
+  isDemoSchoolPresent,
+  removeDemoSchool,
+} from './server/demoSeed.ts';
+import { getOrCreateVapidKeys, sendDevicePushToUsers } from './server/push.ts';
+import {
+  generateSchoolDomainUsername,
+  parsePdfRoster,
+  parseSpreadsheetRoster,
+  sanitizeLoginHandle,
+} from './server/rosterImport.ts';
 import { parseClassScheduleUpload } from './server/scheduleImport.ts';
 import { buildSchoolPwaIconPng, type SchoolIconVariant } from './server/schoolIcons.ts';
 import {
@@ -26,9 +40,11 @@ import {
   formatMatchSubmission,
   getDb,
   hasActiveSubscription,
+  hashIdentifierForRestriction,
   hashPassword,
   initStore,
   isTeacherActive,
+  maskIdentifierHint,
   parseNumericOrWordValue,
   saveDb,
   shuffleStrings,
@@ -40,8 +56,11 @@ import {
   type DayOfWeek,
   type HomeworkStatus,
   type MaterialType,
+  type OwnerAuditAlertRecord,
   type PromoAllowedRole,
   type PromoCodeRecord,
+  type RestrictedAccountRecord,
+  type SchoolCreationRequest,
   type StoredDatabase,
   type StoredUser,
   type SubscriptionOrderRecord,
@@ -212,6 +231,48 @@ const scheduleFileUpload = multer({
   },
 });
 
+const rosterFileUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (!ALLOWED_SCHEDULE_IMPORT_EXTS.has(ext)) {
+      cb(new Error('Roster file must be Excel/CSV (.xlsx, .xls, .csv) or PDF (.pdf).'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+function isIdentifierRestricted(db: StoredDatabase, rawIdentifier?: string | null): boolean {
+  const clean = (rawIdentifier || '').trim().toLowerCase();
+  if (!clean) return false;
+  const hmac = hashIdentifierForRestriction(clean);
+  return (db.restricted_accounts || []).some(
+    (r) => r.status === 'restricted' && Array.isArray(r.blocked_identifiers_hmac) && r.blocked_identifiers_hmac.includes(hmac),
+  );
+}
+
+function generateSecureTempPassword(length = 8): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghjkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const all = upper + lower + digits;
+  const chars: string[] = [
+    upper[crypto.randomInt(0, upper.length)],
+    lower[crypto.randomInt(0, lower.length)],
+    digits[crypto.randomInt(0, digits.length)],
+  ];
+  while (chars.length < length) {
+    chars.push(all[crypto.randomInt(0, all.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(0, i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
 function sanitizeHttpUrl(rawUrl: string): string | null {
   try {
     const parsed = new URL(rawUrl.trim());
@@ -289,6 +350,8 @@ const ADD_ONLY_EXACT_POST_PATHS = new Set<string>([
   '/api/classes',
   '/api/users',
   '/api/users/bulk-students',
+  '/api/users/bulk-teachers',
+  '/api/users/parse-roster-file',
   '/api/departments',
   '/api/subjects',
   '/api/topics',
@@ -337,6 +400,10 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
   const user = db.users.find((u) => u.id === verified.uid);
   if (!user) {
     res.status(401).json({ error: 'Account not found.' });
+    return;
+  }
+  if ((user.session_version ?? 1) !== (verified.sv ?? 1)) {
+    res.status(401).json({ error: 'Session revoked. Please sign in again.' });
     return;
   }
   req.realAuthUser = user;
@@ -1139,6 +1206,14 @@ function computeStudentReport(student: StoredUser, allowedSubjectIds?: Set<strin
 
 async function startServer(): Promise<void> {
   await initStore();
+  {
+    const bootDb = getDb() as StoredDatabase & { demo_school_initialized?: boolean };
+    if (!bootDb.demo_school_initialized && !isDemoSchoolPresent(bootDb)) {
+      ensureDemoSchoolSeeded({ reset: false });
+      bootDb.demo_school_initialized = true;
+      saveDb();
+    }
+  }
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '5mb' }));
@@ -1178,6 +1253,52 @@ async function startServer(): Promise<void> {
     if (recentEvents.length > 250) {
       recentEvents.splice(0, recentEvents.length - 250);
     }
+  }
+
+  function recordOwnerAuditAlert(
+    db: StoredDatabase,
+    input: {
+      event_type: OwnerAuditAlertRecord['event_type'];
+      actor_id: string;
+      actor_name: string;
+      actor_role: string;
+      summary: string;
+      school_id?: string | null;
+      school_name?: string | null;
+      target_id?: string | null;
+      target_name?: string | null;
+    },
+  ): OwnerAuditAlertRecord {
+    if (!Array.isArray(db.owner_audit_alerts)) {
+      db.owner_audit_alerts = [];
+    }
+    const alert: OwnerAuditAlertRecord = {
+      id: `audit-${crypto.randomUUID()}`,
+      event_type: input.event_type,
+      actor_id: input.actor_id,
+      actor_name: input.actor_name,
+      actor_role: input.actor_role,
+      summary: input.summary,
+      school_id: input.school_id ?? null,
+      school_name: input.school_name ?? null,
+      target_id: input.target_id ?? null,
+      target_name: input.target_name ?? null,
+      created_at: new Date().toISOString(),
+    };
+    db.owner_audit_alerts.unshift(alert);
+    if (db.owner_audit_alerts.length > 300) {
+      db.owner_audit_alerts.length = 300;
+    }
+    const ownerIds = db.users.filter((u) => u.role === 'owner').map((u) => u.id);
+    broadcastEvent('owner:audit', { alert }, (u) => u.role === 'owner');
+    if (ownerIds.length > 0) {
+      void sendDevicePushToUsers(ownerIds, {
+        title: 'Campfire Owner Security Alert',
+        body: alert.summary,
+        tag: `owner-audit-${alert.event_type}`,
+      });
+    }
+    return alert;
   }
 
   app.get('/api/events/poll', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -1889,9 +2010,20 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/workspace/bootstrap', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
     const actor = req.authUser!;
     const leader = req.realAuthUser || actor;
     const isStaff = actor.role !== 'student' && actor.role !== 'parent';
+    const visibleSchoolRequests =
+      actor.role === 'owner'
+        ? db.school_creation_requests || []
+        : isStaff
+          ? (db.school_creation_requests || []).filter((r) => r.requested_by === actor.id)
+          : [];
+    const restrictedAccounts =
+      actor.role === 'owner'
+        ? (db.restricted_accounts || []).map(({ blocked_identifiers_hmac: _h, ...rest }) => rest)
+        : [];
     res.json({
       schools: getScopedSchools(actor),
       classes: getScopedClasses(actor),
@@ -1907,6 +2039,11 @@ async function startServer(): Promise<void> {
       tasks: isStaff ? getScopedTasks(actor) : [],
       presence_users: getScopedPresenceUsers(actor),
       solved_question_ids: actor.role === 'student' ? getScopedSolvedQuestionIds(actor) : [],
+      school_creation_requests: visibleSchoolRequests,
+      owner_audit_alerts: actor.role === 'owner' ? (db.owner_audit_alerts || []).slice(0, 100) : [],
+      restricted_accounts: restrictedAccounts,
+      demo_school_present: isDemoSchoolPresent(db),
+      ...(actor.role === 'owner' ? { demo_credentials: getDemoCredentialsOverview() } : {}),
     });
   });
 
@@ -2014,6 +2151,14 @@ async function startServer(): Promise<void> {
             { entry: enriched, minutes_until: diff },
             (u) => u.id === entry.teacher_id,
           );
+          const isDutyRem = entry.entry_type === 'duty';
+          void sendDevicePushToUsers([entry.teacher_id], {
+            title: isDutyRem
+              ? `Upcoming Duty in ${diff} min`
+              : `Upcoming Lesson in ${diff} min: ${enriched.subject_name}`,
+            body: `${entry.start_time}–${entry.end_time}${!isDutyRem ? ` · ${enriched.class_name}` : ''}${entry.room ? ` · Room ${entry.room}` : ''}`,
+            tag: `schedule-${entry.id}-${clock.dateStr}`,
+          });
         }
       }
     }
@@ -2678,6 +2823,13 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Enter your full name, a valid email, and a password (min 6 characters).' });
       return;
     }
+    if (isIdentifierRestricted(db, email)) {
+      res.status(403).json({
+        error:
+          'These credentials were removed and restricted by the administrator until the Platform Owner re-establishes them.',
+      });
+      return;
+    }
     if (db.users.some((u) => u.email?.toLowerCase() === email)) {
       res.status(409).json({
         error: 'An account with this email already exists. Sign in first, then apply a gift code or manage your subscription.',
@@ -2689,6 +2841,7 @@ async function startServer(): Promise<void> {
     let unitPrice = settings.parent_annual_fee;
     let schoolId: string | null = null;
     let schoolName = '';
+    let pendingSchoolRequest: SchoolCreationRequest | null = null;
     const childIds: string[] = [];
     let newChildUser: StoredUser | null = null;
     let childLabelName = '';
@@ -2713,17 +2866,25 @@ async function startServer(): Promise<void> {
       }
       studentCount = rawCount;
       unitPrice = settings.teacher_annual_fee_per_student;
-      let school = db.schools.find((s) => s.name.toLowerCase() === requestedSchool.toLowerCase());
-      if (!school) {
-        school = {
-          id: `sch-${crypto.randomUUID()}`,
+      const existingSchool = db.schools.find((s) => s.name.toLowerCase() === requestedSchool.toLowerCase()) || null;
+      if (existingSchool) {
+        schoolId = existingSchool.id;
+        schoolName = existingSchool.name;
+      } else {
+        schoolId = null;
+        schoolName = `${requestedSchool} (Pending Approval)`;
+        pendingSchoolRequest = {
+          id: `sreq-${crypto.randomUUID()}`,
           name: requestedSchool,
+          notes: 'Submitted during Teacher annual subscription signup',
+          requested_by: '',
+          requested_by_name: fullName,
+          requested_by_role: 'teacher',
+          requested_by_email: email,
+          status: 'pending',
           created_at: new Date().toISOString(),
         };
-        db.schools.push(school);
       }
-      schoolId = school.id;
-      schoolName = school.name;
     } else {
       studentCount = 1;
       unitPrice = settings.parent_annual_fee;
@@ -2750,10 +2911,7 @@ async function startServer(): Promise<void> {
         childLabelUsername = child.username || '';
       } else if (childMode === 'create') {
         const childFullName = String(req.body?.child_full_name || '').trim();
-        const childUsername = String(req.body?.child_username || '')
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9_.]/g, '');
+        const childUsername = sanitizeLoginHandle(String(req.body?.child_username || ''));
         const childPassword = String(req.body?.child_password || '');
         if (childFullName.length < 2) {
           res.status(400).json({ error: 'Enter your child’s full name (at least 2 characters).' });
@@ -2765,6 +2923,13 @@ async function startServer(): Promise<void> {
         }
         if (childPassword.length < 6) {
           res.status(400).json({ error: 'Choose a password for your child (at least 6 characters).' });
+          return;
+        }
+        if (isIdentifierRestricted(db, childUsername)) {
+          res.status(403).json({
+            error:
+              'These student credentials were removed and restricted until the Platform Owner re-establishes them.',
+          });
           return;
         }
         if (db.users.some((u) => u.username?.toLowerCase() === childUsername)) {
@@ -2792,6 +2957,10 @@ async function startServer(): Promise<void> {
           subscription_waived: false,
           subscription_status: 'pending_payment',
           subscription_plan: 'parent_annual',
+          session_version: 1,
+          created_by: 'self_signup',
+          created_by_name: fullName,
+          created_by_role: 'parent',
           created_at: new Date().toISOString(),
         };
         childIds.push(childId);
@@ -2830,8 +2999,9 @@ async function startServer(): Promise<void> {
 
     const { salt, hash } = hashPassword(password);
     const nowIso = new Date().toISOString();
+    const subscriberId = `usr-${crypto.randomUUID()}`;
     const subscriber: StoredUser = {
-      id: `usr-${crypto.randomUUID()}`,
+      id: subscriberId,
       role: subscriberRole,
       full_name: fullName,
       email,
@@ -2848,6 +3018,10 @@ async function startServer(): Promise<void> {
       subscription_plan: planType,
       subscription_student_limit: studentCount,
       subscription_expires_at: null,
+      session_version: 1,
+      created_by: subscriberId,
+      created_by_name: fullName,
+      created_by_role: 'self_signup',
       created_at: nowIso,
     };
 
@@ -2867,6 +3041,36 @@ async function startServer(): Promise<void> {
       db.users.push(newChildUser);
     }
     db.users.push(subscriber);
+
+    if (pendingSchoolRequest) {
+      pendingSchoolRequest.requested_by = subscriber.id;
+      if (!Array.isArray(db.school_creation_requests)) {
+        db.school_creation_requests = [];
+      }
+      db.school_creation_requests.unshift(pendingSchoolRequest);
+      recordOwnerAuditAlert(db, {
+        event_type: 'school_requested',
+        actor_id: subscriber.id,
+        actor_name: subscriber.full_name,
+        actor_role: 'teacher',
+        summary: `${subscriber.full_name} requested approval to create new school "${pendingSchoolRequest.name}"`,
+        target_id: pendingSchoolRequest.id,
+        target_name: pendingSchoolRequest.name,
+      });
+      broadcastEvent('schools:requests_updated', { request: pendingSchoolRequest }, (u) => u.role === 'owner');
+    } else if (subscriberRole === 'teacher' && schoolId) {
+      recordOwnerAuditAlert(db, {
+        event_type: 'teacher_added',
+        actor_id: subscriber.id,
+        actor_name: subscriber.full_name,
+        actor_role: 'self_signup',
+        summary: `Teacher "${subscriber.full_name}" subscribed under ${schoolName}`,
+        school_id: schoolId,
+        school_name: schoolName,
+        target_id: subscriber.id,
+        target_name: subscriber.full_name,
+      });
+    }
 
     const order: SubscriptionOrderRecord = {
       id: `sub-${crypto.randomUUID()}`,
@@ -2895,12 +3099,13 @@ async function startServer(): Promise<void> {
     saveDb();
     broadcastEvent('billing:updated', { order_id: order.id });
 
-    const token = signSessionToken(subscriber.id, subscriber.role);
+    const token = signSessionToken(subscriber.id, subscriber.role, subscriber.session_version ?? 1);
     res.status(201).json({
       token,
       user: toEnrichedPublicUser(subscriber),
       order,
       child_created: newChildUser ? toEnrichedPublicUser(newChildUser) : null,
+      ...(pendingSchoolRequest ? { pending_approval: true, pending_school_request: pendingSchoolRequest } : {}),
     });
   });
 
@@ -3255,7 +3460,7 @@ async function startServer(): Promise<void> {
     };
     db.users.push(owner);
     saveDb();
-    const token = signSessionToken(owner.id, owner.role);
+    const token = signSessionToken(owner.id, owner.role, owner.session_version ?? 1);
     res.json({ token, user: toPublicUser(owner) });
   });
 
@@ -3269,42 +3474,92 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Please complete all fields (password min 6 characters).' });
       return;
     }
+    if (isIdentifierRestricted(db, email)) {
+      res.status(403).json({
+        error:
+          'These credentials were removed and restricted by the administrator until the Platform Owner re-establishes them.',
+      });
+      return;
+    }
     if (db.users.some((u) => u.email?.toLowerCase() === email)) {
       res.status(409).json({ error: 'An account with this email already exists.' });
       return;
     }
 
-    let school = db.schools.find((s) => s.name.toLowerCase() === schoolName.toLowerCase());
-    if (!school) {
-      school = {
-        id: `sch-${crypto.randomUUID()}`,
-        name: schoolName,
-        created_at: new Date().toISOString(),
-      };
-      db.schools.push(school);
-    }
-
+    const existingSchool = db.schools.find((s) => s.name.toLowerCase() === schoolName.toLowerCase()) || null;
+    const nowIso = new Date().toISOString();
     const { salt, hash } = hashPassword(password);
     const trialEnds = new Date(Date.now() + 30 * 86400000).toISOString();
+    const teacherId = `usr-${crypto.randomUUID()}`;
     const teacher: StoredUser = {
-      id: `usr-${crypto.randomUUID()}`,
+      id: teacherId,
       role: 'teacher',
       full_name: fullName,
       email,
       password_salt: salt,
       password_hash: hash,
-      school_id: school.id,
-      school_name: school.name,
+      school_id: existingSchool ? existingSchool.id : null,
+      school_name: existingSchool ? existingSchool.name : `${schoolName} (Pending Approval)`,
       score: 0,
       questions_solved: 0,
       trial_ends_at: trialEnds,
       subscription_waived: false,
-      created_at: new Date().toISOString(),
+      session_version: 1,
+      created_by: teacherId,
+      created_by_name: fullName,
+      created_by_role: 'self_signup',
+      created_at: nowIso,
     };
     db.users.push(teacher);
+
+    let pendingSchoolRequest: SchoolCreationRequest | null = null;
+    if (!existingSchool) {
+      if (!Array.isArray(db.school_creation_requests)) {
+        db.school_creation_requests = [];
+      }
+      pendingSchoolRequest = {
+        id: `sreq-${crypto.randomUUID()}`,
+        name: schoolName,
+        notes: 'Submitted during Teacher self-registration',
+        requested_by: teacher.id,
+        requested_by_name: teacher.full_name,
+        requested_by_role: 'teacher',
+        requested_by_email: teacher.email,
+        status: 'pending',
+        created_at: nowIso,
+      };
+      db.school_creation_requests.unshift(pendingSchoolRequest);
+      recordOwnerAuditAlert(db, {
+        event_type: 'school_requested',
+        actor_id: teacher.id,
+        actor_name: teacher.full_name,
+        actor_role: 'teacher',
+        summary: `${teacher.full_name} requested approval to create new school "${schoolName}"`,
+        target_id: pendingSchoolRequest.id,
+        target_name: schoolName,
+      });
+      broadcastEvent('schools:requests_updated', { request: pendingSchoolRequest }, (u) => u.role === 'owner');
+    } else {
+      recordOwnerAuditAlert(db, {
+        event_type: 'teacher_added',
+        actor_id: teacher.id,
+        actor_name: teacher.full_name,
+        actor_role: 'self_signup',
+        summary: `Teacher "${teacher.full_name}" registered under ${existingSchool.name}`,
+        school_id: existingSchool.id,
+        school_name: existingSchool.name,
+        target_id: teacher.id,
+        target_name: teacher.full_name,
+      });
+    }
+
     saveDb();
-    const token = signSessionToken(teacher.id, teacher.role);
-    res.json({ token, user: toPublicUser(teacher) });
+    const token = signSessionToken(teacher.id, teacher.role, teacher.session_version ?? 1);
+    res.json({
+      token,
+      user: toPublicUser(teacher),
+      ...(pendingSchoolRequest ? { pending_school_request: pendingSchoolRequest } : {}),
+    });
   });
 
   app.post('/api/auth/register-parent', (req, res) => {
@@ -3315,6 +3570,13 @@ async function startServer(): Promise<void> {
     const studentUsername = String(req.body?.student_username || '').trim().toLowerCase();
     if (fullName.length < 2 || !email.includes('@') || password.length < 6) {
       res.status(400).json({ error: 'Please enter name, email, and password (min 6 characters).' });
+      return;
+    }
+    if (isIdentifierRestricted(db, email)) {
+      res.status(403).json({
+        error:
+          'These credentials were removed and restricted by the administrator until the Platform Owner re-establishes them.',
+      });
       return;
     }
     if (db.users.some((u) => u.email?.toLowerCase() === email)) {
@@ -3357,11 +3619,12 @@ async function startServer(): Promise<void> {
       child_ids: childIds,
       score: 0,
       questions_solved: 0,
+      session_version: 1,
       created_at: new Date().toISOString(),
     };
     db.users.push(parent);
     saveDb();
-    const token = signSessionToken(parent.id, parent.role);
+    const token = signSessionToken(parent.id, parent.role, parent.session_version ?? 1);
     res.json({ token, user: toPublicUser(parent) });
   });
 
@@ -3372,6 +3635,13 @@ async function startServer(): Promise<void> {
 
     if (mode === 'student') {
       const username = String(req.body?.username || '').trim().toLowerCase();
+      if (username && isIdentifierRestricted(db, username)) {
+        res.status(403).json({
+          error:
+            'Your credentials were removed and restricted. Access remains blocked until the Platform Owner re-establishes your account.',
+        });
+        return;
+      }
       const user = username
         ? db.users.find((u) => u.role === 'student' && u.username?.toLowerCase() === username)
         : undefined;
@@ -3386,12 +3656,19 @@ async function startServer(): Promise<void> {
         return;
       }
       recordUserPresence(user.id);
-      const token = signSessionToken(user.id, user.role);
+      const token = signSessionToken(user.id, user.role, user.session_version ?? 1);
       res.json({ token, user: toPublicUser(user) });
       return;
     }
 
     const email = String(req.body?.email || '').trim().toLowerCase();
+    if (email && isIdentifierRestricted(db, email)) {
+      res.status(403).json({
+        error:
+          'Your credentials were removed and restricted. Access remains blocked until the Platform Owner re-establishes your account.',
+      });
+      return;
+    }
     const envOwnerPass = process.env.OWNER_PASSCODE?.trim();
     const existingOwner = db.users.find((u) => u.role === 'owner' && u.email?.toLowerCase() === email);
 
@@ -3410,13 +3687,14 @@ async function startServer(): Promise<void> {
         score: 0,
         questions_solved: 0,
         subscription_waived: true,
+        session_version: 1,
         last_seen_at: nowIso,
         created_at: nowIso,
       };
       db.users.push(owner);
       saveDb();
       recordUserPresence(owner.id);
-      const token = signSessionToken(owner.id, owner.role);
+      const token = signSessionToken(owner.id, owner.role, owner.session_version ?? 1);
       res.json({ token, user: toPublicUser(owner) });
       return;
     }
@@ -3432,7 +3710,7 @@ async function startServer(): Promise<void> {
       return;
     }
     recordUserPresence(user.id);
-    const token = signSessionToken(user.id, user.role);
+    const token = signSessionToken(user.id, user.role, user.session_version ?? 1);
     res.json({ token, user: toPublicUser(user) });
   });
 
@@ -3485,30 +3763,216 @@ async function startServer(): Promise<void> {
     res.json({ staff: getScopedSupervisedStaff(leader) });
   });
 
-  // --- SCHOOLS ---
+  // --- SCHOOLS & OWNER APPROVAL GATE ---
   app.get('/api/schools', requireAuth, (req: AuthedRequest, res: Response) => {
     res.json({ schools: getScopedSchools(req.authUser!) });
   });
 
-  app.post('/api/schools', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+  app.post('/api/schools', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
+    const actor = req.authUser!;
     const name = String(req.body?.name || '').trim();
     const district = String(req.body?.district || '').trim();
-    if (!name) {
-      res.status(400).json({ error: 'School name is required.' });
+    const notes = String(req.body?.notes || '').trim();
+    if (!name || name.length < 2) {
+      res.status(400).json({ error: 'School name is required (min 2 characters).' });
       return;
     }
-    const school = {
+    if (db.schools.some((s) => s.name.trim().toLowerCase() === name.toLowerCase())) {
+      res.status(409).json({ error: `School "${name}" already exists.` });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    if (actor.role !== 'owner') {
+      if (!Array.isArray(db.school_creation_requests)) {
+        db.school_creation_requests = [];
+      }
+      const reqObj: SchoolCreationRequest = {
+        id: `sreq-${crypto.randomUUID()}`,
+        name,
+        district: district || undefined,
+        notes: notes || undefined,
+        requested_by: actor.id,
+        requested_by_name: actor.full_name,
+        requested_by_role: actor.role,
+        requested_by_email: actor.email || actor.username,
+        status: 'pending',
+        created_at: now,
+      };
+      db.school_creation_requests.unshift(reqObj);
+      recordOwnerAuditAlert(db, {
+        event_type: 'school_requested',
+        actor_id: actor.id,
+        actor_name: actor.full_name,
+        actor_role: actor.role,
+        summary: `${actor.full_name} (${actor.role}) requested permission to create school "${name}"`,
+        target_id: reqObj.id,
+        target_name: name,
+      });
+      saveDb();
+      broadcastEvent('schools:requests_updated', { request: reqObj }, (u) => u.role === 'owner' || u.id === actor.id);
+      res.status(202).json({ pending_approval: true, request: reqObj });
+      return;
+    }
+
+    const school: StoredDatabase['schools'][number] = {
       id: `sch-${crypto.randomUUID()}`,
       name,
       district: district || undefined,
       whatsapp_enabled: true,
       logo_url: null,
-      created_at: new Date().toISOString(),
+      created_by: actor.id,
+      created_by_name: actor.full_name,
+      created_by_role: actor.role,
+      approved_by: actor.id,
+      approved_by_name: actor.full_name,
+      approved_at: now,
+      created_at: now,
     };
     db.schools.push(school);
+    recordOwnerAuditAlert(db, {
+      event_type: 'school_added',
+      actor_id: actor.id,
+      actor_name: actor.full_name,
+      actor_role: actor.role,
+      summary: `${actor.full_name} created school "${school.name}"`,
+      school_id: school.id,
+      school_name: school.name,
+      target_id: school.id,
+      target_name: school.name,
+    });
     saveDb();
+    broadcastEvent('schools:updated', { school });
     res.json({ school });
+  });
+
+  app.get('/api/owner/school-requests', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const list =
+      actor.role === 'owner'
+        ? db.school_creation_requests || []
+        : (db.school_creation_requests || []).filter((r) => r.requested_by === actor.id);
+    res.json({ requests: list });
+  });
+
+  app.post('/api/owner/school-requests/:id/approve', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const reqItem = (db.school_creation_requests || []).find((r) => r.id === req.params.id);
+    if (!reqItem) {
+      res.status(404).json({ error: 'School approval request not found.' });
+      return;
+    }
+    if (reqItem.status !== 'pending') {
+      res.status(400).json({ error: `Request is already ${reqItem.status}.` });
+      return;
+    }
+    if (db.schools.some((s) => s.name.trim().toLowerCase() === reqItem.name.trim().toLowerCase())) {
+      res.status(409).json({ error: `A school named "${reqItem.name}" already exists.` });
+      return;
+    }
+    const now = new Date().toISOString();
+    const school: StoredDatabase['schools'][number] = {
+      id: `sch-${crypto.randomUUID()}`,
+      name: reqItem.name,
+      district: reqItem.district,
+      whatsapp_enabled: true,
+      logo_url: null,
+      created_by: reqItem.requested_by,
+      created_by_name: reqItem.requested_by_name,
+      created_by_role: reqItem.requested_by_role,
+      approved_by: actor.id,
+      approved_by_name: actor.full_name,
+      approved_at: now,
+      created_at: now,
+    };
+    db.schools.push(school);
+    reqItem.status = 'approved';
+    reqItem.reviewed_by = actor.id;
+    reqItem.reviewed_by_name = actor.full_name;
+    reqItem.reviewed_at = now;
+    reqItem.created_school_id = school.id;
+
+    // Attach requester if they signed up waiting for this school
+    const requester = db.users.find((u) => u.id === reqItem.requested_by);
+    if (requester && !requester.school_id) {
+      requester.school_id = school.id;
+      requester.school_name = school.name;
+    }
+
+    recordOwnerAuditAlert(db, {
+      event_type: 'school_added',
+      actor_id: reqItem.requested_by,
+      actor_name: reqItem.requested_by_name,
+      actor_role: reqItem.requested_by_role,
+      summary: `Approved school "${school.name}" (requested by ${reqItem.requested_by_name})`,
+      school_id: school.id,
+      school_name: school.name,
+      target_id: school.id,
+      target_name: school.name,
+    });
+    saveDb();
+    broadcastEvent('schools:updated', { school });
+    broadcastEvent('schools:requests_updated', { request: reqItem }, (u) => u.role === 'owner' || u.id === reqItem.requested_by);
+    void sendDevicePushToUsers([reqItem.requested_by], {
+      title: 'School Approved',
+      body: `Your request to create "${school.name}" has been approved by ${actor.full_name}.`,
+      tag: `school-approved-${school.id}`,
+    });
+    res.json({ school, request: reqItem });
+  });
+
+  app.post('/api/owner/school-requests/:id/reject', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const reqItem = (db.school_creation_requests || []).find((r) => r.id === req.params.id);
+    if (!reqItem) {
+      res.status(404).json({ error: 'School approval request not found.' });
+      return;
+    }
+    if (reqItem.status !== 'pending') {
+      res.status(400).json({ error: `Request is already ${reqItem.status}.` });
+      return;
+    }
+    reqItem.status = 'rejected';
+    reqItem.reviewed_by = actor.id;
+    reqItem.reviewed_by_name = actor.full_name;
+    reqItem.reviewed_at = new Date().toISOString();
+    reqItem.rejection_reason = String(req.body?.reason || '').trim().slice(0, 240) || null;
+    saveDb();
+    broadcastEvent('schools:requests_updated', { request: reqItem }, (u) => u.role === 'owner' || u.id === reqItem.requested_by);
+    void sendDevicePushToUsers([reqItem.requested_by], {
+      title: 'School Request Declined',
+      body: `Your request for "${reqItem.name}" was declined.${reqItem.rejection_reason ? ` Reason: ${reqItem.rejection_reason}` : ''}`,
+      tag: `school-rejected-${reqItem.id}`,
+    });
+    res.json({ request: reqItem });
+  });
+
+  app.get('/api/owner/audit-alerts', requireAuth, requireRole('owner'), (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    res.json({ alerts: (db.owner_audit_alerts || []).slice(0, 150) });
+  });
+
+  app.post('/api/owner/demo-school/generate', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const actor = req.authUser!;
+    const reset = Boolean(req.body?.reset);
+    const result = ensureDemoSchoolSeeded({
+      reset,
+      actor: { id: actor.id, full_name: actor.full_name, role: actor.role },
+    });
+    (getDb() as StoredDatabase & { demo_school_initialized?: boolean }).demo_school_initialized = true;
+    saveDb();
+    broadcastEvent('schools:updated', { demo_school_id: DEMO_SCHOOL_ID });
+    res.json(result);
+  });
+
+  app.delete('/api/owner/demo-school', requireAuth, requireRole('owner'), (_req: AuthedRequest, res: Response) => {
+    const result = removeDemoSchool();
+    broadcastEvent('schools:updated', { deleted_demo_school_id: DEMO_SCHOOL_ID });
+    res.json(result);
   });
 
   const schoolIconCache = new Map<string, Buffer>();
@@ -4392,7 +4856,7 @@ async function startServer(): Promise<void> {
     const password = String(req.body?.password || '');
     const email = req.body?.email ? String(req.body.email).trim().toLowerCase() : undefined;
     const username = req.body?.username
-      ? String(req.body.username).trim().toLowerCase().replace(/[^a-z0-9_.]/g, '')
+      ? sanitizeLoginHandle(String(req.body.username))
       : undefined;
 
     if (fullName.length < 2 || password.length < 6) {
@@ -4404,6 +4868,13 @@ async function startServer(): Promise<void> {
         res.status(400).json({ error: 'Student username must be at least 3 characters.' });
         return;
       }
+      if (actor.role !== 'owner' && isIdentifierRestricted(db, username)) {
+        res.status(403).json({
+          error:
+            'This username belongs to a removed and restricted account. Only the Platform Owner can re-establish their credentials.',
+        });
+        return;
+      }
       if (db.users.some((u) => u.username?.toLowerCase() === username)) {
         res.status(409).json({ error: `Username "${username}" is already taken.` });
         return;
@@ -4411,6 +4882,13 @@ async function startServer(): Promise<void> {
     } else {
       if (!email || !email.includes('@')) {
         res.status(400).json({ error: 'Valid email is required.' });
+        return;
+      }
+      if (actor.role !== 'owner' && isIdentifierRestricted(db, email)) {
+        res.status(403).json({
+          error:
+            'This email belongs to a removed and restricted account. Only the Platform Owner can re-establish their credentials.',
+        });
         return;
       }
       if (db.users.some((u) => u.email?.toLowerCase() === email)) {
@@ -4547,9 +5025,27 @@ async function startServer(): Promise<void> {
         role === 'admin' ||
         role === 'owner' ||
         (role === 'teacher' && (actor.role === 'owner' || actor.role === 'admin' || Boolean(actor.subscription_waived))),
+      session_version: 1,
+      created_by: actor.id,
+      created_by_name: actor.full_name,
+      created_by_role: actor.role,
       created_at: new Date().toISOString(),
     };
     db.users.push(created);
+
+    if (role === 'teacher' || role === 'admin') {
+      recordOwnerAuditAlert(db, {
+        event_type: 'teacher_added',
+        actor_id: actor.id,
+        actor_name: actor.full_name,
+        actor_role: actor.role,
+        summary: `${actor.full_name} added ${role === 'admin' ? 'School Admin' : 'Teacher'} "${created.full_name}"${schoolName ? ` at ${schoolName}` : ''}`,
+        school_id: requestedSchoolId,
+        school_name: schoolName || null,
+        target_id: created.id,
+        target_name: created.full_name,
+      });
+    }
 
     if (departmentId) {
       const dept = db.departments.find((d) => d.id === departmentId);
@@ -4573,6 +5069,249 @@ async function startServer(): Promise<void> {
 
     saveDb();
     res.json({ user: toEnrichedPublicUser(created) });
+  });
+
+  app.post(
+    '/api/users/parse-roster-file',
+    requireAuth,
+    requireRole('owner', 'admin', 'teacher'),
+    (req: AuthedRequest, res: Response, next: NextFunction) => {
+      rosterFileUpload.single('file')(req, res, (err: unknown) => {
+        if (err) {
+          res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid roster upload.' });
+          return;
+        }
+        next();
+      });
+    },
+    async (req: AuthedRequest, res: Response) => {
+      const targetRole = String(req.body?.role || 'student').trim().toLowerCase() === 'teacher' ? 'teacher' : 'student';
+      const file = req.file;
+      if (!file || !file.buffer) {
+        res.status(400).json({ error: 'Please select an Excel, CSV, or PDF file to parse.' });
+        return;
+      }
+      const ext = path.extname(file.originalname || '').toLowerCase();
+      try {
+        const entries =
+          ext === '.pdf'
+            ? await parsePdfRoster(file.buffer, targetRole)
+            : parseSpreadsheetRoster(file.buffer, targetRole);
+        res.json({ entries, count: entries.length, file_type: ext.replace('.', '') });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Could not extract roster rows from this file. Check that it contains names in a clear table.',
+        });
+      }
+    },
+  );
+
+  app.post('/api/users/bulk-teachers', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    if (actor.role === 'teacher' && !isTeacherActive(actor)) {
+      res.status(403).json({ error: 'Your subscription or trial has expired.' });
+      return;
+    }
+    const headedDepts = actor.role === 'teacher' ? getHeadedDepartments(actor) : [];
+    const headedSubjects = actor.role === 'teacher' ? getHeadedSubjects(actor) : [];
+    const isHoD = headedDepts.length > 0;
+    const isHoS = headedSubjects.length > 0;
+    if (actor.role === 'teacher' && !isHoD && !isHoS) {
+      res.status(403).json({ error: 'Only Owners, Principals, Heads of Department, or Heads of Subject can batch-import teachers.' });
+      return;
+    }
+
+    const rawTeachers = Array.isArray(req.body?.teachers) ? req.body.teachers : [];
+    if (rawTeachers.length === 0) {
+      res.status(400).json({ error: 'Provide at least one teacher row.' });
+      return;
+    }
+    if (rawTeachers.length > 200) {
+      res.status(400).json({ error: 'You can import up to 200 teachers per batch.' });
+      return;
+    }
+
+    const requestedSchoolId = resolveCreateSchoolId(actor, req.body?.school_id);
+    const schoolObj = db.schools.find((s) => s.id === requestedSchoolId);
+    const schoolName = String(req.body?.school_name || schoolObj?.name || actor.school_name || 'Campfire').trim();
+    const autoGenerateCredentials = req.body?.auto_generate_credentials !== false;
+
+    const takenIdentifiers = new Set<string>();
+    for (const u of db.users) {
+      if (u.email) takenIdentifiers.add(u.email.trim().toLowerCase());
+      if (u.username) takenIdentifiers.add(u.username.trim().toLowerCase());
+    }
+
+    const nowIso = new Date().toISOString();
+    const prepared: StoredUser[] = [];
+    const generatedCredentials: Array<{
+      user_id: string;
+      full_name: string;
+      email: string;
+      username: string;
+      password: string;
+      staff_title: string;
+      subjects_label: string;
+    }> = [];
+
+    for (let idx = 0; idx < rawTeachers.length; idx += 1) {
+      const row = rawTeachers[idx] || {};
+      const rowLabel = `Row ${idx + 1}`;
+      const fullName = String(row.full_name || '').trim();
+      if (fullName.length < 2) {
+        res.status(400).json({ error: `${rowLabel}: Teacher full name must be at least 2 characters.` });
+        return;
+      }
+
+      let email = row.email ? sanitizeLoginHandle(String(row.email)) : '';
+      if (!email || !email.includes('@')) {
+        if (!autoGenerateCredentials) {
+          res.status(400).json({ error: `${rowLabel} (${fullName}): Valid email is required or enable auto-generation.` });
+          return;
+        }
+        email = generateSchoolDomainUsername(fullName, schoolName, takenIdentifiers, 'teacher');
+      }
+      if (actor.role !== 'owner' && isIdentifierRestricted(db, email)) {
+        res.status(403).json({
+          error: `${rowLabel} (${fullName}): Email "${email}" belongs to a removed and restricted account.`,
+        });
+        return;
+      }
+      if (takenIdentifiers.has(email)) {
+        if (autoGenerateCredentials) {
+          email = generateSchoolDomainUsername(fullName, schoolName, takenIdentifiers, 'teacher');
+        } else {
+          res.status(409).json({ error: `${rowLabel} (${fullName}): Email "${email}" is already in use.` });
+          return;
+        }
+      }
+      takenIdentifiers.add(email);
+
+      let plainPassword = row.password ? String(row.password).trim() : '';
+      if (!plainPassword) {
+        if (!autoGenerateCredentials) {
+          res.status(400).json({ error: `${rowLabel} (${fullName}): Password is required.` });
+          return;
+        }
+        plainPassword = generateSecureTempPassword(8);
+      } else if (plainPassword.length < 6) {
+        res.status(400).json({ error: `${rowLabel} (${fullName}): Password must be at least 6 characters.` });
+        return;
+      }
+
+      const rawSubjectTokens: string[] = Array.isArray(row.subjects)
+        ? row.subjects.map((s: unknown) => String(s || '').trim()).filter(Boolean)
+        : typeof row.subjects === 'string'
+          ? String(row.subjects).split(/[,;|]+/).map((s) => s.trim()).filter(Boolean)
+          : [];
+      const matchedSubjectIds: string[] = [];
+      for (const tok of rawSubjectTokens) {
+        const lowerTok = tok.toLowerCase();
+        const foundSub = db.subjects.find(
+          (s) => s.id === tok || s.name.toLowerCase() === lowerTok || s.name.toLowerCase().includes(lowerTok),
+        );
+        if (foundSub && !matchedSubjectIds.includes(foundSub.id)) {
+          matchedSubjectIds.push(foundSub.id);
+        }
+      }
+
+      let departmentId: string | null = row.department_id ? String(row.department_id).trim() || null : null;
+      if (!departmentId && row.department) {
+        const deptName = String(row.department).trim().toLowerCase();
+        const foundDept = db.departments.find(
+          (d) => d.name.toLowerCase().includes(deptName) && (!requestedSchoolId || isSameSchool(d.school_id, requestedSchoolId)),
+        );
+        departmentId = foundDept?.id || null;
+      }
+
+      let staffTitle = row.staff_title ? String(row.staff_title).trim() : 'Subject Teacher';
+      if (actor.role === 'teacher') {
+        if (isHoD) {
+          staffTitle = 'Subject Staff';
+          departmentId = headedDepts[0].id;
+        } else if (isHoS) {
+          staffTitle = 'Subject Staff';
+          departmentId = actor.department_id ?? null;
+        }
+      }
+
+      const { salt, hash } = hashPassword(plainPassword);
+      const teacherId = `usr-${crypto.randomUUID()}`;
+      const teacherUser: StoredUser = {
+        id: teacherId,
+        role: 'teacher',
+        full_name: fullName,
+        email,
+        password_salt: salt,
+        password_hash: hash,
+        school_id: requestedSchoolId,
+        school_name: schoolName,
+        teacher_id: null,
+        class_id: null,
+        department_id: departmentId,
+        staff_title: staffTitle,
+        subject_ids: matchedSubjectIds,
+        child_ids: [],
+        score: 0,
+        questions_solved: 0,
+        subscription_waived: true,
+        session_version: 1,
+        created_by: actor.id,
+        created_by_name: actor.full_name,
+        created_by_role: actor.role,
+        created_at: nowIso,
+      };
+      prepared.push(teacherUser);
+
+      if (departmentId) {
+        const dept = db.departments.find((d) => d.id === departmentId);
+        if (dept && !dept.staff_ids.includes(teacherId)) {
+          dept.staff_ids.push(teacherId);
+        }
+      }
+
+      const subjectsLabel =
+        matchedSubjectIds
+          .map((sid) => db.subjects.find((s) => s.id === sid)?.name || '')
+          .filter(Boolean)
+          .join(', ') ||
+        rawSubjectTokens.join(', ') ||
+        staffTitle;
+
+      generatedCredentials.push({
+        user_id: teacherId,
+        full_name: fullName,
+        email,
+        username: email,
+        password: plainPassword,
+        staff_title: staffTitle,
+        subjects_label: subjectsLabel,
+      });
+    }
+
+    db.users.push(...prepared);
+    recordOwnerAuditAlert(db, {
+      event_type: 'teacher_added',
+      actor_id: actor.id,
+      actor_name: actor.full_name,
+      actor_role: actor.role,
+      summary: `${actor.full_name} batch-imported ${prepared.length} teacher(s) to ${schoolName}`,
+      school_id: requestedSchoolId,
+      school_name: schoolName,
+      target_id: prepared[0]?.id || null,
+      target_name: prepared.map((t) => t.full_name).slice(0, 3).join(', '),
+    });
+    saveDb();
+    broadcastEvent('users:updated', { imported_teachers: prepared.length });
+    res.status(201).json({
+      created_count: prepared.length,
+      users: prepared.map((u) => toEnrichedPublicUser(u)),
+      generated_credentials: generatedCredentials,
+    });
   });
 
   app.post('/api/users/bulk-students', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -4638,104 +5377,8 @@ async function startServer(): Promise<void> {
       : null;
     const autoGenerateCredentials = Boolean(req.body?.auto_generate_credentials);
 
-    const ARABIC_TO_LATIN: Record<string, string> = {
-      ا: 'a',
-      أ: 'a',
-      إ: 'e',
-      آ: 'a',
-      ٱ: 'a',
-      ب: 'b',
-      ت: 't',
-      ث: 'th',
-      ج: 'g',
-      ح: 'h',
-      خ: 'kh',
-      د: 'd',
-      ذ: 'dh',
-      ر: 'r',
-      ز: 'z',
-      س: 's',
-      ش: 'sh',
-      ص: 's',
-      ض: 'd',
-      ط: 't',
-      ظ: 'z',
-      ع: 'a',
-      غ: 'gh',
-      ف: 'f',
-      ق: 'q',
-      ك: 'k',
-      ل: 'l',
-      م: 'm',
-      ن: 'n',
-      ه: 'h',
-      ة: 'a',
-      و: 'w',
-      ؤ: 'w',
-      ي: 'y',
-      ئ: 'y',
-      ى: 'a',
-    };
-
-    const generateUniqueStudentUsername = (
-      fullName: string,
-      existingSet: Set<string>,
-      fallbackIdx: number,
-    ): string => {
-      const stripped = fullName
-        .trim()
-        .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
-        .toLowerCase();
-      let transliterated = '';
-      for (const ch of stripped) {
-        if (ch in ARABIC_TO_LATIN) {
-          transliterated += ARABIC_TO_LATIN[ch];
-        } else {
-          transliterated += ch;
-        }
-      }
-      const slug = transliterated
-        .replace(/[^a-z0-9\s_.]/g, ' ')
-        .trim()
-        .replace(/\s+/g, '.')
-        .replace(/\.+/g, '.')
-        .replace(/^[_.]+|[_.]+$/g, '')
-        .slice(0, 20);
-      const base = slug.length >= 3 ? slug : `student.${fallbackIdx}`;
-      if (!existingSet.has(base)) return base;
-      for (let suffix = 2; suffix <= 99; suffix += 1) {
-        const candidate = `${base}.${suffix}`;
-        if (!existingSet.has(candidate)) return candidate;
-      }
-      let randomCandidate = `${base}.${crypto.randomInt(100, 1000)}`;
-      while (existingSet.has(randomCandidate)) {
-        randomCandidate = `${base}.${crypto.randomInt(1000, 10000)}`;
-      }
-      return randomCandidate;
-    };
-
-    const generateSecureStudentPassword = (length = 8): string => {
-      const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-      const lower = 'abcdefghjkmnpqrstuvwxyz';
-      const digits = '23456789';
-      const all = upper + lower + digits;
-      const chars: string[] = [
-        upper[crypto.randomInt(0, upper.length)],
-        lower[crypto.randomInt(0, lower.length)],
-        digits[crypto.randomInt(0, digits.length)],
-      ];
-      while (chars.length < length) {
-        chars.push(all[crypto.randomInt(0, all.length)]);
-      }
-      for (let i = chars.length - 1; i > 0; i -= 1) {
-        const j = crypto.randomInt(0, i + 1);
-        [chars[i], chars[j]] = [chars[j], chars[i]];
-      }
-      return chars.join('');
-    };
-
     const seenUsernames = new Set<string>(
-      db.users.filter((u) => u.username).map((u) => u.username!.toLowerCase()),
+      db.users.filter((u) => u.username || u.email).flatMap((u) => [u.username?.toLowerCase() || '', u.email?.toLowerCase() || '']).filter(Boolean),
     );
 
     const prepared: StoredUser[] = [];
@@ -4816,7 +5459,7 @@ async function startServer(): Promise<void> {
       const resolvedYg = explicitYg || defaultYearGroup || assignedCls?.year_group || assignedCls?.stage || null;
 
       const rawUsername = row.username !== undefined && row.username !== null ? String(row.username).trim() : '';
-      let cleanUsername = rawUsername ? rawUsername.toLowerCase().replace(/[^a-z0-9_.]/g, '') : '';
+      let cleanUsername = rawUsername ? sanitizeLoginHandle(rawUsername) : '';
       let effectivePassword = row.password !== undefined && row.password !== null ? String(row.password) : '';
       const rowAutoGenerate = autoGenerateCredentials || Boolean(row.auto_generate_credentials);
       let credentialsWereAutoGenerated = false;
@@ -4824,17 +5467,17 @@ async function startServer(): Promise<void> {
 
       if (rowAutoGenerate) {
         if (!cleanUsername || cleanUsername.length < 3) {
-          cleanUsername = generateUniqueStudentUsername(fullName, seenUsernames, idx + 1);
+          cleanUsername = generateSchoolDomainUsername(fullName, schoolName, seenUsernames, `student.${idx + 1}`);
           credentialsWereAutoGenerated = true;
           usernameWasAutoGenerated = true;
         }
         if (!effectivePassword) {
-          effectivePassword = generateSecureStudentPassword(8);
+          effectivePassword = generateSecureTempPassword(8);
           credentialsWereAutoGenerated = true;
         }
       } else {
         if (effectivePassword && (!rawUsername || (containsArabicText(rawUsername) && cleanUsername.length < 3))) {
-          cleanUsername = generateUniqueStudentUsername(fullName, seenUsernames, idx + 1);
+          cleanUsername = generateSchoolDomainUsername(fullName, schoolName, seenUsernames, `student.${idx + 1}`);
           credentialsWereAutoGenerated = true;
           usernameWasAutoGenerated = true;
         }
@@ -4862,9 +5505,15 @@ async function startServer(): Promise<void> {
           });
           return;
         }
+        if (actor.role !== 'owner' && isIdentifierRestricted(db, cleanUsername)) {
+          res.status(403).json({
+            error: `${rowLabel} (${fullName}): Username "${cleanUsername}" belongs to a removed and restricted account.`,
+          });
+          return;
+        }
         if (seenUsernames.has(cleanUsername)) {
           if (usernameWasAutoGenerated) {
-            cleanUsername = generateUniqueStudentUsername(cleanUsername, seenUsernames, idx + 1);
+            cleanUsername = generateSchoolDomainUsername(fullName, schoolName, seenUsernames, `student.${idx + 1}`);
           } else {
             res.status(409).json({
               error: `${rowLabel} (${fullName}): Username "${cleanUsername}" is already taken or duplicated in the sheet.`,
@@ -4911,6 +5560,10 @@ async function startServer(): Promise<void> {
         questions_solved: 0,
         trial_ends_at: null,
         subscription_waived: false,
+        session_version: 1,
+        created_by: actor.id,
+        created_by_name: actor.full_name,
+        created_by_role: actor.role,
         created_at: nowIso,
       });
 
@@ -4953,11 +5606,17 @@ async function startServer(): Promise<void> {
     }
 
     const rawUsername = String(req.body?.username || '').trim();
-    const username = rawUsername.toLowerCase().replace(/[^a-z0-9_.]/g, '');
+    const username = sanitizeLoginHandle(rawUsername);
     const password = req.body?.password !== undefined && req.body?.password !== null ? String(req.body.password) : '';
 
     if (!username || username.length < 3) {
-      res.status(400).json({ error: 'Student username must be at least 3 characters (letters, numbers, . or _).' });
+      res.status(400).json({ error: 'Student username must be at least 3 characters (letters, numbers, ., _, -, @).' });
+      return;
+    }
+    if (actor.role !== 'owner' && isIdentifierRestricted(db, username)) {
+      res.status(403).json({
+        error: 'This username belongs to a removed and restricted account until the Platform Owner re-establishes it.',
+      });
       return;
     }
     if (db.users.some((u) => u.id !== target.id && u.username?.toLowerCase() === username)) {
@@ -5009,28 +5668,8 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const generateCardPassword = (length = 8): string => {
-      const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-      const lower = 'abcdefghjkmnpqrstuvwxyz';
-      const digits = '23456789';
-      const all = upper + lower + digits;
-      const chars: string[] = [
-        upper[crypto.randomInt(0, upper.length)],
-        lower[crypto.randomInt(0, lower.length)],
-        digits[crypto.randomInt(0, digits.length)],
-      ];
-      while (chars.length < length) {
-        chars.push(all[crypto.randomInt(0, all.length)]);
-      }
-      for (let i = chars.length - 1; i > 0; i -= 1) {
-        const j = crypto.randomInt(0, i + 1);
-        [chars[i], chars[j]] = [chars[j], chars[i]];
-      }
-      return chars.join('');
-    };
-
     const seenUsernames = new Set<string>(
-      db.users.filter((u) => u.username).map((u) => u.username!.toLowerCase()),
+      db.users.filter((u) => u.username || u.email).flatMap((u) => [u.username?.toLowerCase() || '', u.email?.toLowerCase() || '']).filter(Boolean),
     );
 
     const credentials: Array<{ user_id: string; username: string; password: string }> = [];
@@ -5043,23 +5682,16 @@ async function startServer(): Promise<void> {
       }
 
       if (!target.username || target.username.trim().length < 3) {
-        const base = target.full_name
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9\s.]/g, '')
-          .replace(/\s+/g, '.')
-          .replace(/\.+/g, '.')
-          .replace(/^[_.]+|[_.]+$/g, '')
-          .slice(0, 18);
-        let candidate = base.length >= 3 ? base : `student.${idx + 1}`;
-        while (seenUsernames.has(candidate)) {
-          candidate = `${base.length >= 3 ? base : 'student'}.${crypto.randomInt(100, 1000)}`;
-        }
-        seenUsernames.add(candidate);
-        target.username = candidate;
+        const sch = db.schools.find((s) => s.id === target.school_id);
+        target.username = generateSchoolDomainUsername(
+          target.full_name,
+          sch?.name || target.school_name || actor.school_name || 'Campfire',
+          seenUsernames,
+          `student.${idx + 1}`,
+        );
       }
 
-      const plainPassword = generateCardPassword(8);
+      const plainPassword = generateSecureTempPassword(8);
       const { salt, hash } = hashPassword(plainPassword);
       target.password_salt = salt;
       target.password_hash = hash;
@@ -5067,6 +5699,78 @@ async function startServer(): Promise<void> {
         user_id: target.id,
         username: target.username,
         password: plainPassword,
+      });
+    }
+
+    saveDb();
+    res.json({ credentials });
+  });
+
+  app.post('/api/users/bulk-reset-teacher-passwords', requireAuth, requireRole('owner', 'admin'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const rawIds: unknown[] = Array.isArray(req.body?.teacher_ids) ? req.body.teacher_ids : [];
+    const teacherIds = Array.from(
+      new Set(rawIds.map((id) => String(id || '').trim()).filter(Boolean)),
+    ).slice(0, 200);
+    if (teacherIds.length === 0) {
+      res.status(400).json({ error: 'Select at least one teacher.' });
+      return;
+    }
+
+    const seenIdentifiers = new Set<string>(
+      db.users.filter((u) => u.email || u.username).flatMap((u) => [u.email?.toLowerCase() || '', u.username?.toLowerCase() || '']).filter(Boolean),
+    );
+
+    const credentials: Array<{
+      user_id: string;
+      full_name: string;
+      email: string;
+      username: string;
+      password: string;
+      staff_title: string;
+      subjects_label: string;
+    }> = [];
+
+    for (let idx = 0; idx < teacherIds.length; idx += 1) {
+      const tid = teacherIds[idx];
+      const target = db.users.find((u) => u.id === tid && (u.role === 'teacher' || u.role === 'admin'));
+      if (!target || (actor.role !== 'owner' && !isSameSchool(actor.school_id, target.school_id))) {
+        res.status(403).json({ error: 'One or more selected teachers are not accessible.' });
+        return;
+      }
+
+      if (!target.email || !target.email.includes('@')) {
+        const sch = db.schools.find((s) => s.id === target.school_id);
+        target.email = generateSchoolDomainUsername(
+          target.full_name,
+          sch?.name || target.school_name || actor.school_name || 'Campfire',
+          seenIdentifiers,
+          `teacher.${idx + 1}`,
+        );
+      }
+
+      const plainPassword = generateSecureTempPassword(8);
+      const { salt, hash } = hashPassword(plainPassword);
+      target.password_salt = salt;
+      target.password_hash = hash;
+
+      const subjectsLabel =
+        (target.subject_ids || [])
+          .map((sid) => db.subjects.find((s) => s.id === sid)?.name || '')
+          .filter(Boolean)
+          .join(', ') ||
+        target.staff_title ||
+        'Teacher';
+
+      credentials.push({
+        user_id: target.id,
+        full_name: target.full_name,
+        email: target.email,
+        username: target.email,
+        password: plainPassword,
+        staff_title: target.staff_title || (target.role === 'admin' ? 'School Admin' : 'Teacher'),
+        subjects_label: subjectsLabel,
       });
     }
 
@@ -5604,6 +6308,50 @@ async function startServer(): Promise<void> {
         return;
       }
     }
+    // Erase active credentials completely, revoke active sessions, wipe push subscriptions, and restrict future access until Owner re-establishes
+    const nowIso = new Date().toISOString();
+    const blockedHmacs = [target.email, target.username]
+      .map((val) => (val ? val.trim().toLowerCase() : ''))
+      .filter(Boolean)
+      .map((val) => hashIdentifierForRestriction(val));
+
+    target.session_version = (target.session_version ?? 1) + 1;
+    target.password_hash = '';
+    target.password_salt = '';
+    target.username = undefined;
+    target.email = undefined;
+
+    if (!Array.isArray(db.restricted_accounts)) {
+      db.restricted_accounts = [];
+    }
+    const restrictionRecord: RestrictedAccountRecord = {
+      id: `rst-${crypto.randomUUID()}`,
+      original_user_id: target.id,
+      role: target.role,
+      full_name: target.full_name,
+      school_id: target.school_id ?? null,
+      school_name: target.school_name,
+      class_id: target.class_id ?? null,
+      year_group: target.year_group ?? null,
+      department_id: target.department_id ?? null,
+      staff_title: target.staff_title,
+      subject_ids: target.subject_ids,
+      child_ids: target.child_ids,
+      former_identifier_hint: maskIdentifierHint(
+        blockedHmacs.length > 0 ? req.body?.hint || `${target.full_name} (${target.role})` : target.full_name,
+      ),
+      blocked_identifiers_hmac: Array.from(new Set(blockedHmacs)),
+      status: 'restricted',
+      removed_by: actor.id,
+      removed_by_name: actor.full_name,
+      removed_by_role: actor.role,
+      removed_at: nowIso,
+    };
+    db.restricted_accounts.unshift(restrictionRecord);
+
+    if (Array.isArray(db.push_subscriptions)) {
+      db.push_subscriptions = db.push_subscriptions.filter((s) => s.user_id !== target.id);
+    }
     db.users = db.users.filter((u) => u.id !== target.id);
     for (const d of db.departments) {
       if (d.head_user_id === target.id) d.head_user_id = null;
@@ -5615,8 +6363,211 @@ async function startServer(): Promise<void> {
     for (const sc of db.schedule) {
       if (sc.teacher_id === target.id) sc.teacher_id = null;
     }
+    recordOwnerAuditAlert(db, {
+      event_type: 'user_removed',
+      actor_id: actor.id,
+      actor_name: actor.full_name,
+      actor_role: actor.role,
+      summary: `${actor.full_name} removed ${target.full_name} (${target.role}) and erased & restricted their credentials`,
+      school_id: target.school_id ?? null,
+      school_name: target.school_name ?? null,
+      target_id: target.id,
+      target_name: target.full_name,
+    });
+    saveDb();
+    broadcastEvent('users:updated', { removed_user_id: target.id });
+    res.json({ ok: true, restricted_id: restrictionRecord.id });
+  });
+
+  app.get('/api/owner/restricted-users', requireAuth, requireRole('owner'), (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const list = (db.restricted_accounts || []).map(({ blocked_identifiers_hmac: _h, ...rest }) => rest);
+    res.json({ restricted_accounts: list });
+  });
+
+  app.post('/api/owner/restricted-users/:id/reestablish', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const record = (db.restricted_accounts || []).find((r) => r.id === req.params.id);
+    if (!record) {
+      res.status(404).json({ error: 'Restricted account record not found.' });
+      return;
+    }
+    if (record.status === 'reestablished') {
+      res.status(400).json({ error: 'Credentials have already been re-established for this user.' });
+      return;
+    }
+
+    const identifier = sanitizeLoginHandle(String(req.body?.identifier || req.body?.email || req.body?.username || ''));
+    const password = String(req.body?.password || '');
+    const role = (req.body?.role ? String(req.body.role) : record.role) as UserRole;
+    if (role === 'owner') {
+      res.status(403).json({ error: 'Cannot re-establish as Platform Owner.' });
+      return;
+    }
+    if (!identifier || identifier.length < 3 || (role !== 'student' && !identifier.includes('@'))) {
+      res.status(400).json({
+        error: role === 'student' ? 'Enter a valid student username.' : 'Enter a valid email address.',
+      });
+      return;
+    }
+    if (password.length < 6) {
+      res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      return;
+    }
+    if (
+      db.users.some(
+        (u) =>
+          (role === 'student' && u.username?.toLowerCase() === identifier) ||
+          (role !== 'student' && u.email?.toLowerCase() === identifier),
+      )
+    ) {
+      res.status(409).json({ error: `Identifier "${identifier}" is already in use by an active user.` });
+      return;
+    }
+
+    const schoolId = req.body?.school_id !== undefined ? String(req.body.school_id || '').trim() || null : record.school_id ?? null;
+    const sch = schoolId ? db.schools.find((s) => s.id === schoolId) : null;
+    const { salt, hash } = hashPassword(password);
+    const nowIso = new Date().toISOString();
+    const restoredUser: StoredUser = {
+      id: `usr-${crypto.randomUUID()}`,
+      role,
+      full_name: String(req.body?.full_name || record.full_name).trim() || record.full_name,
+      email: role !== 'student' ? identifier : undefined,
+      username: role === 'student' ? identifier : undefined,
+      password_salt: salt,
+      password_hash: hash,
+      school_id: schoolId,
+      school_name: sch?.name || record.school_name || '',
+      class_id: record.class_id ?? null,
+      year_group: record.year_group ?? null,
+      department_id: record.department_id ?? null,
+      staff_title: record.staff_title,
+      subject_ids: record.subject_ids ?? [],
+      child_ids: record.child_ids ?? [],
+      score: 0,
+      questions_solved: 0,
+      subscription_waived: role === 'admin' || role === 'teacher',
+      session_version: 1,
+      created_by: actor.id,
+      created_by_name: actor.full_name,
+      created_by_role: actor.role,
+      created_at: nowIso,
+    };
+
+    db.users.push(restoredUser);
+    record.status = 'reestablished';
+    record.blocked_identifiers_hmac = [];
+    record.reestablished_by = actor.id;
+    record.reestablished_by_name = actor.full_name;
+    record.reestablished_at = nowIso;
+    record.restored_user_id = restoredUser.id;
+
+    recordOwnerAuditAlert(db, {
+      event_type: 'user_reestablished',
+      actor_id: actor.id,
+      actor_name: actor.full_name,
+      actor_role: actor.role,
+      summary: `Owner ${actor.full_name} re-established credentials for ${restoredUser.full_name} (${identifier})`,
+      school_id: schoolId,
+      school_name: sch?.name || record.school_name || null,
+      target_id: restoredUser.id,
+      target_name: restoredUser.full_name,
+    });
+    saveDb();
+    broadcastEvent('users:updated', { restored_user_id: restoredUser.id });
+    res.json({
+      user: toEnrichedPublicUser(restoredUser),
+      restricted_account: (({ blocked_identifiers_hmac: _h, ...rest }) => rest)(record),
+    });
+  });
+
+  app.delete('/api/owner/restricted-users/:id', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const before = (db.restricted_accounts || []).length;
+    db.restricted_accounts = (db.restricted_accounts || []).filter((r) => r.id !== req.params.id);
+    if (db.restricted_accounts.length === before) {
+      res.status(404).json({ error: 'Record not found.' });
+      return;
+    }
     saveDb();
     res.json({ ok: true });
+  });
+
+  // --- DEVICE WEB PUSH NOTIFICATIONS ---
+  app.get('/api/notifications/push/vapid-public-key', requireAuth, (_req: AuthedRequest, res: Response) => {
+    const keys = getOrCreateVapidKeys();
+    res.json({ publicKey: keys.publicKey });
+  });
+
+  app.post('/api/notifications/push/subscribe', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.realAuthUser || req.authUser!;
+    const sub = req.body?.subscription || req.body;
+    const endpoint = String(sub?.endpoint || '').trim();
+    const p256dh = String(sub?.keys?.p256dh || '').trim();
+    const auth = String(sub?.keys?.auth || '').trim();
+
+    if (!endpoint.startsWith('https://') || !p256dh || !auth) {
+      res.status(400).json({ error: 'Valid HTTPS push subscription keys are required.' });
+      return;
+    }
+
+    if (!Array.isArray(db.push_subscriptions)) {
+      db.push_subscriptions = [];
+    }
+    const nowIso = new Date().toISOString();
+    const existing = db.push_subscriptions.find((s) => s.endpoint === endpoint);
+    if (existing) {
+      existing.user_id = actor.id;
+      existing.p256dh = p256dh;
+      existing.auth = auth;
+      existing.user_agent = String(req.headers['user-agent'] || '').slice(0, 180);
+      existing.updated_at = nowIso;
+    } else {
+      db.push_subscriptions.push({
+        id: `push-${crypto.randomUUID()}`,
+        user_id: actor.id,
+        endpoint,
+        p256dh,
+        auth,
+        user_agent: String(req.headers['user-agent'] || '').slice(0, 180),
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+    }
+    saveDb();
+    res.json({ ok: true, subscribed_devices: db.push_subscriptions.filter((s) => s.user_id === actor.id).length });
+  });
+
+  app.delete('/api/notifications/push/unsubscribe', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.realAuthUser || req.authUser!;
+    const endpoint = req.body?.endpoint ? String(req.body.endpoint).trim() : '';
+    if (!Array.isArray(db.push_subscriptions)) {
+      res.json({ ok: true });
+      return;
+    }
+    db.push_subscriptions = endpoint
+      ? db.push_subscriptions.filter((s) => !(s.user_id === actor.id && s.endpoint === endpoint))
+      : db.push_subscriptions.filter((s) => s.user_id !== actor.id);
+    saveDb();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/notifications/push/test', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const actor = req.realAuthUser || req.authUser!;
+    const isAr = req.body?.language === 'ar';
+    const outcome = await sendDevicePushToUsers([actor.id], {
+      title: isAr ? 'اختبار إشعارات كامب فاير' : 'Campfire Device Notification',
+      body: isAr
+        ? `مرحباً ${actor.full_name}! إشعارات الجهاز تعمل بنجاح.`
+        : `Hello ${actor.full_name}! Device push notifications are active.`,
+      tag: 'campfire-test-push',
+      dir: isAr ? 'rtl' : 'ltr',
+    });
+    res.json(outcome);
   });
 
   // --- DEPARTMENTS (HEAD OF DEPARTMENT & STAFF) ---
@@ -7740,19 +8691,27 @@ async function startServer(): Promise<void> {
       const student = db.users.find((u) => u.id === rec.student_id);
       if (!student) continue;
       const parents = findParentsForStudent(student.id);
-      if (parents.length === 0) continue;
       const sch = db.schools.find((s) => s.id === (rec.school_id ?? student.school_id));
       const noteLine = rec.note ? (isArAtt ? ` — ملاحظة: ${rec.note}` : ` — Note: ${rec.note}`) : '';
+      const attTitle = isArAtt ? 'تحديث الحضور والغياب' : 'Attendance Update';
+      const attBody = isArAtt
+        ? `الطالب/ة ${student.full_name} (${rec.class_name}) بتاريخ ${rec.date}: الحالة "${statusLabelsAr[rec.status]}"${noteLine}.`
+        : `${student.full_name} (${rec.class_name}) on ${rec.date}: Marked "${statusLabelsEn[rec.status]}"${noteLine}.`;
+      void sendDevicePushToUsers([student.id, ...parents.map((p) => p.id)], {
+        title: attTitle,
+        body: attBody,
+        tag: `att-${student.id}-${rec.date}`,
+        dir: isArAtt ? 'rtl' : 'ltr',
+      });
+      if (parents.length === 0) continue;
       triggerParentWhatsAppNotifications({
         parents,
         student,
         schoolId: rec.school_id ?? student.school_id ?? null,
         schoolName: sch?.name || student.school_name || 'Campfire',
         category: 'attendance',
-        title: isArAtt ? 'تحديث الحضور والغياب' : 'Attendance Update',
-        message: isArAtt
-          ? `الطالب/ة ${student.full_name} (${rec.class_name}) بتاريخ ${rec.date}: الحالة "${statusLabelsAr[rec.status]}"${noteLine}.`
-          : `${student.full_name} (${rec.class_name}) on ${rec.date}: Marked "${statusLabelsEn[rec.status]}"${noteLine}.`,
+        title: attTitle,
+        message: attBody,
         onEvent: broadcastEvent,
       });
     }
@@ -7881,8 +8840,11 @@ async function startServer(): Promise<void> {
       req.body?.language === 'ar' ||
       containsArabicText(title) ||
       containsArabicText(matSub?.name);
+    const matPushTargets = new Set<string>();
     for (const st of eligibleStudents) {
+      matPushTargets.add(st.id);
       const parents = findParentsForStudent(st.id);
+      parents.forEach((p) => matPushTargets.add(p.id));
       if (parents.length === 0) continue;
       triggerParentWhatsAppNotifications({
         parents,
@@ -7895,6 +8857,16 @@ async function startServer(): Promise<void> {
           ? `تمت إضافة "${title}"${matSub ? ` في مادة ${matSub.name}` : ''} للطالب/ة ${st.full_name} بواسطة ${actor.full_name}.`
           : `New ${type.toUpperCase()} material "${title}"${matSub ? ` (${matSub.name})` : ''} was posted for ${st.full_name} by ${actor.full_name}.`,
         onEvent: broadcastEvent,
+      });
+    }
+    if (matPushTargets.size > 0) {
+      void sendDevicePushToUsers(Array.from(matPushTargets), {
+        title: isArMat ? 'محتوى تعليمي جديد' : 'New Course Material',
+        body: isArMat
+          ? `تمت إضافة "${title}"${matSub ? ` (${matSub.name})` : ''} بواسطة ${actor.full_name}.`
+          : `"${title}"${matSub ? ` (${matSub.name})` : ''} posted by ${actor.full_name}.`,
+        tag: `mat-${material.id}`,
+        dir: isArMat ? 'rtl' : 'ltr',
       });
     }
 
@@ -8037,8 +9009,11 @@ async function startServer(): Promise<void> {
       if (lesson.class_id && st.class_id !== lesson.class_id) return false;
       return true;
     });
+    const lesPushTargets = new Set<string>();
     for (const st of eligibleStudents) {
+      lesPushTargets.add(st.id);
       const parents = findParentsForStudent(st.id);
+      parents.forEach((p) => lesPushTargets.add(p.id));
       if (parents.length === 0) continue;
       triggerParentWhatsAppNotifications({
         parents,
@@ -8051,6 +9026,16 @@ async function startServer(): Promise<void> {
           ? `تمت جدولة حصة "${title}"${lesSub ? ` (${lesSub.name})` : ''} للطالب/ة ${st.full_name} بتاريخ ${lesson.scheduled_at.replace('T', ' ').slice(0, 16)}.`
           : `Live lesson "${title}"${lesSub ? ` (${lesSub.name})` : ''} scheduled for ${st.full_name} at ${lesson.scheduled_at.replace('T', ' ').slice(0, 16)}.`,
         onEvent: broadcastEvent,
+      });
+    }
+    if (lesPushTargets.size > 0) {
+      void sendDevicePushToUsers(Array.from(lesPushTargets), {
+        title: isArLes ? 'حصة مباشرة جديدة' : 'New Virtual Lesson Scheduled',
+        body: isArLes
+          ? `حصة "${title}"${lesSub ? ` (${lesSub.name})` : ''} بتاريخ ${lesson.scheduled_at.replace('T', ' ').slice(0, 16)}.`
+          : `Live lesson "${title}"${lesSub ? ` (${lesSub.name})` : ''} at ${lesson.scheduled_at.replace('T', ' ').slice(0, 16)}.`,
+        tag: `les-${lesson.id}`,
+        dir: isArLes ? 'rtl' : 'ltr',
       });
     }
 
@@ -8979,23 +9964,34 @@ async function startServer(): Promise<void> {
         (u) => u.role === 'owner' || u.role === 'admin' || (u.role === 'teacher' && isSameSchool(u.school_id, actor.school_id)),
       );
       const parents = findParentsForStudent(actor.id);
+      const pct = quiz.max_mark > 0 ? Math.round((totalScore / quiz.max_mark) * 100) : 0;
+      const isArQuiz =
+        req.body?.language === 'ar' ||
+        containsArabicText(quiz.title) ||
+        containsArabicText(quizSubject?.name);
+      const qTitle = isArQuiz ? 'نتيجة اختبار جديدة' : 'Quiz Score Update';
+      const qBody = isArQuiz
+        ? `أنهى الطالب/ة ${actor.full_name} اختبار "${quiz.title}"${quizSubject ? ` (${quizSubject.name})` : ''} وحصل على ${totalScore} / ${quiz.max_mark} (${pct}%).`
+        : `${actor.full_name} completed "${quiz.title}"${quizSubject ? ` (${quizSubject.name})` : ''} and scored ${totalScore}/${quiz.max_mark} (${pct}%).`;
+      const pushTargets = [...parents.map((p) => p.id), ...(quiz.teacher_id && quiz.teacher_id !== actor.id ? [quiz.teacher_id] : [])];
+      if (pushTargets.length > 0) {
+        void sendDevicePushToUsers(pushTargets, {
+          title: qTitle,
+          body: qBody,
+          tag: `quiz-sub-${quiz.id}-${actor.id}`,
+          dir: isArQuiz ? 'rtl' : 'ltr',
+        });
+      }
       if (parents.length > 0) {
         const sch = db.schools.find((s) => s.id === (quiz.school_id ?? actor.school_id));
-        const pct = quiz.max_mark > 0 ? Math.round((totalScore / quiz.max_mark) * 100) : 0;
-        const isArQuiz =
-          req.body?.language === 'ar' ||
-          containsArabicText(quiz.title) ||
-          containsArabicText(quizSubject?.name);
         triggerParentWhatsAppNotifications({
           parents,
           student: actor,
           schoolId: actor.school_id ?? quiz.school_id ?? null,
           schoolName: sch?.name || actor.school_name || 'Campfire',
           category: 'marks',
-          title: isArQuiz ? 'نتيجة اختبار جديدة' : 'Quiz Score Update',
-          message: isArQuiz
-            ? `أنهى الطالب/ة ${actor.full_name} اختبار "${quiz.title}"${quizSubject ? ` (${quizSubject.name})` : ''} وحصل على ${totalScore} / ${quiz.max_mark} (${pct}%).`
-            : `${actor.full_name} completed "${quiz.title}"${quizSubject ? ` (${quizSubject.name})` : ''} and scored ${totalScore}/${quiz.max_mark} (${pct}%).`,
+          title: qTitle,
+          message: qBody,
           onEvent: broadcastEvent,
         });
       }
@@ -9174,19 +10170,27 @@ async function startServer(): Promise<void> {
       const rawMark = item.mark === '' || item.mark === null || item.mark === undefined ? null : Number(item.mark);
       if (rawMark === null || Number.isNaN(rawMark) || rawMark < 0 || rawMark > quiz.max_mark) continue;
       const parents = findParentsForStudent(st.id);
-      if (parents.length === 0) continue;
       const pct = quiz.max_mark > 0 ? Math.round((rawMark / quiz.max_mark) * 100) : 0;
       const cleanNote = item.note ? String(item.note).trim() : '';
+      const markTitle = isArMark ? 'تحديث درجة اختبار' : 'Quiz Mark Published';
+      const markBody = isArMark
+        ? `درجة الطالب/ة ${st.full_name} في "${quiz.title}"${quizSub ? ` (${quizSub.name})` : ''}: ${rawMark} / ${quiz.max_mark} (${pct}%)${cleanNote ? ` — ملاحظة: ${cleanNote}` : ''}.`
+        : `${st.full_name} scored ${rawMark}/${quiz.max_mark} (${pct}%) on "${quiz.title}"${quizSub ? ` (${quizSub.name})` : ''}${cleanNote ? ` — Note: ${cleanNote}` : ''}.`;
+      void sendDevicePushToUsers([st.id, ...parents.map((p) => p.id)], {
+        title: markTitle,
+        body: markBody,
+        tag: `quiz-mark-${quiz.id}-${st.id}`,
+        dir: isArMark ? 'rtl' : 'ltr',
+      });
+      if (parents.length === 0) continue;
       triggerParentWhatsAppNotifications({
         parents,
         student: st,
         schoolId: st.school_id ?? getQuizSchoolId(quiz) ?? null,
         schoolName: quizSchool?.name || st.school_name || 'Campfire',
         category: 'marks',
-        title: isArMark ? 'تحديث درجة اختبار' : 'Quiz Mark Published',
-        message: isArMark
-          ? `درجة الطالب/ة ${st.full_name} في "${quiz.title}"${quizSub ? ` (${quizSub.name})` : ''}: ${rawMark} / ${quiz.max_mark} (${pct}%)${cleanNote ? ` — ملاحظة: ${cleanNote}` : ''}.`
-          : `${st.full_name} scored ${rawMark}/${quiz.max_mark} (${pct}%) on "${quiz.title}"${quizSub ? ` (${quizSub.name})` : ''}${cleanNote ? ` — Note: ${cleanNote}` : ''}.`,
+        title: markTitle,
+        message: markBody,
         onEvent: broadcastEvent,
       });
     }
@@ -10324,6 +11328,8 @@ async function startServer(): Promise<void> {
 
     const isArMsg = req.body?.language === 'ar' || containsArabicText(body);
     const msgPreview = body ? body.slice(0, 260) : (isArMsg ? 'مرفق جديد' : 'New attachment');
+    const directPushTitle = isArMsg ? `رسالة من ${actor.full_name}` : `Message from ${actor.full_name}`;
+    const directPushRecipients = [recipientId];
     if (recipient.role === 'parent') {
       const sch = db.schools.find((s) => s.id === (recipient.school_id ?? actor.school_id));
       triggerParentWhatsAppNotifications({
@@ -10331,12 +11337,13 @@ async function startServer(): Promise<void> {
         schoolId: recipient.school_id ?? actor.school_id ?? null,
         schoolName: sch?.name || recipient.school_name || 'Campfire',
         category: 'messages',
-        title: isArMsg ? `رسالة من ${actor.full_name}` : `Message from ${actor.full_name}`,
+        title: directPushTitle,
         message: msgPreview,
         onEvent: broadcastEvent,
       });
     } else if (recipient.role === 'student' && actor.role !== 'student') {
       const parents = findParentsForStudent(recipient.id);
+      parents.forEach((p) => directPushRecipients.push(p.id));
       if (parents.length > 0) {
         const sch = db.schools.find((s) => s.id === (recipient.school_id ?? actor.school_id));
         triggerParentWhatsAppNotifications({
@@ -10355,6 +11362,12 @@ async function startServer(): Promise<void> {
         });
       }
     }
+    void sendDevicePushToUsers(directPushRecipients, {
+      title: directPushTitle,
+      body: msgPreview,
+      tag: `msg-${actor.id}-${recipientId}`,
+      dir: isArMsg ? 'rtl' : 'ltr',
+    });
 
     res.json({ message: enriched });
   });
@@ -10474,6 +11487,7 @@ async function startServer(): Promise<void> {
 
     const isArBcast = req.body?.language === 'ar' || containsArabicText(body);
     const bcastPreview = body ? body.slice(0, 260) : (isArBcast ? 'إعلان بمرفق جديد' : 'New announcement attachment');
+    const bcastPushTargets = new Set<string>(Array.from(recipientSet));
     for (const rec of recipients) {
       if (rec.id === actor.id) continue;
       if (rec.role === 'parent') {
@@ -10489,6 +11503,7 @@ async function startServer(): Promise<void> {
         });
       } else if (rec.role === 'student') {
         const parents = findParentsForStudent(rec.id);
+        parents.forEach((p) => bcastPushTargets.add(p.id));
         if (parents.length > 0) {
           const sch = db.schools.find((s) => s.id === (rec.school_id ?? actor.school_id));
           triggerParentWhatsAppNotifications({
@@ -10505,6 +11520,14 @@ async function startServer(): Promise<void> {
           });
         }
       }
+    }
+    if (bcastPushTargets.size > 0) {
+      void sendDevicePushToUsers(Array.from(bcastPushTargets), {
+        title: `${broadcastLabel} — ${actor.full_name}`,
+        body: bcastPreview,
+        tag: `bcast-${actor.id}-${Date.now()}`,
+        dir: isArBcast ? 'rtl' : 'ltr',
+      });
     }
 
     res.json({ sent_count: createdMessages.length, broadcast_label: broadcastLabel });
@@ -11341,18 +12364,26 @@ async function startServer(): Promise<void> {
           created += 1;
 
           const parents = findParentsForStudent(st.id);
+          const isArCert = req.body?.language === 'ar' || containsArabicText(st.full_name);
+          const certTitle = isArCert ? 'شهادة تفوق أسبوعية جديدة' : 'New Weekly Certificate Awarded';
+          const certBody = isArCert
+            ? `مبارك! حصل الطالب/ة ${st.full_name} على شهادة التفوق الأسبوعية بالمركز #${rank} (${bucket.ygName}) بمجموع ${st.score || 0} نقطة.`
+            : `Congratulations! ${st.full_name} earned a Weekly Achievement Certificate (Rank #${rank} in ${bucket.ygName}, ${st.score || 0} pts).`;
+          void sendDevicePushToUsers([st.id, ...parents.map((p) => p.id)], {
+            title: certTitle,
+            body: certBody,
+            tag: `cert-weekly-${st.id}-${weekStart}`,
+            dir: isArCert ? 'rtl' : 'ltr',
+          });
           if (parents.length > 0) {
-            const isArCert = req.body?.language === 'ar' || containsArabicText(st.full_name);
             triggerParentWhatsAppNotifications({
               parents,
               student: st,
               schoolId: st.school_id ?? bucket.schoolId ?? null,
               schoolName: sch?.name || st.school_name || 'Campfire',
               category: 'certificates',
-              title: isArCert ? 'شهادة تفوق أسبوعية جديدة' : 'New Weekly Certificate Awarded',
-              message: isArCert
-                ? `مبارك! حصل الطالب/ة ${st.full_name} على شهادة التفوق الأسبوعية بالمركز #${rank} (${bucket.ygName}) بمجموع ${st.score || 0} نقطة.`
-                : `Congratulations! ${st.full_name} earned a Weekly Achievement Certificate (Rank #${rank} in ${bucket.ygName}, ${st.score || 0} pts).`,
+              title: certTitle,
+              message: certBody,
               onEvent: broadcastEvent,
             });
           }
@@ -11434,22 +12465,30 @@ async function startServer(): Promise<void> {
       createdCerts.push(enrichCertificateRecord(cert, db));
 
       const parents = findParentsForStudent(student.id);
+      const isArCert =
+        req.body?.language === 'ar' ||
+        containsArabicText(title) ||
+        containsArabicText(reason) ||
+        containsArabicText(student.full_name);
+      const certTitle = isArCert ? 'شهادة تقدير جديدة' : 'New Achievement Certificate';
+      const certBody = isArCert
+        ? `حصل الطالب/ة ${student.full_name} على "${title}" (المركز #${assignedRank}) من ${actor.full_name}.`
+        : `${student.full_name} was awarded "${title}" (Rank #${assignedRank}) by ${actor.full_name}.`;
+      void sendDevicePushToUsers([student.id, ...parents.map((p) => p.id)], {
+        title: certTitle,
+        body: certBody,
+        tag: `cert-issue-${cert.id}`,
+        dir: isArCert ? 'rtl' : 'ltr',
+      });
       if (parents.length > 0) {
-        const isArCert =
-          req.body?.language === 'ar' ||
-          containsArabicText(title) ||
-          containsArabicText(reason) ||
-          containsArabicText(student.full_name);
         triggerParentWhatsAppNotifications({
           parents,
           student,
           schoolId: student.school_id ?? actor.school_id ?? null,
           schoolName: studentSchool?.name || student.school_name || 'Campfire',
           category: 'certificates',
-          title: isArCert ? 'شهادة تقدير جديدة' : 'New Achievement Certificate',
-          message: isArCert
-            ? `حصل الطالب/ة ${student.full_name} على "${title}" (المركز #${assignedRank}) من ${actor.full_name}.`
-            : `${student.full_name} was awarded "${title}" (Rank #${assignedRank}) by ${actor.full_name}.`,
+          title: certTitle,
+          message: certBody,
           onEvent: broadcastEvent,
         });
       }
@@ -11932,6 +12971,13 @@ async function startServer(): Promise<void> {
           u.role === 'owner' ||
           (u.role === 'admin' && (!u.school_id || u.school_id === targetUser.school_id)),
       );
+      if (task.assigned_to !== actor.id) {
+        void sendDevicePushToUsers([task.assigned_to], {
+          title: `New Task Assigned: ${task.title}`,
+          body: `From ${actor.full_name} · Due ${task.due_date} (${task.urgency.toUpperCase()})`,
+          tag: `task-${task.id}`,
+        });
+      }
 
       res.status(201).json({ task });
     },
@@ -12020,6 +13066,19 @@ async function startServer(): Promise<void> {
           u.role === 'owner' ||
           (u.role === 'admin' && isSameSchool(u.school_id, assigneeUser?.school_id)),
       );
+      const taskPushTarget =
+        isAssignee && !isManager
+          ? task.created_by
+          : task.assigned_to !== actor.id
+            ? task.assigned_to
+            : null;
+      if (taskPushTarget) {
+        void sendDevicePushToUsers([taskPushTarget], {
+          title: `Task Updated: ${task.title}`,
+          body: `${actor.full_name} updated status to ${task.status.replace('_', ' ')}`,
+          tag: `task-upd-${task.id}`,
+        });
+      }
 
       res.json({ task });
     },
@@ -12648,8 +13707,11 @@ async function startServer(): Promise<void> {
     const matchingStudents = db.users.filter(
       (u) => u.role === 'student' && canActorAccessHomework(u, hw),
     );
+    const hwPushTargets = new Set<string>();
     for (const st of matchingStudents) {
+      hwPushTargets.add(st.id);
       const parents = findParentsForStudent(st.id);
+      parents.forEach((p) => hwPushTargets.add(p.id));
       if (parents.length === 0) continue;
       triggerParentWhatsAppNotifications({
         parents,
@@ -12662,6 +13724,16 @@ async function startServer(): Promise<void> {
           ? `تم إسناد واجب "${hw.title}"${hwSubName ? ` (${hwSubName})` : ''}${hw.assigned_pages ? ` — الصفحات: ${hw.assigned_pages}` : ''} للطالب/ة ${st.full_name}. موعد التسليم: ${hw.due_date}.`
           : `New homework "${hw.title}"${hwSubName ? ` (${hwSubName})` : ''}${hw.assigned_pages ? ` — Pages: ${hw.assigned_pages}` : ''} assigned to ${st.full_name}. Due: ${hw.due_date}.`,
         onEvent: broadcastEvent,
+      });
+    }
+    if (hwPushTargets.size > 0) {
+      void sendDevicePushToUsers(Array.from(hwPushTargets), {
+        title: isArHw ? 'واجب منزلي جديد' : 'New Homework Assigned',
+        body: isArHw
+          ? `تم إسناد واجب "${hw.title}"${hwSubName ? ` (${hwSubName})` : ''} — موعد التسليم: ${hw.due_date}.`
+          : `"${hw.title}"${hwSubName ? ` (${hwSubName})` : ''} assigned — Due ${hw.due_date}.`,
+        tag: `hw-${hw.id}`,
+        dir: isArHw ? 'rtl' : 'ltr',
       });
     }
 
@@ -12811,32 +13883,37 @@ async function startServer(): Promise<void> {
         record.updated_at = now;
       }
 
-      // Automatic message to linked Parent account(s) when student has missing pages or didn't do homework
+      // Automatic message to linked Parent account(s) & Device Push when student has missing pages, didn't do, or completed homework
       if (status === 'missing_pages' || status === 'not_done') {
         const linkedParents = db.users.filter(
           (u) => u.role === 'parent' && Array.isArray(u.child_ids) && u.child_ids.includes(student.id),
         );
         const signature = `${status}::${effectiveMissingPages}`;
+        const isArNotice =
+          req.body?.language === 'ar' ||
+          containsArabicText(hw.title) ||
+          containsArabicText(student.full_name) ||
+          containsArabicText(subjectName) ||
+          containsArabicText(effectiveMissingPages);
+        const subjectPart = subjectName ? ` (${subjectName})` : '';
+        const notePartEn = nextNote ? ` Note: ${nextNote}` : '';
+        const notePartAr = nextNote ? ` ملاحظة: ${nextNote}` : '';
+        const msgBody = isArNotice
+          ? status === 'missing_pages'
+            ? `إشعار واجب منزلي للطالب/ة ${student.full_name}: في واجب "${hw.title}"${subjectPart} (موعد التسليم ${hw.due_date})، لم يحل الطالب الصفحات التالية: ${effectiveMissingPages}.${notePartAr}`
+            : `إشعار واجب منزلي للطالب/ة ${student.full_name}: لم يقم الطالب بحل واجب "${hw.title}"${subjectPart} (موعد التسليم ${hw.due_date}). الصفحات غير المحلولة: ${effectiveMissingPages}.${notePartAr}`
+          : status === 'missing_pages'
+            ? `Homework Notice for ${student.full_name}: For "${hw.title}"${subjectPart} (Due ${hw.due_date}), your child did not solve page(s): ${effectiveMissingPages}.${notePartEn}`
+            : `Homework Notice for ${student.full_name}: Your child did not complete "${hw.title}"${subjectPart} (Due ${hw.due_date}). Unsolved page(s): ${effectiveMissingPages}.${notePartEn}`;
+        void sendDevicePushToUsers([student.id, ...linkedParents.map((p) => p.id)], {
+          title: isArNotice ? 'تنبيه الواجب المنزلي' : 'Homework Alert',
+          body: msgBody,
+          tag: `hw-chk-${hw.id}-${student.id}`,
+          dir: isArNotice ? 'rtl' : 'ltr',
+        });
         if (linkedParents.length === 0) {
           skippedNoParent.push({ student_id: student.id, student_name: student.full_name });
         } else if (record.last_notified_signature !== signature || Boolean(rawEntry?.force_notify)) {
-          const subjectPart = subjectName ? ` (${subjectName})` : '';
-          const notePartEn = nextNote ? ` Note: ${nextNote}` : '';
-          const notePartAr = nextNote ? ` ملاحظة: ${nextNote}` : '';
-          const isArNotice =
-            req.body?.language === 'ar' ||
-            containsArabicText(hw.title) ||
-            containsArabicText(student.full_name) ||
-            containsArabicText(subjectName) ||
-            containsArabicText(effectiveMissingPages);
-          const msgBody = isArNotice
-            ? status === 'missing_pages'
-              ? `إشعار واجب منزلي للطالب/ة ${student.full_name}: في واجب "${hw.title}"${subjectPart} (موعد التسليم ${hw.due_date})، لم يحل الطالب الصفحات التالية: ${effectiveMissingPages}.${notePartAr}`
-              : `إشعار واجب منزلي للطالب/ة ${student.full_name}: لم يقم الطالب بحل واجب "${hw.title}"${subjectPart} (موعد التسليم ${hw.due_date}). الصفحات غير المحلولة: ${effectiveMissingPages}.${notePartAr}`
-            : status === 'missing_pages'
-              ? `Homework Notice for ${student.full_name}: For "${hw.title}"${subjectPart} (Due ${hw.due_date}), your child did not solve page(s): ${effectiveMissingPages}.${notePartEn}`
-              : `Homework Notice for ${student.full_name}: Your child did not complete "${hw.title}"${subjectPart} (Due ${hw.due_date}). Unsolved page(s): ${effectiveMissingPages}.${notePartEn}`;
-
           const notifiedIds: string[] = [];
           for (const parent of linkedParents) {
             const msg = {
@@ -12892,22 +13969,30 @@ async function startServer(): Promise<void> {
         const linkedParents = db.users.filter(
           (u) => u.role === 'parent' && Array.isArray(u.child_ids) && u.child_ids.includes(student.id),
         );
+        const isArDone =
+          req.body?.language === 'ar' ||
+          containsArabicText(hw.title) ||
+          containsArabicText(student.full_name);
+        const doneTitle = isArDone ? 'تم إتمام الواجب' : 'Homework Completed';
+        const doneBody = isArDone
+          ? `أتمّ الطالب/ة ${student.full_name} واجب "${hw.title}"${subjectName ? ` (${subjectName})` : ''} بالكامل.`
+          : `${student.full_name} completed homework "${hw.title}"${subjectName ? ` (${subjectName})` : ''}.`;
+        void sendDevicePushToUsers([student.id, ...linkedParents.map((p) => p.id)], {
+          title: doneTitle,
+          body: doneBody,
+          tag: `hw-done-${hw.id}-${student.id}`,
+          dir: isArDone ? 'rtl' : 'ltr',
+        });
         if (linkedParents.length > 0) {
           const hwSchool = db.schools.find((s) => s.id === (hw.school_id ?? student.school_id));
-          const isArDone =
-            req.body?.language === 'ar' ||
-            containsArabicText(hw.title) ||
-            containsArabicText(student.full_name);
           triggerParentWhatsAppNotifications({
             parents: linkedParents,
             student,
             schoolId: hw.school_id ?? student.school_id ?? null,
             schoolName: hwSchool?.name || student.school_name || 'Campfire',
             category: 'homework',
-            title: isArDone ? 'تم إتمام الواجب' : 'Homework Completed',
-            message: isArDone
-              ? `أتمّ الطالب/ة ${student.full_name} واجب "${hw.title}"${subjectName ? ` (${subjectName})` : ''} بالكامل.`
-              : `${student.full_name} completed homework "${hw.title}"${subjectName ? ` (${subjectName})` : ''}.`,
+            title: doneTitle,
+            message: doneBody,
             onEvent: broadcastEvent,
           });
         }

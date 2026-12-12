@@ -4,6 +4,8 @@ import {
   Award,
   BarChart3,
   Bell,
+  BellOff,
+  BellRing,
   BookOpen,
   Building2,
   Calendar,
@@ -74,19 +76,30 @@ import {
 import { getHierarchyLabel, isHeadOfDepartment, isHeadOfSubject } from './lib/hierarchy';
 import { LanguageSwitcher, useI18n } from './lib/i18n';
 import { formatOfflineDuration } from './lib/presence';
+import {
+  getCurrentPushSubscription,
+  getNotificationPermission,
+  isPushSupported,
+  sendTestDevicePush,
+  showBrowserFallbackNotification,
+  subscribeUserToDevicePush,
+  unsubscribeDevicePush,
+} from './lib/pushNotifications';
 import type {
   AttemptResult,
   Department,
   MathQuestion,
   OnlinePresenceUser,
+  OwnerAuditAlert,
   QuestionAssignment,
+  RestrictedAccountSummary,
   School,
   SchoolClass,
+  SchoolCreationRequest,
   Subject,
   TeacherTask,
   Topic,
   UserProfile,
-  UserRole,
   YearGroupConfig,
 } from './types';
 
@@ -127,13 +140,28 @@ interface ToastMessage {
   tone: 'info' | 'success' | 'error';
 }
 
-const ROLE_LABELS: Record<UserRole, string> = {
-  owner: 'Platform Owner',
-  admin: 'Principal / School Admin',
-  teacher: 'Teacher',
-  student: 'Student',
-  parent: 'Parent / Guardian',
-};
+function getLocalizedHierarchyLabel(
+  user: UserProfile,
+  departments: Department[],
+  subjects: Subject[],
+  lang: 'en' | 'ar',
+): string {
+  const en = getHierarchyLabel(user, departments, subjects);
+  if (lang !== 'ar') return en;
+  const map: Record<string, string> = {
+    'Platform Owner': 'مالك المنصة',
+    Principal: 'مدير المدرسة',
+    'Principal / School Admin': 'مدير / إدارة المدرسة',
+    'School Admin': 'إدارة المدرسة',
+    'Head of Department': 'رئيس القسم',
+    'Head of Subject': 'مشرف المادة',
+    'Subject Staff': 'معلم المادة',
+    'Subject Teacher': 'معلم المادة',
+    'Parent / Guardian': 'ولي أمر',
+    Student: 'طالب / طالبة',
+  };
+  return map[en] || en;
+}
 
 function getTabsForRole(
   user: UserProfile,
@@ -270,6 +298,17 @@ export default function App() {
   const [questionAssignments, setQuestionAssignments] = useState<QuestionAssignment[]>([]);
   const [tasks, setTasks] = useState<TeacherTask[]>([]);
   const [onlineUsers, setOnlineUsers] = useState<OnlinePresenceUser[]>([]);
+  const [schoolRequests, setSchoolRequests] = useState<SchoolCreationRequest[]>([]);
+  const [ownerAuditAlerts, setOwnerAuditAlerts] = useState<OwnerAuditAlert[]>([]);
+  const [restrictedAccounts, setRestrictedAccounts] = useState<RestrictedAccountSummary[]>([]);
+  const [demoSchoolPresent, setDemoSchoolPresent] = useState(false);
+  const [demoCredentials, setDemoCredentials] = useState<{
+    password: string;
+    admin: string;
+    teachers: string[];
+    students: string[];
+    parents: string[];
+  } | null>(null);
   const [solvedIds, setSolvedIds] = useState<Set<string>>(new Set());
   const [unreadCount, setUnreadCount] = useState(0);
   const [realtimeTick, setRealtimeTick] = useState(0);
@@ -301,6 +340,13 @@ export default function App() {
   const [messagesContactId, setMessagesContactId] = useState<string | null>(null);
   const [seenActivityOpen, setSeenActivityOpen] = useState(false);
   const [presenceOpen, setPresenceOpen] = useState(false);
+  const [pushOpen, setPushOpen] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushSupported, setPushSupported] = useState(() => isPushSupported());
+  const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getNotificationPermission(),
+  );
+  const [pushSubscribed, setPushSubscribed] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [activeReminder, setActiveReminder] = useState<{
@@ -386,6 +432,17 @@ export default function App() {
             tasks: TeacherTask[];
             presence_users: OnlinePresenceUser[];
             solved_question_ids: string[];
+            school_creation_requests?: SchoolCreationRequest[];
+            owner_audit_alerts?: OwnerAuditAlert[];
+            restricted_accounts?: RestrictedAccountSummary[];
+            demo_school_present?: boolean;
+            demo_credentials?: {
+              password: string;
+              admin: string;
+              teachers: string[];
+              students: string[];
+              parents: string[];
+            } | null;
           }>('/api/workspace/bootstrap');
 
           setSchools(data.schools || []);
@@ -400,6 +457,11 @@ export default function App() {
           setQuestionAssignments(data.question_assignments || []);
           setSupervisedStaff(data.staff || []);
           setTasks(data.tasks || []);
+          setSchoolRequests(data.school_creation_requests || []);
+          setOwnerAuditAlerts(data.owner_audit_alerts || []);
+          setRestrictedAccounts(data.restricted_accounts || []);
+          setDemoSchoolPresent(Boolean(data.demo_school_present));
+          setDemoCredentials(data.demo_credentials || null);
           if (Array.isArray(data.presence_users)) {
             setOnlineUsers(data.presence_users);
           }
@@ -407,7 +469,10 @@ export default function App() {
             setSolvedIds(new Set(data.solved_question_ids || []));
           }
         } catch (err: any) {
-          notify(err.message || 'Could not refresh workspace data.', 'error');
+          notify(
+            err.message || (lang === 'ar' ? 'تعذر تحديث بيانات المنصة.' : 'Could not refresh workspace data.'),
+            'error',
+          );
         } finally {
           if (inFlightWorkspaceRef.current?.token === token) {
             inFlightWorkspaceRef.current = null;
@@ -418,7 +483,7 @@ export default function App() {
       inFlightWorkspaceRef.current = { key: viewKey, token, promise };
       return promise;
     },
-    [effectiveUser, notify],
+    [effectiveUser, lang, notify],
   );
 
   const handleAuthenticated = useCallback(
@@ -449,9 +514,14 @@ export default function App() {
         setActiveTab('classroom');
       }
       await loadWorkspaceData(currentUser);
-      notify(`Opened ${school.name} as a separate school system.`, 'info');
+      notify(
+        lang === 'ar'
+          ? `تم فتح نظام مدرسة ${school.name} ككيان مستقل.`
+          : `Opened ${school.name} as a separate school system.`,
+        'info',
+      );
     },
-    [activeTab, currentUser, loadWorkspaceData, notify],
+    [activeTab, currentUser, lang, loadWorkspaceData, notify],
   );
 
   const exitSchoolView = useCallback(async () => {
@@ -461,9 +531,9 @@ export default function App() {
     setMobileNavOpen(false);
     if (currentUser) {
       await loadWorkspaceData(currentUser);
-      notify('Returned to all schools overview.', 'info');
+      notify(lang === 'ar' ? 'تمت العودة إلى نظرة عامة لكل المدارس.' : 'Returned to all schools overview.', 'info');
     }
-  }, [currentUser, loadWorkspaceData, notify]);
+  }, [currentUser, lang, loadWorkspaceData, notify]);
 
   const enterStaffView = useCallback(
     async (staff: UserProfile) => {
@@ -478,9 +548,14 @@ export default function App() {
         setActiveTab(staffTabs[0]?.id || 'classroom');
       }
       await loadWorkspaceData(staff);
-      notify(`Viewing ${staff.full_name}’s account in read-only mode.`, 'info');
+      notify(
+        lang === 'ar'
+          ? `عرض حساب ${staff.full_name} بوضع الإضافة فقط.`
+          : `Viewing ${staff.full_name}’s account in read-only mode.`,
+        'info',
+      );
     },
-    [activeTab, departments, loadWorkspaceData, notify, subjects, t],
+    [activeTab, departments, lang, loadWorkspaceData, notify, subjects, t],
   );
 
   const exitStaffView = useCallback(async () => {
@@ -494,14 +569,92 @@ export default function App() {
         setActiveTab(ownTabs[0]?.id || 'classroom');
       }
       await loadWorkspaceData(currentUser);
-      notify('Returned to your account.', 'info');
+      notify(lang === 'ar' ? 'تمت العودة إلى حسابك.' : 'Returned to your account.', 'info');
     }
-  }, [activeTab, currentUser, departments, loadWorkspaceData, notify, subjects, t]);
+  }, [activeTab, currentUser, departments, lang, loadWorkspaceData, notify, subjects, t]);
 
   const loadWorkspaceDataRef = useRef(loadWorkspaceData);
   useEffect(() => {
     loadWorkspaceDataRef.current = loadWorkspaceData;
   }, [loadWorkspaceData]);
+
+  const refreshPushState = useCallback(async () => {
+    setPushSupported(isPushSupported());
+    setPushPermission(getNotificationPermission());
+    const sub = await getCurrentPushSubscription();
+    setPushSubscribed(Boolean(sub));
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    void refreshPushState();
+  }, [currentUser, refreshPushState]);
+
+  const handleEnableDevicePush = async () => {
+    setPushBusy(true);
+    try {
+      const res = await subscribeUserToDevicePush(lang);
+      await refreshPushState();
+      notify(res.message, res.ok ? 'success' : 'error');
+    } catch (err: any) {
+      notify(
+        err.message || (lang === 'ar' ? 'تعذر تفعيل إشعارات الجهاز.' : 'Could not enable device push.'),
+        'error',
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisableDevicePush = async () => {
+    setPushBusy(true);
+    try {
+      await unsubscribeDevicePush();
+      await refreshPushState();
+      notify(lang === 'ar' ? 'تم إيقاف إشعارات الجهاز.' : 'Device push notifications disabled.', 'info');
+    } catch (err: any) {
+      notify(
+        err.message || (lang === 'ar' ? 'تعذر إيقاف إشعارات الجهاز.' : 'Could not disable device push.'),
+        'error',
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setPushBusy(true);
+    try {
+      const res = await sendTestDevicePush(lang);
+      if (res.sent > 0) {
+        notify(
+          lang === 'ar'
+            ? `تم إرسال إشعار تجريبي إلى ${res.sent} جهاز.`
+            : `Sent test notification to ${res.sent} device(s).`,
+          'success',
+        );
+      } else {
+        showBrowserFallbackNotification(
+          lang === 'ar' ? 'تجربة إشعارات كامب فاير' : 'Campfire Test Notification',
+          lang === 'ar' ? 'تم اختبار التنبيهات بنجاح على هذا المتصفح.' : 'Browser notifications verified on this device.',
+          dir,
+        );
+        notify(
+          lang === 'ar'
+            ? 'تم عرض إشعار تجريبي على المتصفح.'
+            : 'Displayed test alert on this browser.',
+          'info',
+        );
+      }
+    } catch (err: any) {
+      notify(
+        err.message || (lang === 'ar' ? 'تعذر إرسال الإشعار التجريبي.' : 'Could not send test notification.'),
+        'error',
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!currentUser || !getAuthToken()) return;
@@ -527,12 +680,46 @@ export default function App() {
 
   useEffect(() => {
     if (!currentUser || !getAuthToken()) return;
+    const brandTitle = lang === 'ar' ? 'كامب فاير' : 'Campfire';
     const disconnect = connectRealtimeSocket((ev) => {
       setRealtimeTick((n) => n + 1);
       if (ev.type === 'questions:updated') {
         loadWorkspaceDataRef.current();
         if (currentUser.role === 'student') {
-          notify('Practice questions updated by your teacher.', 'info');
+          notify(
+            lang === 'ar' ? 'تم تحديث أسئلة التدريب بواسطة معلمك.' : 'Practice questions updated by your teacher.',
+            'info',
+          );
+        }
+      } else if (ev.type === 'owner:audit') {
+        loadWorkspaceDataRef.current();
+        const alertObj = ev.payload?.alert as OwnerAuditAlert | undefined;
+        if (currentUser.role === 'owner' && alertObj?.summary) {
+          notify(alertObj.summary, 'info');
+          showBrowserFallbackNotification(
+            lang === 'ar' ? 'تنبيه أمني للمالك' : `${brandTitle} Owner Audit`,
+            alertObj.summary,
+            dir,
+          );
+        }
+      } else if (ev.type === 'schools:requests_updated') {
+        loadWorkspaceDataRef.current();
+        const reqObj = ev.payload?.request as SchoolCreationRequest | undefined;
+        if (reqObj) {
+          const msg =
+            reqObj.status === 'pending'
+              ? lang === 'ar'
+                ? `طلب إنشاء مدرسة جديد بانتظار موافقتك: ${reqObj.name} (من ${reqObj.requested_by_name})`
+                : `New school request awaiting Owner approval: ${reqObj.name} (by ${reqObj.requested_by_name})`
+              : reqObj.status === 'approved'
+                ? lang === 'ar'
+                  ? `تمت الموافقة على إنشاء مدرسة: ${reqObj.name}`
+                  : `School creation approved: ${reqObj.name}`
+                : lang === 'ar'
+                  ? `تم رفض طلب إنشاء مدرسة: ${reqObj.name}`
+                  : `School creation declined: ${reqObj.name}`;
+          notify(msg, reqObj.status === 'rejected' ? 'error' : 'info');
+          showBrowserFallbackNotification(brandTitle, msg, dir);
         }
       } else if (ev.type === 'schedule:reminder') {
         const entry = ev.payload?.entry;
@@ -543,18 +730,23 @@ export default function App() {
             shownReminderKeysRef.current.add(key);
             const isDuty = entry.entry_type === 'duty';
             const title = isDuty
-              ? `Upcoming Duty in ${mins} min`
-              : `Upcoming Lesson in ${mins} min: ${entry.subject_name || 'Class'}`;
+              ? lang === 'ar'
+                ? `مناوبة قادمة خلال ${mins} دقائق`
+                : `Upcoming Duty in ${mins} min`
+              : lang === 'ar'
+                ? `حصة قادمة خلال ${mins} دقائق: ${entry.subject_name || 'الفصل'}`
+                : `Upcoming Lesson in ${mins} min: ${entry.subject_name || 'Class'}`;
             const detail = [
               `${entry.start_time}–${entry.end_time}`,
               isDuty ? null : entry.class_name,
-              entry.room ? `Room ${entry.room}` : null,
+              entry.room ? (lang === 'ar' ? `قاعة ${entry.room}` : `Room ${entry.room}`) : null,
               entry.notes || null,
             ]
               .filter(Boolean)
               .join(' · ');
             setActiveReminder({ key, title, detail, minutesUntil: mins });
             notify(`${title} — ${detail}`, 'info');
+            showBrowserFallbackNotification(title, detail, dir);
             try {
               const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
               if (AudioCtx) {
@@ -578,7 +770,12 @@ export default function App() {
       } else if (ev.type === 'tasks:updated') {
         loadWorkspaceDataRef.current();
         if (ev.payload?.task?.assigned_to === currentUser.id) {
-          notify(`Task update: ${ev.payload.task.title}`, 'info');
+          const msg =
+            lang === 'ar'
+              ? `تحديث مهمة: ${ev.payload.task.title}`
+              : `Task update: ${ev.payload.task.title}`;
+          notify(msg, 'info');
+          showBrowserFallbackNotification(brandTitle, msg, dir);
         }
       } else if (
         ev.type === 'schools:updated' ||
@@ -596,17 +793,25 @@ export default function App() {
         }
       } else if (ev.type === 'group_message:new') {
         if (ev.payload?.message?.sender_id && ev.payload.message.sender_id !== currentUser.id) {
-          notify(`New message in private subject group from ${ev.payload.message.sender_name || 'Member'}`, 'info');
+          const msg =
+            lang === 'ar'
+              ? `رسالة جديدة في مجموعة المادة من ${ev.payload.message.sender_name || 'عضو'}`
+              : `New message in private subject group from ${ev.payload.message.sender_name || 'Member'}`;
+          notify(msg, 'info');
+          showBrowserFallbackNotification(brandTitle, msg, dir);
         }
       } else if (ev.type === 'message:new') {
         refreshUnread();
         if (ev.payload?.recipient_id === currentUser.id || ev.payload?.broadcast) {
-          notify(
-            ev.payload?.broadcast_label
-              ? `Announcement (${ev.payload.broadcast_label})`
-              : `New message from ${ev.payload.sender_name || 'school contact'}`,
-            'info',
-          );
+          const msg = ev.payload?.broadcast_label
+            ? lang === 'ar'
+              ? `إعلان (${ev.payload.broadcast_label})`
+              : `Announcement (${ev.payload.broadcast_label})`
+            : lang === 'ar'
+              ? `رسالة جديدة من ${ev.payload.sender_name || 'جهة اتصال مدرسية'}`
+              : `New message from ${ev.payload.sender_name || 'school contact'}`;
+          notify(msg, 'info');
+          showBrowserFallbackNotification(brandTitle, msg, dir);
         }
       } else if (ev.type === 'message:read') {
         refreshUnread();
@@ -616,47 +821,88 @@ export default function App() {
         }
       } else if (ev.type === 'attendance:updated') {
         if (currentUser.role === 'parent' || currentUser.role === 'student') {
-          notify('Attendance updated in real time.', 'info');
+          const msg = lang === 'ar' ? 'تم تحديث سجل الحضور والغياب مباشرة.' : 'Attendance updated in real time.';
+          notify(msg, 'info');
+          showBrowserFallbackNotification(brandTitle, msg, dir);
         }
       } else if (ev.type === 'lesson:created') {
-        notify(`New live lesson scheduled: ${ev.payload?.title || 'Lesson'}`, 'info');
+        const msg =
+          lang === 'ar'
+            ? `تم جدولة درس مباشر جديد: ${ev.payload?.title || 'درس'}`
+            : `New live lesson scheduled: ${ev.payload?.title || 'Lesson'}`;
+        notify(msg, 'info');
+        showBrowserFallbackNotification(brandTitle, msg, dir);
       } else if (ev.type === 'material:created') {
-        notify(`New course material added: ${ev.payload?.title || 'Material'}`, 'info');
+        const msg =
+          lang === 'ar'
+            ? `تمت إضافة مادة تعليمية جديدة: ${ev.payload?.title || 'ملف'}`
+            : `New course material added: ${ev.payload?.title || 'Material'}`;
+        notify(msg, 'info');
+        showBrowserFallbackNotification(brandTitle, msg, dir);
       } else if (ev.type === 'games:updated' && ev.payload?.game?.title) {
-        notify(`New HTML game deployed: ${ev.payload.game.title}`, 'info');
+        notify(
+          lang === 'ar'
+            ? `تم نشر لعبة تعليمية جديدة: ${ev.payload.game.title}`
+            : `New HTML game deployed: ${ev.payload.game.title}`,
+          'info',
+        );
       } else if (ev.type === 'quizzes:updated') {
         if (currentUser.role === 'student') {
-          notify('Quizzes updated by your teacher.', 'info');
+          const msg = lang === 'ar' ? 'تم تحديث الاختبارات بواسطة معلمك.' : 'Quizzes updated by your teacher.';
+          notify(msg, 'info');
+          showBrowserFallbackNotification(brandTitle, msg, dir);
         }
       } else if (ev.type === 'weekly_plans:updated') {
         if (currentUser.role === 'student' || currentUser.role === 'parent') {
-          notify('Weekly plans updated by a teacher.', 'info');
+          notify(
+            lang === 'ar' ? 'تم تحديث الخطط الأسبوعية بواسطة المعلم.' : 'Weekly plans updated by a teacher.',
+            'info',
+          );
         }
       } else if (ev.type === 'whatsapp:notification') {
         if (currentUser.role === 'parent' && ev.payload?.notification?.title) {
-          notify(`WhatsApp Alert: ${ev.payload.notification.title}`, 'info');
+          notify(
+            lang === 'ar'
+              ? `تنبيه واتساب: ${ev.payload.notification.title}`
+              : `WhatsApp Alert: ${ev.payload.notification.title}`,
+            'info',
+          );
         }
       } else if (ev.type === 'arcade:updated' && ev.payload?.challenge) {
         const ch = ev.payload.challenge;
         if (ch.status === 'pending' && ch.opponent_id === currentUser.id) {
-          notify(`${ch.challenger_name || 'A classmate'} challenged you to race in ${ch.game_title}!`, 'info');
+          const msg =
+            lang === 'ar'
+              ? `${ch.challenger_name || 'زميل'} تحداك في سباق ${ch.game_title}!`
+              : `${ch.challenger_name || 'A classmate'} challenged you to race in ${ch.game_title}!`;
+          notify(msg, 'info');
+          showBrowserFallbackNotification(brandTitle, msg, dir);
         } else if (ch.status === 'active' && ch.challenger_id === currentUser.id) {
-          notify(`${ch.opponent_name || 'Opponent'} accepted your ${ch.game_title} Arcade challenge!`, 'success');
+          notify(
+            lang === 'ar'
+              ? `${ch.opponent_name || 'المنافس'} قبل تحدي ${ch.game_title}!`
+              : `${ch.opponent_name || 'Opponent'} accepted your ${ch.game_title} Arcade challenge!`,
+            'success',
+          );
         } else if (
           ch.status === 'completed' &&
           (ch.challenger_id === currentUser.id || ch.opponent_id === currentUser.id)
         ) {
           notify(
             ch.winner_id === currentUser.id
-              ? `You finished ${ch.game_title} first and won +25 pts!`
-              : `${ch.winner_name || 'Opponent'} finished ${ch.game_title} first!`,
+              ? lang === 'ar'
+                ? `أنهيت ${ch.game_title} أولاً وفزت بـ 25 نقطة!`
+                : `You finished ${ch.game_title} first and won +25 pts!`
+              : lang === 'ar'
+                ? `${ch.winner_name || 'المنافس'} أنهى ${ch.game_title} أولاً!`
+                : `${ch.winner_name || 'Opponent'} finished ${ch.game_title} first!`,
             ch.winner_id === currentUser.id ? 'success' : 'info',
           );
         }
       }
     });
     return () => disconnect();
-  }, [currentUser, notify, refreshUnread]);
+  }, [currentUser, dir, lang, notify, refreshUnread]);
 
   useEffect(() => {
     if (!presenceOpen) return;
@@ -686,11 +932,17 @@ export default function App() {
     setQuestionAssignments([]);
     setTasks([]);
     setOnlineUsers([]);
+    setSchoolRequests([]);
+    setOwnerAuditAlerts([]);
+    setRestrictedAccounts([]);
+    setDemoSchoolPresent(false);
+    setDemoCredentials(null);
     setSolvedIds(new Set());
     setUnreadCount(0);
     setMessagesOpen(false);
     setMobileNavOpen(false);
     setPresenceOpen(false);
+    setPushOpen(false);
     setAvatarModalOpen(false);
     setActiveReminder(null);
     setSelectedStudentSubjectId('all');
@@ -741,9 +993,14 @@ export default function App() {
       setCurrentUser(res.user);
       setLinkChildUsername('');
       await loadWorkspaceData(res.user);
-      notify('Student account linked to your parent portal.', 'success');
+      notify(
+        lang === 'ar'
+          ? 'تم ربط حساب الطالب بملف ولي الأمر.'
+          : 'Student account linked to your parent portal.',
+        'success',
+      );
     } catch (err: any) {
-      notify(err.message || 'Could not link student.', 'error');
+      notify(err.message || (lang === 'ar' ? 'تعذر ربط حساب الطالب.' : 'Could not link student.'), 'error');
     } finally {
       setLinkingChild(false);
     }
@@ -752,7 +1009,12 @@ export default function App() {
   const handleCreateChild = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser || !newChildFullName.trim() || !newChildUsername.trim() || newChildPassword.length < 6) {
-      notify('Enter child name, username (3+ chars), and password (6+ chars).', 'error');
+      notify(
+        lang === 'ar'
+          ? 'أدخل اسم الطالب واسم المستخدم (3 أحرف+) وكلمة المرور (6 أحرف+).'
+          : 'Enter child name, username (3+ chars), and password (6+ chars).',
+        'error',
+      );
       return;
     }
     setCreatingChild(true);
@@ -771,9 +1033,14 @@ export default function App() {
       setNewChildPassword('');
       setShowCreateChildForm(false);
       await loadWorkspaceData(res.user);
-      notify(`Created child student login (@${res.child.username}) and linked it!`, 'success');
+      notify(
+        lang === 'ar'
+          ? `تم إنشاء حساب الطالب (@${res.child.username}) وربطه بنجاح!`
+          : `Created child student login (@${res.child.username}) and linked it!`,
+        'success',
+      );
     } catch (err: any) {
-      notify(err.message || 'Could not create child login.', 'error');
+      notify(err.message || (lang === 'ar' ? 'تعذر إنشاء حساب الطالب.' : 'Could not create child login.'), 'error');
     } finally {
       setCreatingChild(false);
     }
@@ -797,11 +1064,20 @@ export default function App() {
       await loadWorkspaceData(res.user);
       const durText =
         res.promo.duration_type === 'lifetime'
-          ? 'lifetime free access'
-          : `${res.promo.duration_days || 30} days of free access`;
-      notify(`Gift promo ${res.promo.code} activated (${durText})!`, 'success');
+          ? lang === 'ar'
+            ? 'دخول مجاني مدى الحياة'
+            : 'lifetime free access'
+          : lang === 'ar'
+            ? `${res.promo.duration_days || 30} يوماً من الدخول المجاني`
+            : `${res.promo.duration_days || 30} days of free access`;
+      notify(
+        lang === 'ar'
+          ? `تم تفعيل كود الهدية ${res.promo.code} (${durText})!`
+          : `Gift promo ${res.promo.code} activated (${durText})!`,
+        'success',
+      );
     } catch (err: any) {
-      notify(err.message || 'Could not redeem gift promo code.', 'error');
+      notify(err.message || (lang === 'ar' ? 'تعذر تفعيل كود الهدية.' : 'Could not redeem gift promo code.'), 'error');
     } finally {
       setRedeemingPromo(false);
     }
@@ -818,10 +1094,10 @@ export default function App() {
       });
       setCurrentUser(res.user);
       setAvatarModalOpen(false);
-      notify('Profile picture updated!', 'success');
+      notify(lang === 'ar' ? 'تم تحديث الصورة الشخصية!' : 'Profile picture updated!', 'success');
       await loadWorkspaceData(res.user);
     } catch (err: any) {
-      notify(err.message || 'Could not update profile picture.', 'error');
+      notify(err.message || (lang === 'ar' ? 'تعذر تحديث الصورة الشخصية.' : 'Could not update profile picture.'), 'error');
     } finally {
       setUploadingAvatar(false);
     }
@@ -837,10 +1113,10 @@ export default function App() {
       });
       setCurrentUser(res.user);
       setAvatarModalOpen(false);
-      notify('Profile picture removed.', 'info');
+      notify(lang === 'ar' ? 'تمت إزالة الصورة الشخصية.' : 'Profile picture removed.', 'info');
       await loadWorkspaceData(res.user);
     } catch (err: any) {
-      notify(err.message || 'Could not remove profile picture.', 'error');
+      notify(err.message || (lang === 'ar' ? 'تعذر إزالة الصورة الشخصية.' : 'Could not remove profile picture.'), 'error');
     } finally {
       setUploadingAvatar(false);
     }
@@ -862,8 +1138,8 @@ export default function App() {
   }, [effectiveUser, departments, subjects, lang, isSchoolAppContext]);
 
   const currentHierarchyLabel = useMemo(
-    () => (effectiveUser ? getHierarchyLabel(effectiveUser, departments, subjects) : ''),
-    [effectiveUser, departments, subjects],
+    () => (effectiveUser ? getLocalizedHierarchyLabel(effectiveUser, departments, subjects, lang) : ''),
+    [effectiveUser, departments, subjects, lang],
   );
 
   const pendingMyTasksCount = useMemo(
@@ -951,6 +1227,11 @@ export default function App() {
             topics={topics}
             questions={questions}
             questionAssignments={questionAssignments}
+            schoolRequests={schoolRequests}
+            ownerAuditAlerts={ownerAuditAlerts}
+            restrictedAccounts={restrictedAccounts}
+            demoSchoolPresent={demoSchoolPresent}
+            demoCredentials={demoCredentials}
             readOnly={isReadOnlyStaffView}
             addOnly={isReadOnlyStaffView}
             activeOwnerSchool={activeOwnerSchool}
@@ -1153,19 +1434,26 @@ export default function App() {
                   <div className="space-y-1 min-w-0 flex-1">
                     <p className="text-sm font-bold text-slate-900 break-words">
                       {effectiveUser.child_ids && effectiveUser.child_ids.length > 0
-                        ? `Linked Students (${effectiveUser.child_ids.length})`
-                        : 'Link Your Child’s Student Account'}
+                        ? lang === 'ar'
+                          ? `الطلاب المرتبطون (${effectiveUser.child_ids.length})`
+                          : `Linked Students (${effectiveUser.child_ids.length})`
+                        : lang === 'ar'
+                          ? 'ربط حساب الطالب الخاص بابنك'
+                          : 'Link Your Child’s Student Account'}
                     </p>
                     <p className="text-xs text-slate-600 break-words">
-                      Enter your child’s existing student username, or create a brand-new student login below if they are not on the system yet.
+                      {lang === 'ar'
+                        ? 'أدخل اسم مستخدم الطالب الحالي لابنك، أو أنشئ حساب طالب جديداً أدناه إذا لم يكن مسجلاً على المنصة بعد.'
+                        : 'Enter your child’s existing student username, or create a brand-new student login below if they are not on the system yet.'}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
                     <input
                       type="text"
+                      dir="ltr"
                       value={linkChildUsername}
                       onChange={(e) => setLinkChildUsername(e.target.value)}
-                      placeholder="Student username"
+                      placeholder={lang === 'ar' ? 'اسم مستخدم الطالب' : 'Student username'}
                       className="min-w-0 w-full sm:w-auto rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                     />
                     <button
@@ -1174,7 +1462,7 @@ export default function App() {
                       className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                     >
                       <UserPlus className="h-4 w-4" />
-                      Link Student
+                      {lang === 'ar' ? 'ربط الطالب' : 'Link Student'}
                     </button>
                     {(effectiveUser.child_ids?.length || 0) < (effectiveUser.subscription_student_limit || 1) && (
                       <button
@@ -1182,7 +1470,13 @@ export default function App() {
                         onClick={() => setShowCreateChildForm((v) => !v)}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100 cursor-pointer whitespace-nowrap"
                       >
-                        {showCreateChildForm ? 'Hide Create Form' : 'Create New Child Login'}
+                        {showCreateChildForm
+                          ? lang === 'ar'
+                            ? 'إخفاء نموذج الإنشاء'
+                            : 'Hide Create Form'
+                          : lang === 'ar'
+                            ? 'إنشاء حساب طالب جديد'
+                            : 'Create New Child Login'}
                       </button>
                     )}
                   </div>
@@ -1194,38 +1488,47 @@ export default function App() {
                       onSubmit={handleCreateChild}
                       className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
                     >
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">Child Full Name</label>
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-700 mb-1 break-words">
+                          {lang === 'ar' ? 'الاسم الكامل للطالب' : 'Child Full Name'}
+                        </label>
                         <input
                           type="text"
+                          dir="auto"
                           value={newChildFullName}
                           onChange={(e) => setNewChildFullName(e.target.value)}
-                          placeholder="e.g. Adam Youssef"
+                          placeholder={lang === 'ar' ? 'مثال: آدم يوسف' : 'e.g. Adam Youssef'}
                           required
-                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                         />
                       </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">New Student Username</label>
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-700 mb-1 break-words">
+                          {lang === 'ar' ? 'اسم مستخدم الطالب الجديد' : 'New Student Username'}
+                        </label>
                         <input
                           type="text"
+                          dir="ltr"
                           value={newChildUsername}
                           onChange={(e) => setNewChildUsername(e.target.value)}
                           placeholder="e.g. adam_youssef"
                           required
-                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                         />
                       </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">Child Password</label>
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-700 mb-1 break-words">
+                          {lang === 'ar' ? 'كلمة مرور الطالب' : 'Child Password'}
+                        </label>
                         <input
                           type="password"
+                          dir="ltr"
                           value={newChildPassword}
                           onChange={(e) => setNewChildPassword(e.target.value)}
-                          placeholder="Min 6 characters"
+                          placeholder={lang === 'ar' ? '6 أحرف على الأقل' : 'Min 6 characters'}
                           minLength={6}
                           required
-                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                         />
                       </div>
                       <button
@@ -1234,7 +1537,13 @@ export default function App() {
                         className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                       >
                         <UserPlus className="h-4 w-4" />
-                        {creatingChild ? 'Creating…' : 'Create & Link Child'}
+                        {creatingChild
+                          ? lang === 'ar'
+                            ? 'جاري الإنشاء…'
+                            : 'Creating…'
+                          : lang === 'ar'
+                            ? 'إنشاء وربط الطالب'
+                            : 'Create & Link Child'}
                       </button>
                     </form>
                   )}
@@ -1883,6 +2192,113 @@ export default function App() {
               </button>
             )}
 
+            {!isReadOnlyStaffView && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPushOpen((v) => !v);
+                    setPresenceOpen(false);
+                    void refreshPushState();
+                  }}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border px-2 sm:px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                    pushSubscribed || pushPermission === 'granted'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                  title={lang === 'ar' ? 'إشعارات الجهاز' : 'Device Push Notifications'}
+                >
+                  {pushSubscribed ? (
+                    <BellRing className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : pushPermission === 'denied' ? (
+                    <BellOff className="h-3.5 w-3.5 text-rose-500" />
+                  ) : (
+                    <Bell className="h-3.5 w-3.5 text-teal-600" />
+                  )}
+                  <span className="hidden md:inline">
+                    {lang === 'ar' ? 'إشعارات الجهاز' : 'Device Push'}
+                  </span>
+                </button>
+
+                {pushOpen && (
+                  <div className="absolute end-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl z-40 space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-2 gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 break-words">
+                          {lang === 'ar' ? 'إشعارات الجهاز الفورية' : 'Device Push Notifications'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 break-words">
+                          {pushSubscribed
+                            ? lang === 'ar'
+                              ? 'مفعّلة على هذا الجهاز حتى في الخلفية'
+                              : 'Active on this device (background alerts enabled)'
+                            : pushPermission === 'granted'
+                              ? lang === 'ar'
+                                ? 'تنبيهات المتصفح مفعّلة'
+                                : 'Browser alerts granted'
+                              : pushPermission === 'denied'
+                                ? lang === 'ar'
+                                  ? 'مرفوضة من إعدادات المتصفح'
+                                  : 'Blocked in browser settings'
+                                : !pushSupported
+                                  ? lang === 'ar'
+                                    ? 'غير مدعومة في هذا المتصفح'
+                                    : 'Not supported in this browser'
+                                  : lang === 'ar'
+                                    ? 'غير مفعّلة بعد على هذا الجهاز'
+                                    : 'Not enabled on this device yet'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPushOpen(false)}
+                        className="rounded p-1 text-slate-400 hover:bg-slate-100 shrink-0"
+                        aria-label={lang === 'ar' ? 'إغلاق لوحة الإشعارات' : 'Close push panel'}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {!pushSubscribed ? (
+                        <button
+                          type="button"
+                          disabled={pushBusy || pushPermission === 'denied' || !pushSupported}
+                          onClick={() => void handleEnableDevicePush()}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          <BellRing className="h-3.5 w-3.5" />
+                          {pushBusy
+                            ? lang === 'ar' ? 'جاري التفعيل…' : 'Enabling…'
+                            : lang === 'ar' ? 'تفعيل الإشعارات' : 'Enable Push'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={pushBusy}
+                          onClick={() => void handleDisableDevicePush()}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                        >
+                          <BellOff className="h-3.5 w-3.5" />
+                          {lang === 'ar' ? 'إيقاف الإشعارات' : 'Disable Push'}
+                        </button>
+                      )}
+                      {(pushSubscribed || pushPermission === 'granted') && (
+                        <button
+                          type="button"
+                          disabled={pushBusy}
+                          onClick={() => void handleSendTestPush()}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                        >
+                          {lang === 'ar' ? 'إرسال تجربة' : 'Test Push'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <PWAInstallButton compactOnMobile school={brandedPwaSchool} className="hidden sm:inline-flex" />
 
             <button
@@ -2200,14 +2616,18 @@ export default function App() {
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <h3 className="text-base font-bold text-slate-900">Profile Picture</h3>
-                <p className="text-xs text-slate-500">Personalise your Campfire account</p>
+                <h3 className="text-base font-bold text-slate-900">
+                  {lang === 'ar' ? 'الصورة الشخصية' : 'Profile Picture'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {lang === 'ar' ? 'خصّص صورة حسابك على كامب فاير' : 'Personalise your Campfire account'}
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setAvatarModalOpen(false)}
                 className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-                aria-label="Close profile picture dialog"
+                aria-label={lang === 'ar' ? 'إغلاق نافذة الصورة الشخصية' : 'Close profile picture dialog'}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -2225,7 +2645,13 @@ export default function App() {
             <div className="flex flex-col gap-2">
               <label className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer">
                 <Camera className="h-4 w-4" />
-                {uploadingAvatar ? 'Uploading Photo…' : 'Upload Profile Photo (PNG/JPG/WEBP)'}
+                {uploadingAvatar
+                  ? lang === 'ar'
+                    ? 'جاري رفع الصورة…'
+                    : 'Uploading Photo…'
+                  : lang === 'ar'
+                    ? 'رفع صورة شخصية (PNG/JPG/WEBP)'
+                    : 'Upload Profile Photo (PNG/JPG/WEBP)'}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/gif"
@@ -2245,7 +2671,7 @@ export default function App() {
                   onClick={() => void handleRemoveMyAvatar()}
                   className="w-full rounded-xl border border-rose-200 px-4 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
                 >
-                  Remove Profile Picture
+                  {lang === 'ar' ? 'إزالة الصورة الشخصية' : 'Remove Profile Picture'}
                 </button>
               )}
             </div>

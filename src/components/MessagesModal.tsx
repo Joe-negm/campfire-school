@@ -226,10 +226,10 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         );
         setGroupMessages(sorted);
       } catch (err: any) {
-        onNotify(err.message || 'Could not load group chat.', 'error');
+        onNotify(err.message || (lang === 'ar' ? 'تعذر تحميل محادثة المجموعة.' : 'Could not load group chat.'), 'error');
       }
     },
-    [onNotify],
+    [lang, onNotify],
   );
 
   useEffect(() => {
@@ -265,7 +265,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
       }
       setAttachments((prev) => [...prev, ...uploadedItems]);
     } catch (err: any) {
-      onNotify(err.message || 'Could not upload attachment.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'تعذر رفع المرفق.' : 'Could not upload attachment.'), 'error');
     } finally {
       setUploadingFile(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -279,7 +279,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
     try {
       const parsed = new URL(candidate);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        onNotify('Only http:// or https:// links are allowed.', 'error');
+        onNotify(lang === 'ar' ? 'يُسمح فقط بروابط http:// أو https://.' : 'Only http:// or https:// links are allowed.', 'error');
         return;
       }
       setAttachments((prev) => [
@@ -294,7 +294,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
       setLinkTitleInput('');
       setShowLinkBox(false);
     } catch {
-      onNotify('Enter a valid website URL (e.g. https://example.com).', 'error');
+      onNotify(lang === 'ar' ? 'أدخل رابط موقع صالحاً (مثال: https://example.com).' : 'Enter a valid website URL (e.g. https://example.com).', 'error');
     }
   };
 
@@ -345,10 +345,15 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
       setBody('');
       setAttachments([]);
       setShowLinkBox(false);
-      onNotify(`Broadcast sent to ${res.sent_count} recipient(s) (${res.broadcast_label}).`, 'success');
+      onNotify(
+        lang === 'ar'
+          ? `تم إرسال الإعلان إلى ${res.sent_count} مستلم(ين) (${res.broadcast_label}).`
+          : `Broadcast sent to ${res.sent_count} recipient(s) (${res.broadcast_label}).`,
+        'success',
+      );
       await loadContacts();
     } catch (err: any) {
-      onNotify(err.message || 'Could not send broadcast.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'تعذر إرسال الإعلان.' : 'Could not send broadcast.'), 'error');
     } finally {
       setSending(false);
     }
@@ -371,11 +376,11 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
       setNewGroupSubjectId('');
       setNewGroupMembers([]);
       setShowNewGroupForm(false);
-      onNotify('Private subject chat group created.', 'success');
+      onNotify(lang === 'ar' ? 'تم إنشاء مجموعة المادة الخاصة.' : 'Private subject chat group created.', 'success');
       await loadGroups();
       if (res.group?.id) setSelectedGroupId(res.group.id);
     } catch (err: any) {
-      onNotify(err.message || 'Could not create group.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'تعذر إنشاء المجموعة.' : 'Could not create group.'), 'error');
     } finally {
       setCreatingGroup(false);
     }
@@ -398,7 +403,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
       setShowLinkBox(false);
       await loadGroupMessages(selectedGroupId);
     } catch (err: any) {
-      onNotify(err.message || 'Could not send group message.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'تعذر إرسال رسالة المجموعة.' : 'Could not send group message.'), 'error');
     } finally {
       setSending(false);
     }
@@ -463,7 +468,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                 <span className="truncate">{att.name || att.url}</span>
               </span>
               <span className="inline-flex items-center gap-1 shrink-0 text-[11px] opacity-90">
-                {isPdf ? 'PDF' : isPpt ? 'PPT' : isLink ? 'Open' : 'File'}
+                {isPdf ? 'PDF' : isPpt ? 'PPT' : isLink ? (lang === 'ar' ? 'فتح' : 'Open') : (lang === 'ar' ? 'ملف' : 'File')}
                 <ExternalLink className="h-3 w-3" />
               </span>
             </a>
@@ -509,7 +514,8 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5">
           <input
             type="text"
-            placeholder="Link URL (e.g. https://khanacademy.org/...)"
+            dir="ltr"
+            placeholder={lang === 'ar' ? 'رابط الموقع (مثال: https://khanacademy.org/...)' : 'Link URL (e.g. https://khanacademy.org/...)'}
             value={linkUrlInput}
             onChange={(e) => setLinkUrlInput(e.target.value)}
             className="flex-1 min-w-0 sm:min-w-[180px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
@@ -545,7 +551,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
           type="button"
           disabled={disabledSend || uploadingFile}
           onClick={() => fileInputRef.current?.click()}
-          title="Attach image, PDF, or PowerPoint (PPT/PPTX)"
+          title={lang === 'ar' ? 'إرفاق صورة أو PDF أو عرض PowerPoint' : 'Attach image, PDF, or PowerPoint (PPT/PPTX)'}
           className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
         >
           <Paperclip className="h-3.5 w-3.5 text-teal-600" />
@@ -729,7 +735,15 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                             >
                               {c.role === 'owner'
                                 ? t('role_owner', 'Platform Owner')
-                                : c.role}
+                                : c.role === 'admin'
+                                  ? t('role_admin', 'School Admin')
+                                  : c.role === 'teacher'
+                                    ? t('role_teacher', 'Teacher')
+                                    : c.role === 'parent'
+                                      ? t('role_parent', 'Parent')
+                                      : c.role === 'student'
+                                        ? t('role_student', 'Student')
+                                        : c.role}
                               {c.year_group
                                 ? ` · ${c.year_group}`
                                 : c.role !== 'owner' && c.school_name
@@ -892,18 +906,24 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         {mode === 'broadcast' && canBroadcast && (
           <div className="flex flex-1 flex-col justify-between overflow-y-auto bg-white">
             <div className="p-6 space-y-5 max-w-2xl">
-              <div>
-                <h4 className="text-base font-bold text-slate-900">Send a Group Announcement</h4>
-                <p className="mt-0.5 text-xs text-slate-600">
+              <div className="min-w-0">
+                <h4 className="text-base font-bold text-slate-900 break-words">
+                  {lang === 'ar' ? 'إرسال إعلان جماعي' : 'Send a Group Announcement'}
+                </h4>
+                <p className="mt-0.5 text-xs text-slate-600 break-words">
                   {currentUser.role === 'teacher'
-                    ? 'Message all students in a specific class, an entire Year Group, or all students assigned to you.'
-                    : 'Broadcast messages to a specific class, a Year Group, all students, or the whole school.'}
+                    ? lang === 'ar'
+                      ? 'راسل جميع طلاب فصل محدد أو صف دراسي كامل أو جميع طلابك.'
+                      : 'Message all students in a specific class, an entire Year Group, or all students assigned to you.'
+                    : lang === 'ar'
+                      ? 'أرسل إعلاناً لفصل محدد أو صف دراسي أو كل الطلاب أو المدرسة بالكامل.'
+                      : 'Broadcast messages to a specific class, a Year Group, all students, or the whole school.'}
                 </p>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label
-                  className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer ${
+                  className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer min-w-0 ${
                     bcScope === 'class' ? 'border-teal-600 bg-teal-50/50' : 'border-slate-200'
                   }`}
                 >
@@ -912,16 +932,20 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                     name="bc-scope"
                     checked={bcScope === 'class'}
                     onChange={() => setBcScope('class')}
-                    className="mt-0.5 accent-teal-600"
+                    className="mt-0.5 accent-teal-600 shrink-0"
                   />
-                  <div>
-                    <p className="text-xs font-bold text-slate-900">Specific Class</p>
-                    <p className="text-[11px] text-slate-500">All students enrolled in one class</p>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 break-words">
+                      {lang === 'ar' ? 'فصل محدد' : 'Specific Class'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 break-words">
+                      {lang === 'ar' ? 'جميع الطلاب المسجلين في فصل واحد' : 'All students enrolled in one class'}
+                    </p>
                   </div>
                 </label>
 
                 <label
-                  className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer ${
+                  className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer min-w-0 ${
                     bcScope === 'year_group' ? 'border-teal-600 bg-teal-50/50' : 'border-slate-200'
                   }`}
                 >
@@ -930,16 +954,20 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                     name="bc-scope"
                     checked={bcScope === 'year_group'}
                     onChange={() => setBcScope('year_group')}
-                    className="mt-0.5 accent-teal-600"
+                    className="mt-0.5 accent-teal-600 shrink-0"
                   />
-                  <div>
-                    <p className="text-xs font-bold text-slate-900">Certain Year Group</p>
-                    <p className="text-[11px] text-slate-500">Every student in a chosen Year Group</p>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 break-words">
+                      {lang === 'ar' ? 'صف دراسي محدد' : 'Certain Year Group'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 break-words">
+                      {lang === 'ar' ? 'جميع الطلاب في الصف الدراسي المختار' : 'Every student in a chosen Year Group'}
+                    </p>
                   </div>
                 </label>
 
                 <label
-                  className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer ${
+                  className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer min-w-0 ${
                     bcScope === 'my_students' ? 'border-teal-600 bg-teal-50/50' : 'border-slate-200'
                   }`}
                 >
@@ -948,17 +976,21 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                     name="bc-scope"
                     checked={bcScope === 'my_students'}
                     onChange={() => setBcScope('my_students')}
-                    className="mt-0.5 accent-teal-600"
+                    className="mt-0.5 accent-teal-600 shrink-0"
                   />
-                  <div>
-                    <p className="text-xs font-bold text-slate-900">All My Students</p>
-                    <p className="text-[11px] text-slate-500">All students across your roster</p>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 break-words">
+                      {lang === 'ar' ? 'جميع طلابي' : 'All My Students'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 break-words">
+                      {lang === 'ar' ? 'كل الطلاب ضمن قائمتك' : 'All students across your roster'}
+                    </p>
                   </div>
                 </label>
 
                 {(currentUser.role === 'admin' || currentUser.role === 'owner') && (
                   <label
-                    className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer ${
+                    className={`flex items-start gap-2.5 rounded-xl border p-3.5 cursor-pointer min-w-0 ${
                       bcScope === 'school' ? 'border-teal-600 bg-teal-50/50' : 'border-slate-200'
                     }`}
                   >
@@ -967,11 +999,15 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                       name="bc-scope"
                       checked={bcScope === 'school'}
                       onChange={() => setBcScope('school')}
-                      className="mt-0.5 accent-teal-600"
+                      className="mt-0.5 accent-teal-600 shrink-0"
                     />
-                    <div>
-                      <p className="text-xs font-bold text-slate-900">Entire School</p>
-                      <p className="text-[11px] text-slate-500">Whole school staff &amp; students</p>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 break-words">
+                        {lang === 'ar' ? 'المدرسة بالكامل' : 'Entire School'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 break-words">
+                        {lang === 'ar' ? 'جميع طاقم المدرسة والطلاب' : 'Whole school staff & students'}
+                      </p>
                     </div>
                   </label>
                 )}
@@ -979,14 +1015,16 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
               {bcScope === 'class' && (
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Choose Class</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'اختر الفصل' : 'Choose Class'}
+                  </label>
                   <select
                     value={bcClassId || classes[0]?.id || ''}
                     onChange={(e) => setBcClassId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                   >
                     {classes.length === 0 ? (
-                      <option value="">No classes available</option>
+                      <option value="">{lang === 'ar' ? 'لا توجد فصول متاحة' : 'No classes available'}</option>
                     ) : (
                       classes.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -1000,14 +1038,16 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
               {bcScope === 'year_group' && (
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Choose Year Group</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'اختر الصف الدراسي' : 'Choose Year Group'}
+                  </label>
                   <select
                     value={bcYearGroup || yearGroupOptions[0] || ''}
                     onChange={(e) => setBcYearGroup(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                   >
                     {yearGroupOptions.length === 0 ? (
-                      <option value="">No Year Groups configured yet</option>
+                      <option value="">{lang === 'ar' ? 'لم يتم إعداد صفوف دراسية بعد' : 'No Year Groups configured yet'}</option>
                     ) : (
                       yearGroupOptions.map((yg) => (
                         <option key={yg} value={yg}>
@@ -1023,13 +1063,15 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {currentUser.role === 'owner' && (
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-700">School</label>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        {lang === 'ar' ? 'المدرسة' : 'School'}
+                      </label>
                       <select
                         value={bcSchoolId}
                         onChange={(e) => setBcSchoolId(e.target.value)}
                         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                       >
-                        <option value="">All Schools</option>
+                        <option value="">{lang === 'ar' ? 'جميع المدارس' : 'All Schools'}</option>
                         {schools.map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.name}
@@ -1039,15 +1081,19 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                     </div>
                   )}
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Audience</label>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {lang === 'ar' ? 'الجمهور المستهدف' : 'Audience'}
+                    </label>
                     <select
                       value={bcAudience}
                       onChange={(e) => setBcAudience(e.target.value as 'all' | 'students' | 'staff')}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                     >
-                      <option value="all">Everyone (Students, Teachers, Parents)</option>
-                      <option value="students">Students Only</option>
-                      <option value="staff">Staff Only</option>
+                      <option value="all">
+                        {lang === 'ar' ? 'الجميع (الطلاب والمعلمون وأولياء الأمور)' : 'Everyone (Students, Teachers, Parents)'}
+                      </option>
+                      <option value="students">{lang === 'ar' ? 'الطلاب فقط' : 'Students Only'}</option>
+                      <option value="staff">{lang === 'ar' ? 'الكادر الوظيفي فقط' : 'Staff Only'}</option>
                     </select>
                   </div>
                 </div>
@@ -1102,7 +1148,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                     onChange={(e) => setNewGroupSubjectId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                   >
-                    <option value="">Subject (optional)</option>
+                    <option value="">{lang === 'ar' ? 'المادة (اختياري)' : 'Subject (optional)'}</option>
                     {subjects.map((sub) => (
                       <option key={sub.id} value={sub.id}>
                         {sub.icon} {sub.name}
@@ -1110,7 +1156,9 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                     ))}
                   </select>
                   <div className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
-                    <p className="text-[11px] font-semibold text-slate-600">Select Group Members</p>
+                    <p className="text-[11px] font-semibold text-slate-600">
+                      {lang === 'ar' ? 'اختر أعضاء المجموعة' : 'Select Group Members'}
+                    </p>
                     {groupEligibleMembers.map((u) => {
                       const checked = newGroupMembers.includes(u.id);
                       return (
@@ -1134,16 +1182,22 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                     disabled={creatingGroup}
                     className="w-full rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
                   >
-                    {creatingGroup ? 'Creating…' : 'Create Private Group'}
+                    {creatingGroup
+                      ? lang === 'ar' ? 'جاري الإنشاء…' : 'Creating…'
+                      : lang === 'ar' ? 'إنشاء مجموعة خاصة' : 'Create Private Group'}
                   </button>
                 </form>
               )}
 
               {groups.length === 0 ? (
-                <p className="p-3 text-xs text-slate-500">
+                <p className="p-3 text-xs text-slate-500 break-words">
                   {canCreatePrivateGroup
-                    ? 'No subject groups yet. Create one above for private subject discussions.'
-                    : 'You are not in any private subject groups.'}
+                    ? lang === 'ar'
+                      ? 'لا توجد مجموعات مواد بعد. أنشئ واحدة أعلاه لمناقشات المادة الخاصة.'
+                      : 'No subject groups yet. Create one above for private subject discussions.'
+                    : lang === 'ar'
+                      ? 'لست عضواً في أي مجموعة مادة خاصة حالياً.'
+                      : 'You are not in any private subject groups.'}
                 </p>
               ) : (
                 <div className="space-y-1.5">
@@ -1195,7 +1249,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                       type="button"
                       onClick={async () => {
                         await apiRequest(`/api/chat-groups/${selectedGroup.id}`, { method: 'DELETE' });
-                        onNotify('Chat group deleted.', 'info');
+                        onNotify(lang === 'ar' ? 'تم حذف مجموعة المحادثة.' : 'Chat group deleted.', 'info');
                         await loadGroups();
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"

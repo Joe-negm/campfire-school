@@ -149,6 +149,7 @@ interface LanguageContextValue {
   setLang: (next: AppLang) => void;
   toggleLang: () => void;
   t: (key: string, fallback?: string) => string;
+  tr: (en: string, ar: string) => string;
 }
 
 const LanguageContext = createContext<LanguageContextValue>({
@@ -158,6 +159,7 @@ const LanguageContext = createContext<LanguageContextValue>({
   setLang: () => {},
   toggleLang: () => {},
   t: (k, fb) => fb || TRANSLATIONS[k]?.en || k,
+  tr: (en) => en,
 });
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -179,9 +181,10 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (entry) return entry[lang];
     return fallback ?? key;
   };
+  const tr = (en: string, ar: string): string => (lang === 'ar' ? ar : en);
 
   return (
-    <LanguageContext.Provider value={{ lang, dir, isRtl: lang === 'ar', setLang, toggleLang, t }}>
+    <LanguageContext.Provider value={{ lang, dir, isRtl: lang === 'ar', setLang, toggleLang, t, tr }}>
       {children}
     </LanguageContext.Provider>
   );

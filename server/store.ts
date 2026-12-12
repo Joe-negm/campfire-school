@@ -100,6 +100,10 @@ export interface StoredUser {
   whatsapp_enabled?: boolean;
   whatsapp_linked_at?: string | null;
   whatsapp_preferences?: WhatsAppNotificationPreferences;
+  created_by?: string | null;
+  created_by_name?: string | null;
+  created_by_role?: string | null;
+  session_version?: number;
   created_at: string;
 }
 
@@ -135,6 +139,78 @@ export interface PublicUser {
   whatsapp_enabled?: boolean;
   whatsapp_linked_at?: string | null;
   whatsapp_preferences?: WhatsAppNotificationPreferences;
+  created_by?: string | null;
+  created_by_name?: string | null;
+  created_by_role?: string | null;
+  created_at: string;
+}
+
+export interface SchoolCreationRequest {
+  id: string;
+  name: string;
+  district?: string;
+  notes?: string;
+  requested_by: string;
+  requested_by_name: string;
+  requested_by_role: UserRole;
+  requested_by_email?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewed_by?: string | null;
+  reviewed_by_name?: string | null;
+  reviewed_at?: string | null;
+  rejection_reason?: string | null;
+  created_school_id?: string | null;
+  created_at: string;
+}
+
+export interface RestrictedAccountRecord {
+  id: string;
+  original_user_id: string;
+  role: UserRole;
+  full_name: string;
+  school_id?: string | null;
+  school_name?: string;
+  class_id?: string | null;
+  year_group?: string | null;
+  department_id?: string | null;
+  staff_title?: string;
+  subject_ids?: string[];
+  child_ids?: string[];
+  former_identifier_hint: string;
+  blocked_identifiers_hmac: string[];
+  status: 'restricted' | 'reestablished';
+  removed_by: string;
+  removed_by_name: string;
+  removed_by_role: string;
+  removed_at: string;
+  reestablished_by?: string | null;
+  reestablished_by_name?: string | null;
+  reestablished_at?: string | null;
+  restored_user_id?: string | null;
+}
+
+export interface PushSubscriptionRecord {
+  id: string;
+  user_id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  user_agent?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OwnerAuditAlertRecord {
+  id: string;
+  event_type: 'school_added' | 'school_requested' | 'teacher_added' | 'user_removed' | 'user_reestablished';
+  actor_id: string;
+  actor_name: string;
+  actor_role: string;
+  summary: string;
+  school_id?: string | null;
+  school_name?: string | null;
+  target_id?: string | null;
+  target_name?: string | null;
   created_at: string;
 }
 
@@ -230,6 +306,13 @@ export interface StoredDatabase {
     theme_primary?: string | null;
     theme_secondary?: string | null;
     theme_accent?: string | null;
+    created_by?: string | null;
+    created_by_name?: string | null;
+    created_by_role?: string | null;
+    approved_by?: string | null;
+    approved_by_name?: string | null;
+    approved_at?: string | null;
+    is_demo?: boolean;
     updated_at?: string | null;
     created_at: string;
   }>;
@@ -740,6 +823,11 @@ export interface StoredDatabase {
   whatsapp_notifications: WhatsAppNotificationRecord[];
   platform_whatsapp_config?: StoredWhatsAppGatewayConfig | null;
   school_whatsapp_configs?: Record<string, StoredWhatsAppGatewayConfig>;
+  school_creation_requests?: SchoolCreationRequest[];
+  restricted_accounts?: RestrictedAccountRecord[];
+  push_subscriptions?: PushSubscriptionRecord[];
+  vapid_keys?: { publicKey: string; privateKey: string } | null;
+  owner_audit_alerts?: OwnerAuditAlertRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -770,11 +858,33 @@ export function verifyPassword(password: string, salt: string, expectedHash: str
   return crypto.timingSafeEqual(derived, expected);
 }
 
-export function signSessionToken(userId: string, role: UserRole): string {
+export function hashIdentifierForRestriction(raw: string): string {
+  const normalized = raw.trim().toLowerCase();
+  return crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`restrict-id-v1:${normalized}`)
+    .digest('hex');
+}
+
+export function maskIdentifierHint(raw?: string | null): string {
+  const s = (raw || '').trim();
+  if (!s) return '—';
+  const atIdx = s.indexOf('@');
+  if (atIdx > 0) {
+    const local = s.slice(0, atIdx);
+    const domain = s.slice(atIdx + 1);
+    const head = local.slice(0, 2);
+    return `${head}•••@${domain}`;
+  }
+  return `${s.slice(0, 2)}•••`;
+}
+
+export function signSessionToken(userId: string, role: UserRole, sessionVersion = 1): string {
   const payload = Buffer.from(
     JSON.stringify({
       uid: userId,
       role,
+      sv: sessionVersion,
       exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
     }),
     'utf8',
@@ -783,7 +893,7 @@ export function signSessionToken(userId: string, role: UserRole): string {
   return `${payload}.${sig}`;
 }
 
-export function verifySessionToken(token: string): { uid: string; role: UserRole } | null {
+export function verifySessionToken(token: string): { uid: string; role: UserRole; sv: number } | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
@@ -798,14 +908,18 @@ export function verifySessionToken(token: string): { uid: string; role: UserRole
     if (!parsed.uid || !parsed.role || typeof parsed.exp !== 'number' || parsed.exp < Date.now()) {
       return null;
     }
-    return { uid: parsed.uid, role: parsed.role };
+    return {
+      uid: parsed.uid,
+      role: parsed.role,
+      sv: typeof parsed.sv === 'number' ? parsed.sv : 1,
+    };
   } catch {
     return null;
   }
 }
 
 export function toPublicUser(user: StoredUser): PublicUser {
-  const { password_salt: _s, password_hash: _h, ...pub } = user;
+  const { password_salt: _s, password_hash: _h, session_version: _sv, ...pub } = user;
   return {
     ...pub,
     credentials_pending:
@@ -1216,6 +1330,11 @@ function createInitialSeed(): StoredDatabase {
     whatsapp_notifications: [],
     platform_whatsapp_config: null,
     school_whatsapp_configs: {},
+    school_creation_requests: [],
+    restricted_accounts: [],
+    push_subscriptions: [],
+    vapid_keys: null,
+    owner_audit_alerts: [],
   };
 }
 
@@ -1474,6 +1593,26 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
     Array.isArray(db.school_whatsapp_configs)
   ) {
     db.school_whatsapp_configs = {};
+    dirty = true;
+  }
+  if (!Array.isArray(db.school_creation_requests)) {
+    db.school_creation_requests = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.restricted_accounts)) {
+    db.restricted_accounts = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.push_subscriptions)) {
+    db.push_subscriptions = [];
+    dirty = true;
+  }
+  if (db.vapid_keys === undefined) {
+    db.vapid_keys = null;
+    dirty = true;
+  }
+  if (!Array.isArray(db.owner_audit_alerts)) {
+    db.owner_audit_alerts = [];
     dirty = true;
   }
   for (const c of db.classes) {

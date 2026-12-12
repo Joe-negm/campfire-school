@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import type {
   BillingSettings,
   PromoAllowedRole,
@@ -33,6 +34,8 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<BillingSettings>({
     instapay_handle: '',
@@ -81,11 +84,11 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
       setPromoCodes(data.promo_codes || []);
       setOrders(data.orders || []);
     } catch (err: any) {
-      onNotify(err.message || 'Could not load billing data.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تحميل بيانات الفوترة.' : 'Could not load billing data.'), 'error');
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, [ar, onNotify]);
 
   useEffect(() => {
     void loadOverview();
@@ -104,9 +107,9 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
         }),
       });
       setSettings(res.settings);
-      onNotify('InstaPay account settings saved!', 'success');
+      onNotify(ar ? 'تم حفظ إعدادات حساب إنستاباي!' : 'InstaPay account settings saved!', 'success');
     } catch (err: any) {
-      onNotify(err.message || 'Could not save InstaPay settings.', 'error');
+      onNotify(err.message || (ar ? 'تعذر حفظ إعدادات إنستاباي.' : 'Could not save InstaPay settings.'), 'error');
     } finally {
       setSavingSettings(false);
     }
@@ -115,7 +118,7 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
   const handleCreatePromo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (promoRoles.length === 0) {
-      onNotify('Select at least one role (Teacher, Parent, or Student).', 'error');
+      onNotify(ar ? 'اختر دوراً واحداً على الأقل (معلم، ولي أمر، أو طالب).' : 'Select at least one role (Teacher, Parent, or Student).', 'error');
       return;
     }
     setCreatingPromo(true);
@@ -134,9 +137,9 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
       setPromoCodes((prev) => [res.promo, ...prev]);
       setPromoCodeInput('');
       setPromoGiftNote('');
-      onNotify(`Created gift promo code ${res.promo.code}!`, 'success');
+      onNotify(ar ? `تم إنشاء كود هدية ${res.promo.code}!` : `Created gift promo code ${res.promo.code}!`, 'success');
     } catch (err: any) {
-      onNotify(err.message || 'Could not create promo code.', 'error');
+      onNotify(err.message || (ar ? 'تعذر إنشاء كود الخصم.' : 'Could not create promo code.'), 'error');
     } finally {
       setCreatingPromo(false);
     }
@@ -149,9 +152,14 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
         body: JSON.stringify({ active: !promo.active }),
       });
       setPromoCodes((prev) => prev.map((p) => (p.id === promo.id ? res.promo : p)));
-      onNotify(`Promo code ${promo.code} ${res.promo.active ? 'enabled' : 'paused'}.`, 'info');
+      onNotify(
+        ar
+          ? `تم ${res.promo.active ? 'تفعيل' : 'إيقاف'} الكود ${promo.code}.`
+          : `Promo code ${promo.code} ${res.promo.active ? 'enabled' : 'paused'}.`,
+        'info',
+      );
     } catch (err: any) {
-      onNotify(err.message || 'Could not update promo code.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تحديث كود الخصم.' : 'Could not update promo code.'), 'error');
     }
   };
 
@@ -159,9 +167,9 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
     try {
       await apiRequest(`/api/owner/billing/promo-codes/${promo.id}`, { method: 'DELETE' });
       setPromoCodes((prev) => prev.filter((p) => p.id !== promo.id));
-      onNotify(`Deleted promo code ${promo.code}.`, 'info');
+      onNotify(ar ? `تم حذف الكود ${promo.code}.` : `Deleted promo code ${promo.code}.`, 'info');
     } catch (err: any) {
-      onNotify(err.message || 'Could not delete promo code.', 'error');
+      onNotify(err.message || (ar ? 'تعذر حذف كود الخصم.' : 'Could not delete promo code.'), 'error');
     }
   };
 
@@ -174,12 +182,14 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
       });
       setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
       onNotify(
-        decision === 'approve' ? 'InstaPay payment approved and account activated!' : 'Order marked as rejected.',
+        decision === 'approve'
+          ? ar ? 'تم قبول دفعة إنستاباي وتفعيل الحساب!' : 'InstaPay payment approved and account activated!'
+          : ar ? 'تم رفض الطلب.' : 'Order marked as rejected.',
         decision === 'approve' ? 'success' : 'info',
       );
       await onRefresh();
     } catch (err: any) {
-      onNotify(err.message || 'Could not update order.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تحديث الطلب.' : 'Could not update order.'), 'error');
     } finally {
       setBusyOrderId(null);
     }
@@ -202,14 +212,20 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
       onNotify(
         waived
           ? durationDays
-            ? `Removed subscription fee for ${target.full_name} for ${durationDays} days.`
-            : `Removed subscription fee for ${target.full_name} (lifetime).`
-          : `Restored standard fee status for ${target.full_name}.`,
+            ? ar
+              ? `تم إعفاء ${target.full_name} من الرسوم لمدة ${durationDays} يوماً.`
+              : `Removed subscription fee for ${target.full_name} for ${durationDays} days.`
+            : ar
+              ? `تم إعفاء ${target.full_name} من الرسوم مدى الحياة.`
+              : `Removed subscription fee for ${target.full_name} (lifetime).`
+          : ar
+            ? `تمت استعادة الرسوم القياسية لحساب ${target.full_name}.`
+            : `Restored standard fee status for ${target.full_name}.`,
         'success',
       );
       await onRefresh();
     } catch (err: any) {
-      onNotify(err.message || 'Could not update fee waiver.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تحديث الإعفاء من الرسوم.' : 'Could not update fee waiver.'), 'error');
     } finally {
       setBusyUserId(null);
     }
@@ -218,10 +234,18 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
   const copyCode = async (text: string, label: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      onNotify(`${label} copied!`, 'success');
+      onNotify(ar ? `تم نسخ ${label}!` : `${label} copied!`, 'success');
     } catch {
-      onNotify(`Could not copy ${label.toLowerCase()}.`, 'error');
+      onNotify(ar ? `تعذر نسخ ${label}.` : `Could not copy ${label.toLowerCase()}.`, 'error');
     }
+  };
+
+  const roleLabel = (role: string) => {
+    if (!ar) return role;
+    if (role === 'teacher') return 'معلم';
+    if (role === 'parent') return 'ولي أمر';
+    if (role === 'student') return 'طالب';
+    return role;
   };
 
   const toggleRoleSelection = (role: PromoAllowedRole) => {
@@ -251,34 +275,40 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-2xl font-bold text-slate-900">Subscriptions, InstaPay &amp; Gift Promo Codes</h2>
-        <p className="mt-0.5 text-sm text-slate-600">
-          Link your InstaPay account, approve incoming subscriptions, remove fees for Teachers, Parents, or Students, and generate timed or lifetime gift promo codes.
+        <h2 className="text-2xl font-bold text-slate-900">
+          {ar ? 'الاشتراكات وإنستاباي وأكواد الهدايا' : 'Subscriptions, InstaPay & Gift Promo Codes'}
+        </h2>
+        <p className="mt-0.5 text-sm text-slate-600 break-words">
+          {ar
+            ? 'اربط حساب إنستاباي، واعتمد الاشتراكات الواردة، وأزل الرسوم للمعلمين وأولياء الأمور والطلاب، وأنشئ أكواد هدايا مؤقتة أو مدى الحياة.'
+            : 'Link your InstaPay account, approve incoming subscriptions, remove fees for Teachers, Parents, or Students, and generate timed or lifetime gift promo codes.'}
         </p>
       </div>
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Teacher Plan</p>
+          <p className="text-xs text-slate-500">{ar ? 'باقة المعلم' : 'Teacher Plan'}</p>
           <p className="mt-1 font-mono-num text-lg font-bold text-slate-900">
-            {settings.teacher_annual_fee_per_student} {settings.currency}/student
+            {settings.teacher_annual_fee_per_student} {settings.currency}/{ar ? 'طالب' : 'student'}
           </p>
-          <p className="text-[11px] text-slate-500">Min {settings.teacher_min_students} students/yr</p>
+          <p className="text-[11px] text-slate-500">
+            {ar ? `الحد الأدنى ${settings.teacher_min_students} طالب/سنة` : `Min ${settings.teacher_min_students} students/yr`}
+          </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Parent Plan</p>
+          <p className="text-xs text-slate-500">{ar ? 'باقة ولي الأمر' : 'Parent Plan'}</p>
           <p className="mt-1 font-mono-num text-lg font-bold text-slate-900">
-            {settings.parent_annual_fee.toLocaleString()} {settings.currency}/yr
+            {settings.parent_annual_fee.toLocaleString()} {settings.currency}/{ar ? 'سنة' : 'yr'}
           </p>
-          <p className="text-[11px] text-slate-500">For 1 student annually</p>
+          <p className="text-[11px] text-slate-500">{ar ? 'لطالب واحد سنوياً' : 'For 1 student annually'}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Pending InstaPay Orders</p>
+          <p className="text-xs text-slate-500">{ar ? 'طلبات إنستاباي المعلقة' : 'Pending InstaPay Orders'}</p>
           <p className="mt-1 font-mono-num text-2xl font-bold text-amber-600">{pendingOrdersCount}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Fee-Waived Accounts</p>
+          <p className="text-xs text-slate-500">{ar ? 'الحسابات المعفاة من الرسوم' : 'Fee-Waived Accounts'}</p>
           <p className="mt-1 font-mono-num text-2xl font-bold text-emerald-700">{waivedUsersCount}</p>
         </div>
       </div>
@@ -292,16 +322,21 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
         >
           <div className="flex items-center gap-2 text-base font-bold text-slate-900">
             <CreditCard className="h-4 w-4 text-blue-700" />
-            Link Your InstaPay Account
+            {ar ? 'ربط حساب إنستاباي' : 'Link Your InstaPay Account'}
           </div>
           <p className="text-xs text-slate-500">
-            Shown on the landing Subscribe screen so Parents and Teachers know exactly where to send annual InstaPay transfers.
+            {ar
+              ? 'يظهر في شاشة الاشتراك حتى يعرف أولياء الأمور والمعلمون حساب التحويل الصحيح.'
+              : 'Shown on the landing Subscribe screen so Parents and Teachers know exactly where to send annual InstaPay transfers.'}
           </p>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Beneficiary / Display Name</label>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              {ar ? 'اسم المستفيد / العرض' : 'Beneficiary / Display Name'}
+            </label>
             <input
               type="text"
-              placeholder="e.g. Campfire Education / Ahmed Hassan"
+              dir="auto"
+              placeholder={ar ? 'مثال: Campfire Education / أحمد حسن' : 'e.g. Campfire Education / Ahmed Hassan'}
               value={instapayAccountName}
               onChange={(e) => setInstapayAccountName(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
@@ -309,10 +344,11 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">
-              InstaPay Address / Phone / IPA Handle
+              {ar ? 'عنوان إنستاباي / الهاتف / IPA' : 'InstaPay Address / Phone / IPA Handle'}
             </label>
             <input
               type="text"
+              dir="ltr"
               placeholder="e.g. myaccount@instapay or 010xxxxxxxx"
               value={instapayHandle}
               onChange={(e) => setInstapayHandle(e.target.value)}
@@ -321,10 +357,11 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">
-              InstaPay Payment Link (optional)
+              {ar ? 'رابط الدفع عبر إنستاباي (اختياري)' : 'InstaPay Payment Link (optional)'}
             </label>
             <input
               type="url"
+              dir="ltr"
               placeholder="https://ipn.eg/S/..."
               value={instapayLink}
               onChange={(e) => setInstapayLink(e.target.value)}
@@ -336,7 +373,7 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
             disabled={savingSettings}
             className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
           >
-            {savingSettings ? 'Saving InstaPay Details…' : 'Save InstaPay Account'}
+            {savingSettings ? (ar ? 'جارٍ حفظ بيانات إنستاباي…' : 'Saving InstaPay Details…') : ar ? 'حفظ حساب إنستاباي' : 'Save InstaPay Account'}
           </button>
         </form>
 
@@ -347,19 +384,22 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
         >
           <div className="flex items-center gap-2 text-base font-bold text-slate-900">
             <Gift className="h-4 w-4 text-amber-600" />
-            Generate Gift Promo Code (Timed or Lifetime)
+            {ar ? 'إنشاء كود هدية (مؤقت أو مدى الحياة)' : 'Generate Gift Promo Code (Timed or Lifetime)'}
           </div>
           <p className="text-xs text-slate-500">
-            Remove subscription fees for a specific duration or for lifetime. Share generated codes as gifts with Teachers, Parents, or Students.
+            {ar
+              ? 'أزل رسوم الاشتراك لمدة محددة أو مدى الحياة، وشارك الأكواد كهدايا للمعلمين أو أولياء الأمور أو الطلاب.'
+              : 'Remove subscription fees for a specific duration or for lifetime. Share generated codes as gifts with Teachers, Parents, or Students.'}
           </p>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Code (leave blank to auto-generate)
+                {ar ? 'الكود (اتركه فارغاً للتوليد التلقائي)' : 'Code (leave blank to auto-generate)'}
               </label>
               <input
                 type="text"
+                dir="ltr"
                 placeholder="e.g. GIFT2026"
                 value={promoCodeInput}
                 onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
@@ -368,20 +408,24 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Fee Removal Duration</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                {ar ? 'مدة الإعفاء من الرسوم' : 'Fee Removal Duration'}
+              </label>
               <select
                 value={promoDurationType}
                 onChange={(e) => setPromoDurationType(e.target.value as 'timed' | 'lifetime')}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
-                <option value="timed">Specific Time (Days)</option>
-                <option value="lifetime">Lifetime Free</option>
+                <option value="timed">{ar ? 'مدة محددة (بالأيام)' : 'Specific Time (Days)'}</option>
+                <option value="lifetime">{ar ? 'مجاني مدى الحياة' : 'Lifetime Free'}</option>
               </select>
             </div>
 
             {promoDurationType === 'timed' ? (
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Free Days</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {ar ? 'الأيام المجانية' : 'Free Days'}
+                </label>
                 <input
                   type="number"
                   min={1}
@@ -393,9 +437,11 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
               </div>
             ) : (
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Access Length</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {ar ? 'مدة الوصول' : 'Access Length'}
+                </label>
                 <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
-                  Lifetime Access (Never Expires)
+                  {ar ? 'وصول مدى الحياة (لا ينتهي)' : 'Lifetime Access (Never Expires)'}
                 </div>
               </div>
             )}
@@ -403,7 +449,7 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
 
           {promoDurationType === 'timed' && (
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="font-semibold text-slate-500">Quick presets:</span>
+              <span className="font-semibold text-slate-500">{ar ? 'اختيارات سريعة:' : 'Quick presets:'}</span>
               {[7, 30, 90, 180, 365].map((days) => (
                 <button
                   key={days}
@@ -415,7 +461,7 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                       : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  {days === 365 ? '1 Year (365d)' : `${days} days`}
+                  {days === 365 ? (ar ? 'سنة (365 يوماً)' : '1 Year (365d)') : ar ? `${days} يوم` : `${days} days`}
                 </button>
               ))}
             </div>
@@ -424,7 +470,7 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
             <div className="sm:col-span-5">
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Who Can Redeem This Gift Code?
+                {ar ? 'من يمكنه استخدام كود الهدية؟' : 'Who Can Redeem This Gift Code?'}
               </label>
               <div className="flex flex-wrap gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
                 {(['teacher', 'parent', 'student'] as PromoAllowedRole[]).map((r) => (
@@ -434,13 +480,15 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                       checked={promoRoles.includes(r)}
                       onChange={() => toggleRoleSelection(r)}
                     />
-                    <span>{r}s</span>
+                    <span>{ar ? roleLabel(r) : `${r}s`}</span>
                   </label>
                 ))}
               </div>
             </div>
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Max Uses</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                {ar ? 'أقصى استخدام' : 'Max Uses'}
+              </label>
               <input
                 type="number"
                 min={1}
@@ -451,10 +499,13 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
               />
             </div>
             <div className="sm:col-span-5">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Gift Note (optional)</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                {ar ? 'ملاحظة الهدية (اختياري)' : 'Gift Note (optional)'}
+              </label>
               <input
                 type="text"
-                placeholder="e.g. Eid gift / Scholarship pass"
+                dir="auto"
+                placeholder={ar ? 'مثال: هدية العيد / منحة دراسية' : 'e.g. Eid gift / Scholarship pass'}
                 value={promoGiftNote}
                 onChange={(e) => setPromoGiftNote(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -468,7 +519,7 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            {creatingPromo ? 'Generating…' : 'Generate Gift Promo Code'}
+            {creatingPromo ? (ar ? 'جارٍ الإنشاء…' : 'Generating…') : ar ? 'إنشاء كود الهدية' : 'Generate Gift Promo Code'}
           </button>
         </form>
       </div>
@@ -477,25 +528,27 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
       <div className="rounded-xl border border-slate-200 bg-white p-5">
         <div className="mb-3 flex items-center justify-between gap-2">
           <h3 className="text-base font-bold text-slate-900">
-            Generated Gift Promo Codes ({promoCodes.length})
+            {ar ? `أكواد الهدايا المنشأة (${promoCodes.length})` : `Generated Gift Promo Codes (${promoCodes.length})`}
           </h3>
         </div>
         {loading ? (
-          <p className="text-xs text-slate-500">Loading promo codes…</p>
+          <p className="text-xs text-slate-500">{ar ? 'جارٍ تحميل الأكواد…' : 'Loading promo codes…'}</p>
         ) : promoCodes.length === 0 ? (
-          <p className="text-xs text-slate-500">No promo codes generated yet. Create one above to gift free access.</p>
+          <p className="text-xs text-slate-500">
+            {ar ? 'لم يتم إنشاء أكواد هدايا بعد. أنشئ كوداً أعلاه لمنح وصول مجاني.' : 'No promo codes generated yet. Create one above to gift free access.'}
+          </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[720px] border-collapse text-start text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                  <th className="px-3 py-2.5 whitespace-nowrap">Code</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Fee Removal</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Gift Roles</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Uses</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Gift Note</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
-                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Actions</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap text-start">{ar ? 'الكود' : 'Code'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap text-start">{ar ? 'الإعفاء' : 'Fee Removal'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap text-start">{ar ? 'الفئات المتاحة' : 'Gift Roles'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap text-start">{ar ? 'الاستخدام' : 'Uses'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap text-start">{ar ? 'ملاحظة الهدية' : 'Gift Note'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap text-start">{ar ? 'الحالة' : 'Status'}</th>
+                  <th className="px-3 py-2.5 text-end whitespace-nowrap">{ar ? 'الإجراءات' : 'Actions'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -506,25 +559,27 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                         <span>{p.code}</span>
                         <button
                           type="button"
-                          onClick={() => void copyCode(p.code, 'Promo code')}
+                          onClick={() => void copyCode(p.code, ar ? 'كود الهدية' : 'Promo code')}
                           className="rounded border border-slate-200 p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
-                          title="Copy promo code"
+                          title={ar ? 'نسخ كود الهدية' : 'Copy promo code'}
                         >
                           <Copy className="h-3 w-3" />
                         </button>
                       </div>
                     </td>
                     <td className="px-3 py-2.5 font-semibold text-emerald-700">
-                      {p.duration_type === 'lifetime' ? 'Lifetime Free' : `${p.duration_days} Days Free`}
+                      {p.duration_type === 'lifetime'
+                        ? ar ? 'مجاني مدى الحياة' : 'Lifetime Free'
+                        : ar ? `${p.duration_days} يوماً مجاناً` : `${p.duration_days} Days Free`}
                     </td>
                     <td className="px-3 py-2.5 capitalize text-slate-700">
-                      {p.allowed_roles.join(', ')}
+                      {p.allowed_roles.map((r) => roleLabel(r)).join(ar ? '، ' : ', ')}
                     </td>
                     <td className="px-3 py-2.5 tabular-nums">
                       <span className="font-semibold">{p.used_count}</span> / {p.max_uses}
                       {p.redeemed_by.length > 0 && (
                         <span className="block text-[10px] text-slate-500">
-                          Last: {p.redeemed_by[p.redeemed_by.length - 1].user_name}
+                          {ar ? 'آخر مستخدم:' : 'Last:'} {p.redeemed_by[p.redeemed_by.length - 1].user_name}
                         </span>
                       )}
                     </td>
@@ -535,23 +590,23 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                           p.active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
                         }`}
                       >
-                        {p.active ? 'Active' : 'Paused'}
+                        {p.active ? (ar ? 'نشط' : 'Active') : ar ? 'متوقف' : 'Paused'}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 text-right">
+                    <td className="px-3 py-2.5 text-end">
                       <div className="flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => void handleTogglePromo(p)}
                           className="rounded border border-slate-200 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                         >
-                          {p.active ? 'Pause' : 'Enable'}
+                          {p.active ? (ar ? 'إيقاف' : 'Pause') : ar ? 'تفعيل' : 'Enable'}
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleDeletePromo(p)}
                           className="rounded border border-rose-200 p-1 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                          title="Delete promo code"
+                          title={ar ? 'حذف الكود' : 'Delete promo code'}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -568,21 +623,23 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
       {/* Incoming InstaPay Subscription Orders */}
       <div className="rounded-xl border border-slate-200 bg-white p-5">
         <h3 className="mb-3 text-base font-bold text-slate-900">
-          InstaPay &amp; Subscription Orders ({orders.length})
+          {ar ? `طلبات إنستاباي والاشتراكات (${orders.length})` : `InstaPay & Subscription Orders (${orders.length})`}
         </h3>
         {orders.length === 0 ? (
-          <p className="text-xs text-slate-500">No subscription orders submitted yet.</p>
+          <p className="text-xs text-slate-500">
+            {ar ? 'لم يتم تقديم طلبات اشتراك بعد.' : 'No subscription orders submitted yet.'}
+          </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[740px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[740px] border-collapse text-start text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                  <th className="px-3 py-2.5 whitespace-nowrap">Subscriber</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Plan &amp; Seats</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">InstaPay / Promo</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Total</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
-                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Verification</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap text-start">{ar ? 'المشترك' : 'Subscriber'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap text-start">{ar ? 'الباقة والمقاعد' : 'Plan & Seats'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap text-start">{ar ? 'إنستاباي / الكود' : 'InstaPay / Promo'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap text-start">{ar ? 'الإجمالي' : 'Total'}</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap text-start">{ar ? 'الحالة' : 'Status'}</th>
+                  <th className="px-3 py-2.5 text-end whitespace-nowrap">{ar ? 'التحقق' : 'Verification'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -591,34 +648,40 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                     <td className="px-3 py-2.5">
                       <p className="font-bold text-slate-900">{ord.subscriber_name}</p>
                       <p className="text-[11px] text-slate-500 capitalize">
-                        {ord.subscriber_role} · {ord.subscriber_email || '—'}
+                        {roleLabel(ord.subscriber_role)} · {ord.subscriber_email || '—'}
                       </p>
                       {ord.child_username && (
                         <p className="text-[11px] text-teal-700">
-                          Child: {ord.child_name} (@{ord.child_username})
+                          {ar ? 'الطالب:' : 'Child:'} {ord.child_name} (@{ord.child_username})
                         </p>
                       )}
                     </td>
                     <td className="px-3 py-2.5">
                       <p className="font-semibold text-slate-800">
-                        {ord.plan_type === 'teacher_annual' ? 'Teacher Annual' : 'Parent Annual'}
+                        {ord.plan_type === 'teacher_annual'
+                          ? ar ? 'الباقة السنوية للمعلم' : 'Teacher Annual'
+                          : ar ? 'الباقة السنوية لولي الأمر' : 'Parent Annual'}
                       </p>
                       <p className="text-[11px] text-slate-500 tabular-nums">
-                        {ord.student_count} student{ord.student_count === 1 ? '' : 's'}
+                        {ar
+                          ? `${ord.student_count} طالب`
+                          : `${ord.student_count} student${ord.student_count === 1 ? '' : 's'}`}
                       </p>
                     </td>
                     <td className="px-3 py-2.5">
                       {ord.promo_code ? (
                         <span className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 font-mono font-semibold text-amber-900">
-                          Gift: {ord.promo_code}
+                          {ar ? `هدية: ${ord.promo_code}` : `Gift: ${ord.promo_code}`}
                         </span>
                       ) : (
                         <div>
                           <p className="font-mono font-semibold text-slate-800">
-                            Ref: {ord.instapay_reference || '—'}
+                            {ar ? `مرجع: ${ord.instapay_reference || '—'}` : `Ref: ${ord.instapay_reference || '—'}`}
                           </p>
                           {ord.instapay_sender && (
-                            <p className="text-[11px] text-slate-500">From: {ord.instapay_sender}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {ar ? `من: ${ord.instapay_sender}` : `From: ${ord.instapay_sender}`}
+                            </p>
                           )}
                         </div>
                       )}
@@ -637,13 +700,13 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                         }`}
                       >
                         {ord.status === 'active'
-                          ? 'Active'
+                          ? ar ? 'نشط' : 'Active'
                           : ord.status === 'pending_verification'
-                            ? 'Pending InstaPay Check'
-                            : 'Rejected'}
+                            ? ar ? 'بانتظار مراجعة إنستاباي' : 'Pending InstaPay Check'
+                            : ar ? 'مرفوض' : 'Rejected'}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 text-right">
+                    <td className="px-3 py-2.5 text-end">
                       {ord.status === 'pending_verification' ? (
                         <div className="flex justify-end gap-2">
                           <button
@@ -652,7 +715,7 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                             onClick={() => void handleVerifyOrder(ord.id, 'approve')}
                             className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                            <CheckCircle2 className="h-3.5 w-3.5" /> {ar ? 'موافقة' : 'Approve'}
                           </button>
                           <button
                             type="button"
@@ -660,7 +723,7 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                             onClick={() => void handleVerifyOrder(ord.id, 'reject')}
                             className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
                           >
-                            <XCircle className="h-3.5 w-3.5" /> Reject
+                            <XCircle className="h-3.5 w-3.5" /> {ar ? 'رفض' : 'Reject'}
                           </button>
                         </div>
                       ) : (
@@ -680,17 +743,21 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
       {/* Owner Fee Waiver Manager (Teachers, Parents, Students) */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
               <ShieldCheck className="h-4 w-4 text-teal-700" />
-              Remove / Waive Fees for Teachers, Parents &amp; Students
+              {ar ? 'إزالة / إعفاء الرسوم للمعلمين وأولياء الأمور والطلاب' : 'Remove / Waive Fees for Teachers, Parents & Students'}
             </h3>
-            <p className="text-xs text-slate-500">
-              Remove subscription fees permanently (lifetime) or for a custom number of days on any Teacher, Parent, or Student account.
+            <p className="text-xs text-slate-500 break-words">
+              {ar
+                ? 'أزل رسوم الاشتراك بشكل دائم (مدى الحياة) أو لعدد مخصص من الأيام لأي معلم أو ولي أمر أو طالب.'
+                : 'Remove subscription fees permanently (lifetime) or for a custom number of days on any Teacher, Parent, or Student account.'}
             </p>
           </div>
-          <div className="flex items-center gap-2 text-xs">
-            <label className="font-semibold text-slate-600">Timed Waiver Days:</label>
+          <div className="flex items-center gap-2 text-xs shrink-0">
+            <label className="font-semibold text-slate-600">
+              {ar ? 'أيام الإعفاء المؤقت:' : 'Timed Waiver Days:'}
+            </label>
             <input
               type="number"
               min={1}
@@ -704,13 +771,13 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+            <Search className="pointer-events-none absolute start-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
             <input
               type="search"
-              placeholder="Search teacher, parent, or student…"
+              placeholder={ar ? 'ابحث عن معلم أو ولي أمر أو طالب…' : 'Search teacher, parent, or student…'}
               value={userSearch}
               onChange={(e) => setUserSearch(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-1.5 text-xs"
+              className="w-full rounded-lg border border-slate-300 ps-8 pe-3 py-1.5 text-xs"
             />
           </div>
           {(['all', 'teacher', 'parent', 'student'] as const).map((r) => (
@@ -724,45 +791,53 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              {r === 'all' ? 'All Accounts' : `${r}s`}
+              {r === 'all' ? (ar ? 'كل الحسابات' : 'All Accounts') : ar ? roleLabel(r) : `${r}s`}
             </button>
           ))}
         </div>
 
         <div className="overflow-x-auto max-h-96 overflow-y-auto">
-          <table className="w-full min-w-[600px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[600px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                <th className="px-3 py-2 whitespace-nowrap">Account</th>
-                <th className="px-3 py-2 whitespace-nowrap">Role</th>
-                <th className="px-3 py-2 whitespace-nowrap">Subscription / Fee Status</th>
-                <th className="px-3 py-2 text-right whitespace-nowrap">Owner Fee Actions</th>
+                <th className="px-3 py-2 whitespace-nowrap text-start">{ar ? 'الحساب' : 'Account'}</th>
+                <th className="px-3 py-2 whitespace-nowrap text-start">{ar ? 'الدور' : 'Role'}</th>
+                <th className="px-3 py-2 whitespace-nowrap text-start">{ar ? 'حالة الاشتراك / الرسوم' : 'Subscription / Fee Status'}</th>
+                <th className="px-3 py-2 text-end whitespace-nowrap">{ar ? 'إجراءات المالك للرسوم' : 'Owner Fee Actions'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {eligibleUsers.map((u) => {
                 const statusLabel = u.subscription_waived
                   ? u.waiver_expires_at
-                    ? `Fee Waived until ${new Date(u.waiver_expires_at).toLocaleDateString()}`
-                    : 'Fee Waived (Lifetime)'
+                    ? ar
+                      ? `معفى من الرسوم حتى ${new Date(u.waiver_expires_at).toLocaleDateString()}`
+                      : `Fee Waived until ${new Date(u.waiver_expires_at).toLocaleDateString()}`
+                    : ar
+                      ? 'معفى من الرسوم (مدى الحياة)'
+                      : 'Fee Waived (Lifetime)'
                   : u.subscription_status === 'pending_payment'
-                    ? 'Pending InstaPay Check'
+                    ? ar ? 'بانتظار مراجعة إنستاباي' : 'Pending InstaPay Check'
                     : u.subscription_status === 'active' && u.subscription_expires_at
-                      ? `Active until ${new Date(u.subscription_expires_at).toLocaleDateString()}`
+                      ? ar
+                        ? `نشط حتى ${new Date(u.subscription_expires_at).toLocaleDateString()}`
+                        : `Active until ${new Date(u.subscription_expires_at).toLocaleDateString()}`
                       : u.trial_ends_at
-                        ? `Trial ends ${new Date(u.trial_ends_at).toLocaleDateString()}`
-                        : 'Standard Active';
+                        ? ar
+                          ? `تنتهي التجربة ${new Date(u.trial_ends_at).toLocaleDateString()}`
+                          : `Trial ends ${new Date(u.trial_ends_at).toLocaleDateString()}`
+                        : ar ? 'نشط قياسياً' : 'Standard Active';
 
                 return (
                   <tr key={u.id}>
                     <td className="px-3 py-2.5">
                       <p className="font-bold text-slate-900">{u.full_name}</p>
                       <p className="text-[11px] text-slate-500">
-                        {u.email || u.username || 'Pending login'}
+                        {u.email || u.username || (ar ? 'بانتظار الدخول' : 'Pending login')}
                         {u.school_name ? ` · ${u.school_name}` : ''}
                       </p>
                     </td>
-                    <td className="px-3 py-2.5 capitalize font-semibold text-slate-700">{u.role}</td>
+                    <td className="px-3 py-2.5 capitalize font-semibold text-slate-700">{roleLabel(u.role)}</td>
                     <td className="px-3 py-2.5">
                       <span
                         className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold ${
@@ -777,12 +852,12 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                         {statusLabel}
                       </span>
                       {u.redeemed_promo_code && (
-                        <span className="ml-1.5 font-mono text-[10px] text-amber-700">
+                        <span className="ms-1.5 font-mono text-[10px] text-amber-700">
                           [{u.redeemed_promo_code}]
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-right">
+                    <td className="px-3 py-2.5 text-end">
                       <div className="flex flex-wrap justify-end gap-1.5">
                         <button
                           type="button"
@@ -790,7 +865,7 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                           onClick={() => void handleWaiveUser(u, true, null)}
                           className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
                         >
-                          Remove Fee (Lifetime)
+                          {ar ? 'إزالة الرسوم (مدى الحياة)' : 'Remove Fee (Lifetime)'}
                         </button>
                         <button
                           type="button"
@@ -798,7 +873,7 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                           onClick={() => void handleWaiveUser(u, true, timedWaiverDays)}
                           className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
                         >
-                          Free {timedWaiverDays}d
+                          {ar ? `مجاني ${timedWaiverDays} ي` : `Free ${timedWaiverDays}d`}
                         </button>
                         {u.subscription_waived && (
                           <button
@@ -807,7 +882,7 @@ export const BillingManagementView: React.FC<BillingManagementViewProps> = ({
                             onClick={() => void handleWaiveUser(u, false)}
                             className="rounded-lg border border-rose-200 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
                           >
-                            Revoke
+                            {ar ? 'إلغاء الإعفاء' : 'Revoke'}
                           </button>
                         )}
                       </div>

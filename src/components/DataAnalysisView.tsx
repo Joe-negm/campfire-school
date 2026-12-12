@@ -17,6 +17,7 @@ import {
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { apiRequest } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { getAccessibleSubjectIds } from '../lib/hierarchy';
 import { exportJsonToExcel } from '../lib/ranking';
 import {
@@ -75,14 +76,14 @@ function makeEmptyAnalysisQuestion(index: number, defaultPaperId = 'paper-1'): D
   };
 }
 
-function getMasteryLabel(pct: number): { label: string; barCls: string; textCls: string } {
+function getMasteryLabel(pct: number, ar = false): { label: string; barCls: string; textCls: string } {
   if (pct >= 80) {
-    return { label: 'Mastered', barCls: 'bg-emerald-600', textCls: 'text-emerald-700' };
+    return { label: ar ? 'متمكن' : 'Mastered', barCls: 'bg-emerald-600', textCls: 'text-emerald-700' };
   }
   if (pct >= 60) {
-    return { label: 'Developing', barCls: 'bg-amber-500', textCls: 'text-amber-700' };
+    return { label: ar ? 'قيد التطور' : 'Developing', barCls: 'bg-amber-500', textCls: 'text-amber-700' };
   }
-  return { label: 'Needs Support', barCls: 'bg-rose-600', textCls: 'text-rose-700' };
+  return { label: ar ? 'يحتاج دعماً' : 'Needs Support', barCls: 'bg-rose-600', textCls: 'text-rose-700' };
 }
 
 export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
@@ -98,6 +99,8 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   addOnly = false,
   onNotify,
 }) => {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
   const canAdd = !readOnly || addOnly;
   const [assessments, setAssessments] = useState<StandardsAssessment[]>([]);
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
@@ -177,12 +180,12 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       setSubmissions(qzRes.submissions || []);
       return list;
     } catch (err: any) {
-      onNotify(err.message || 'Could not load data analysis records.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تحميل سجلات تحليل البيانات.' : 'Could not load data analysis records.'), 'error');
       return [] as StandardsAssessment[];
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, [ar, onNotify]);
 
   const populateFromAssessment = useCallback((a: StandardsAssessment | null) => {
     setConfirmDeleteId(null);
@@ -341,7 +344,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       .map((s) => s.trim())
       .filter(Boolean);
     if (parts.length === 0) {
-      onNotify('Enter a standard code (e.g. CAM-M-6Nf.03 or EDX-MA-N2).', 'error');
+      onNotify(ar ? 'أدخل رمز معيار (مثال: CAM-M-6Nf.03 أو EDX-MA-N2).' : 'Enter a standard code (e.g. CAM-M-6Nf.03 or EDX-MA-N2).', 'error');
       return;
     }
     for (const part of parts) {
@@ -349,16 +352,24 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
     }
     setCustomStdCode('');
     setCustomStdMeaning('');
-    onNotify(`Added ${parts.length} standard(s) to the dropdown list.`, 'success');
+    onNotify(
+      ar ? `تمت إضافة ${parts.length} معيار إلى القائمة المنسدلة.` : `Added ${parts.length} standard(s) to the dropdown list.`,
+      'success',
+    );
   };
 
   // Papers management
   const handleAddPaper = () => {
-    const label = newPaperTitle.trim() || `Paper ${papers.length + 1}`;
+    const label = newPaperTitle.trim() || (ar ? `الورقة ${papers.length + 1}` : `Paper ${papers.length + 1}`);
     const id = `paper-${papers.length + 1}-${Date.now().toString(36).slice(-4)}`;
     setPapers((prev) => [...prev, { id, name: label }]);
     setNewPaperTitle('');
-    onNotify(`Added ${label}. Assign any question to ${label} using its paper dropdown.`, 'success');
+    onNotify(
+      ar
+        ? `تمت إضافة ${label}. يمكنك ربط أي سؤال بـ ${label} من القائمة المنسدلة الخاصة به.`
+        : `Added ${label}. Assign any question to ${label} using its paper dropdown.`,
+      'success',
+    );
   };
 
   const handleRenamePaper = (paperId: string, nextTitle: string) => {
@@ -474,16 +485,16 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   const handleImportQuiz = (quiz: Quiz) => {
     const qList = quiz.questions || [];
     if (qList.length === 0) {
-      onNotify('That quiz has no interactive questions yet.', 'error');
+      onNotify(ar ? 'لا يحتوي هذا الاختبار على أسئلة تفاعلية بعد.' : 'That quiz has no interactive questions yet.', 'error');
       return;
     }
     setSelectedId(null);
     setSourceQuizId(quiz.id);
-    setTitle(`${quiz.title} — Standards Analysis`);
+    setTitle(ar ? `${quiz.title} — تحليل المعايير` : `${quiz.title} — Standards Analysis`);
     setClassId(quiz.class_id || '');
     setFilterClassId(quiz.class_id || 'all');
     setAssessmentDate(quiz.quiz_date || new Date().toISOString().slice(0, 10));
-    setPapers([{ id: 'paper-1', name: 'Paper 1' }]);
+    setPapers([{ id: 'paper-1', name: ar ? 'الورقة 1' : 'Paper 1' }]);
 
     const poolMap = new Map<string, StandardsAssessmentCatalogItem>();
     const importedQuestions: DraftQuestionRow[] = qList.map((qq, idx) => {
@@ -519,7 +530,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
     setQuizImportOpen(false);
     setSubView('entry');
     onNotify(
-      `Imported ${importedQuestions.length} question(s) from "${quiz.title}". Review standards & marks, then save!`,
+      ar
+        ? `تم استيراد ${importedQuestions.length} سؤال من «${quiz.title}». راجع المعايير والدرجات ثم احفظ!`
+        : `Imported ${importedQuestions.length} question(s) from "${quiz.title}". Review standards & marks, then save!`,
       'success',
     );
   };
@@ -527,11 +540,11 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   const handleSaveAssessment = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!title.trim()) {
-      onNotify('Enter an assessment title first.', 'error');
+      onNotify(ar ? 'أدخل عنوان التقييم أولاً.' : 'Enter an assessment title first.', 'error');
       return;
     }
     if (questions.length === 0) {
-      onNotify('Add at least 1 question.', 'error');
+      onNotify(ar ? 'أضف سؤالاً واحداً على الأقل.' : 'Add at least 1 question.', 'error');
       return;
     }
 
@@ -544,7 +557,12 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];
       if (q.standards.length === 0) {
-        onNotify(`${q.label || `Q${i + 1}`} needs at least 1 standard selected from the dropdown.`, 'error');
+        onNotify(
+          ar
+            ? `${q.label || `Q${i + 1}`} يحتاج إلى اختيار معيار واحد على الأقل من القائمة.`
+            : `${q.label || `Q${i + 1}`} needs at least 1 standard selected from the dropdown.`,
+          'error',
+        );
         return;
       }
       cleanQuestions.push({
@@ -599,7 +617,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         );
         await loadData();
         populateFromAssessment(res.assessment);
-        onNotify('Assessment papers, standards, and marks saved!', 'success');
+        onNotify(ar ? 'تم حفظ أوراق التقييم والمعايير والدرجات!' : 'Assessment papers, standards, and marks saved!', 'success');
       } else {
         const res = await apiRequest<{ assessment: StandardsAssessment }>('/api/standards-assessments', {
           method: 'POST',
@@ -607,10 +625,10 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         });
         await loadData();
         populateFromAssessment(res.assessment);
-        onNotify('Assessment saved! View averages & bar charts anytime.', 'success');
+        onNotify(ar ? 'تم حفظ التقييم! يمكنك عرض المتوسطات والرسوم البيانية في أي وقت.' : 'Assessment saved! View averages & bar charts anytime.', 'success');
       }
     } catch (err: any) {
-      onNotify(err.message || 'Could not save assessment.', 'error');
+      onNotify(err.message || (ar ? 'تعذر حفظ التقييم.' : 'Could not save assessment.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -885,16 +903,16 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
 
   const handleExportExcel = () => {
     if (studentAnalysisRows.length === 0) {
-      onNotify('No student data to export.', 'error');
+      onNotify(ar ? 'لا توجد بيانات طلاب للتصدير.' : 'No student data to export.', 'error');
       return;
     }
     const rows = studentAnalysisRows.map((r) => {
       const obj: Record<string, unknown> = {
-        Student: r.student.full_name,
-        Class: classes.find((c) => c.id === r.student.class_id)?.name || '—',
-        'Filtered Earned': r.hasFilteredData ? r.filteredEarned : '—',
-        'Filtered Max': r.hasFilteredData ? r.filteredPossible : '—',
-        'Filtered Average %': r.filteredPct !== null ? `${r.filteredPct}%` : '—',
+        [ar ? 'الطالب' : 'Student']: r.student.full_name,
+        [ar ? 'الفصل' : 'Class']: classes.find((c) => c.id === r.student.class_id)?.name || '—',
+        [ar ? 'الدرجة المصفاة' : 'Filtered Earned']: r.hasFilteredData ? r.filteredEarned : '—',
+        [ar ? 'الدرجة العظمى المصفاة' : 'Filtered Max']: r.hasFilteredData ? r.filteredPossible : '—',
+        [ar ? 'المتوسط المصفى %' : 'Filtered Average %']: r.filteredPct !== null ? `${r.filteredPct}%` : '—',
       };
       if (papers.length > 1) {
         for (const p of papers) {
@@ -904,22 +922,22 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       }
       for (const std of activeAssessmentStandards) {
         const d = r.byStandard[std];
-        obj[`${std} (Mark)`] = d && d.pct !== null ? `${d.earned}/${d.possible}` : '—';
+        obj[`${std} (${ar ? 'الدرجة' : 'Mark'})`] = d && d.pct !== null ? `${d.earned}/${d.possible}` : '—';
         obj[`${std} (%)`] = d && d.pct !== null ? `${d.pct}%` : '—';
       }
       return obj;
     });
     exportJsonToExcel(
       rows,
-      'Standards Analysis',
+      ar ? 'تحليل المعايير' : 'Standards Analysis',
       `standards-analysis-${(title || 'assessment').replace(/[^a-zA-Z0-9]/g, '-')}.xlsx`,
     );
-    onNotify('Excel analysis exported!', 'success');
+    onNotify(ar ? 'تم تصدير تحليل Excel!' : 'Excel analysis exported!', 'success');
   };
 
   const handleExportPdf = () => {
     if (studentAnalysisRows.length === 0) {
-      onNotify('No student data to export.', 'error');
+      onNotify(ar ? 'لا توجد بيانات طلاب للتصدير.' : 'No student data to export.', 'error');
       return;
     }
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -970,13 +988,13 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
       styles: { fontSize: 8.5, cellPadding: 2 },
     });
     doc.save(`standards-analysis-${(title || 'assessment').replace(/[^a-zA-Z0-9]/g, '-')}.pdf`);
-    onNotify('PDF report downloaded!', 'success');
+    onNotify(ar ? 'تم تنزيل تقرير PDF!' : 'PDF report downloaded!', 'success');
   };
 
   if (loading) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-        Loading standards data analysis…
+        {ar ? 'جارٍ تحميل تحليل بيانات المعايير…' : 'Loading standards data analysis…'}
       </div>
     );
   }
@@ -984,11 +1002,15 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900 font-['Outfit']">Data Analysis &amp; Standards Mastery</h2>
-          <p className="mt-0.5 text-sm text-slate-600">
-            Build separate curriculum standards (Cambridge, Edexcel, or custom), support multi-paper exams, calculate averages, and inspect bar charts.
+      <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-2xl font-bold text-slate-900 font-['Outfit'] break-words">
+            {ar ? 'تحليل البيانات وإتقان المعايير' : 'Data Analysis & Standards Mastery'}
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-600 break-words">
+            {ar
+              ? 'أنشئ معايير المناهج (كامبريدج، إيدكسل، أو مخصصة)، وادعم الاختبارات متعددة الأوراق، واحسب المتوسطات واستعرض الرسوم البيانية.'
+              : 'Build separate curriculum standards (Cambridge, Edexcel, or custom), support multi-paper exams, calculate averages, and inspect bar charts.'}
           </p>
         </div>
 
@@ -999,7 +1021,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
           >
             <BookOpen className="h-3.5 w-3.5 text-amber-600" />
-            Cambridge &amp; Edexcel Standards Reference
+            {ar ? 'مرجع معايير كامبريدج وإيدكسل' : 'Cambridge & Edexcel Standards Reference'}
           </button>
 
           {canAdd && (
@@ -1011,7 +1033,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
                 >
                   <Layers className="h-3.5 w-3.5 text-teal-600" />
-                  Import from Quiz
+                  {ar ? 'استيراد من اختبار' : 'Import from Quiz'}
                 </button>
               )}
               <button
@@ -1020,7 +1042,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer whitespace-nowrap"
               >
                 <Plus className="h-3.5 w-3.5" />
-                New Analysis Assessment
+                {ar ? 'تقييم تحليل جديد' : 'New Analysis Assessment'}
               </button>
             </>
           )}
@@ -1032,14 +1054,14 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-teal-950">
-              Import Questions &amp; Student Scores from an Existing Quiz
+              {ar ? 'استيراد الأسئلة ودرجات الطلاب من اختبار حالي' : 'Import Questions & Student Scores from an Existing Quiz'}
             </h3>
             <button
               type="button"
               onClick={() => setQuizImportOpen(false)}
               className="text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
             >
-              Close
+              {ar ? 'إغلاق' : 'Close'}
             </button>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -1050,11 +1072,11 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   key={qz.id}
                   type="button"
                   onClick={() => handleImportQuiz(qz)}
-                  className="rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-teal-500 transition cursor-pointer"
+                  className="rounded-xl border border-slate-200 bg-white p-3 text-start hover:border-teal-500 transition cursor-pointer"
                 >
-                  <p className="text-xs font-bold text-slate-900 truncate">{qz.title}</p>
+                  <p dir="auto" className="text-xs font-bold text-slate-900 truncate">{qz.title}</p>
                   <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                    {qz.questions?.length || 0} questions · {qz.max_mark} pts · {qz.quiz_date}
+                    {qz.questions?.length || 0} {ar ? 'سؤال' : 'questions'} · {qz.max_mark} {ar ? 'درجة' : 'pts'} · {qz.quiz_date}
                   </p>
                 </button>
               ))}
@@ -1067,26 +1089,28 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         {/* Saved Assessments Sidebar */}
         <aside className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 min-w-0 lg:col-span-3 h-fit">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-900">Saved Assessments ({assessments.length})</h3>
+            <h3 className="text-sm font-bold text-slate-900">
+              {ar ? `التقييمات المحفوظة (${assessments.length})` : `Saved Assessments (${assessments.length})`}
+            </h3>
           </div>
           {schoolExistingStandards.length > 0 && assessments.length > 0 && (
             <select
               value={sidebarStandardFilter}
               onChange={(e) => setSidebarStandardFilter(e.target.value)}
-              aria-label="Filter saved assessments by standard"
+              aria-label={ar ? 'تصفية التقييمات المحفوظة حسب المعيار' : 'Filter saved assessments by standard'}
               className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
             >
-              <option value="all">All Standards ({assessments.length})</option>
+              <option value="all">{ar ? `كل المعايير (${assessments.length})` : `All Standards (${assessments.length})`}</option>
               {schoolExistingStandards.map((std) => (
                 <option key={std} value={std}>
-                  Filter: {std}
+                  {ar ? `تصفية: ${std}` : `Filter: ${std}`}
                 </option>
               ))}
             </select>
           )}
           {assessments.length === 0 ? (
             <p className="rounded-lg border border-dashed border-slate-200 p-4 text-xs text-slate-500">
-              No saved assessments yet. Build one on the right or import an existing quiz.
+              {ar ? 'لا توجد تقييمات محفوظة بعد. أنشئ واحداً على اليسار أو استورد اختباراً حالياً.' : 'No saved assessments yet. Build one on the right or import an existing quiz.'}
             </p>
           ) : (
             <div className="space-y-2 max-h-[65vh] overflow-y-auto">
@@ -1110,11 +1134,13 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     <button
                       type="button"
                       onClick={() => populateFromAssessment(a)}
-                      className="w-full text-left cursor-pointer"
+                      className="w-full text-start cursor-pointer"
                     >
-                      <p className="text-xs font-bold text-slate-900 truncate">{a.title}</p>
+                      <p dir="auto" className="text-xs font-bold text-slate-900 truncate">{a.title}</p>
                       <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                        {paperCount} Paper{paperCount === 1 ? '' : 's'} · {a.questions.length} Qs · {stdSet.size} Std{stdSet.size === 1 ? '' : 's'} · {a.assessment_date}
+                        {ar
+                          ? `${paperCount} ورقة · ${a.questions.length} سؤال · ${stdSet.size} معيار · ${a.assessment_date}`
+                          : `${paperCount} Paper${paperCount === 1 ? '' : 's'} · ${a.questions.length} Qs · ${stdSet.size} Std${stdSet.size === 1 ? '' : 's'} · ${a.assessment_date}`}
                       </p>
                       {a.class_name && (
                         <p className="mt-0.5 text-[11px] text-slate-400 truncate">{a.class_name}</p>
@@ -1135,18 +1161,18 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                                 if (selectedId === a.id) {
                                   populateFromAssessment(remaining[0] || null);
                                 }
-                                onNotify('Assessment deleted.', 'info');
+                                onNotify(ar ? 'تم حذف التقييم.' : 'Assessment deleted.', 'info');
                               }}
                               className="font-bold text-rose-600 hover:underline cursor-pointer"
                             >
-                              Confirm Delete
+                              {ar ? 'تأكيد الحذف' : 'Confirm Delete'}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
                               className="text-slate-500 hover:underline cursor-pointer"
                             >
-                              Cancel
+                              {ar ? 'إلغاء' : 'Cancel'}
                             </button>
                           </div>
                         ) : (
@@ -1155,7 +1181,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             onClick={() => setConfirmDeleteId(a.id)}
                             className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-600 cursor-pointer"
                           >
-                            <Trash2 className="h-3 w-3" /> Delete
+                            <Trash2 className="h-3 w-3" /> {ar ? 'حذف' : 'Delete'}
                           </button>
                         )}
                       </div>
@@ -1171,7 +1197,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
         <section className="space-y-5 min-w-0 lg:col-span-9">
           {/* Sub-view Switcher & Action Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
               <button
                 type="button"
                 onClick={() => setSubView('analytics')}
@@ -1182,7 +1208,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 }`}
               >
                 <BarChart3 className="h-3.5 w-3.5 text-teal-600" />
-                Charts, Averages &amp; Filter
+                {ar ? 'الرسوم البيانية والمتوسطات والتصفية' : 'Charts, Averages & Filter'}
               </button>
               <button
                 type="button"
@@ -1194,7 +1220,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 }`}
               >
                 <Table2 className="h-3.5 w-3.5 text-teal-600" />
-                Papers, Standards &amp; Marks
+                {ar ? 'الأوراق والمعايير والدرجات' : 'Papers, Standards & Marks'}
               </button>
             </div>
 
@@ -1207,7 +1233,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
                   >
                     <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
-                    Export Excel
+                    {ar ? 'تصدير Excel' : 'Export Excel'}
                   </button>
                   <button
                     type="button"
@@ -1215,7 +1241,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
                   >
                     <Download className="h-3.5 w-3.5 text-teal-600" />
-                    Export PDF
+                    {ar ? 'تصدير PDF' : 'Export PDF'}
                   </button>
                 </>
               )}
@@ -1227,7 +1253,11 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  {saving ? 'Saving…' : selectedAssessment ? 'Save Changes' : 'Save Assessment'}
+                  {saving
+                    ? (ar ? 'جارٍ الحفظ…' : 'Saving…')
+                    : selectedAssessment
+                      ? (ar ? 'حفظ التغييرات' : 'Save Changes')
+                      : (ar ? 'حفظ التقييم' : 'Save Assessment')}
                 </button>
               )}
             </div>
@@ -1240,33 +1270,42 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
             <div className="space-y-5">
               {selectedAssessment && readOnly && addOnly && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
-                  Existing analysis assessments cannot be edited or deleted in Add-Only mode. Click &ldquo;New Analysis Assessment&rdquo; or &ldquo;Import from Quiz&rdquo; above to add a new one.
+                  {ar
+                    ? 'لا يمكن تعديل تقييمات التحليل الحالية أو حذفها في وضع الإضافة فقط. انقر على "تقييم تحليل جديد" أو "استيراد من اختبار" أعلاه لإضافة تقييم جديد.'
+                    : 'Existing analysis assessments cannot be edited or deleted in Add-Only mode. Click “New Analysis Assessment” or “Import from Quiz” above to add a new one.'}
                 </div>
               )}
               {/* 1. Assessment Details + Papers */}
               <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
-                <h3 className="text-base font-bold text-slate-900">1. Assessment Details &amp; Papers</h3>
+                <h3 className="text-base font-bold text-slate-900">
+                  {ar ? '١. تفاصيل التقييم والأوراق' : '1. Assessment Details & Papers'}
+                </h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                   <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Assessment Title</label>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {ar ? 'عنوان التقييم' : 'Assessment Title'}
+                    </label>
                     <input
                       type="text"
+                      dir="auto"
                       disabled={!canEdit}
-                      placeholder="e.g. Cambridge Checkpoint Mock — Term 2"
+                      placeholder={ar ? 'مثال: اختبار تجريبي كامبريدج — الفصل الثاني' : 'e.g. Cambridge Checkpoint Mock — Term 2'}
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Subject</label>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {ar ? 'المادة' : 'Subject'}
+                    </label>
                     <select
                       disabled={!canEdit}
                       value={subjectId}
                       onChange={(e) => setSubjectId(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
                     >
-                      <option value="">All / General</option>
+                      <option value="">{ar ? 'الكل / عام' : 'All / General'}</option>
                       {editableSubjects.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.icon} {s.name}
@@ -1275,7 +1314,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Date</label>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {ar ? 'التاريخ' : 'Date'}
+                    </label>
                     <input
                       type="date"
                       disabled={!canEdit}
@@ -1288,7 +1329,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 items-end">
                   <div className="sm:col-span-4">
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Target Class</label>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {ar ? 'الفصل المستهدف' : 'Target Class'}
+                    </label>
                     <select
                       disabled={!canEdit}
                       value={classId}
@@ -1298,7 +1341,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       }}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
                     >
-                      <option value="">All My Students</option>
+                      <option value="">{ar ? 'كل طلابي' : 'All My Students'}</option>
                       {classes.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}
@@ -1310,7 +1353,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                   {/* Multi-Paper Manager */}
                   <div className="sm:col-span-8 space-y-2">
                     <label className="block text-xs font-semibold text-slate-700">
-                      Assessment Papers ({papers.length}) — add Paper 1, Paper 2, etc.
+                      {ar
+                        ? `أوراق التقييم (${papers.length}) — أضف ورقة 1، ورقة 2، إلخ.`
+                        : `Assessment Papers (${papers.length}) — add Paper 1, Paper 2, etc.`}
                     </label>
                     <div className="flex flex-wrap items-center gap-2">
                       {papers.map((paper, idx) => (
@@ -1320,10 +1365,11 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         >
                           <input
                             type="text"
+                            dir="auto"
                             disabled={!canEdit}
                             value={paper.name}
                             onChange={(e) => handleRenamePaper(paper.id, e.target.value)}
-                            aria-label={`Paper ${idx + 1} title`}
+                            aria-label={ar ? `عنوان الورقة ${idx + 1}` : `Paper ${idx + 1} title`}
                             className="w-24 bg-transparent text-xs font-semibold text-slate-800 focus:outline-none"
                           />
                           {canEdit && papers.length > 1 && (
@@ -1331,7 +1377,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                               type="button"
                               onClick={() => handleRemovePaper(paper.id)}
                               className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                              aria-label={`Remove ${paper.name}`}
+                              aria-label={ar ? `إزالة ${paper.name}` : `Remove ${paper.name}`}
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
@@ -1343,7 +1389,8 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         <div className="inline-flex items-center gap-1.5">
                           <input
                             type="text"
-                            placeholder={`Paper ${papers.length + 1}`}
+                            dir="auto"
+                            placeholder={ar ? `ورقة ${papers.length + 1}` : `Paper ${papers.length + 1}`}
                             value={newPaperTitle}
                             onChange={(e) => setNewPaperTitle(e.target.value)}
                             onKeyDown={(e) => {
@@ -1360,7 +1407,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer whitespace-nowrap"
                           >
                             <Plus className="h-3.5 w-3.5" />
-                            Add Paper
+                            {ar ? 'إضافة ورقة' : 'Add Paper'}
                           </button>
                         </div>
                       )}
@@ -1372,12 +1419,14 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               {/* 2. Separate Standards Pool */}
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <h3 className="text-base font-bold text-slate-900">
-                      2. Curriculum Standards List ({standardsPool.length})
+                      {ar ? `٢. قائمة معايير المنهج (${standardsPool.length})` : `2. Curriculum Standards List (${standardsPool.length})`}
                     </h3>
-                    <p className="text-xs text-slate-500">
-                      Add all standards for this assessment here first — they appear in the dropdown beside every question below.
+                    <p className="text-xs text-slate-500 break-words">
+                      {ar
+                        ? 'أضف جميع المعايير لهذا التقييم هنا أولاً — لتظهر في القائمة المنسدلة بجانب كل سؤال أدناه.'
+                        : 'Add all standards for this assessment here first — they appear in the dropdown beside every question below.'}
                     </p>
                   </div>
                   <button
@@ -1386,16 +1435,19 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer whitespace-nowrap"
                   >
                     <BookOpen className="h-3.5 w-3.5" />
-                    Browse Cambridge &amp; Edexcel Meanings
+                    {ar ? 'تصفح معاني معايير كامبريدج وإدكسل' : 'Browse Cambridge & Edexcel Meanings'}
                   </button>
                 </div>
 
                 {canEdit && (
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 items-end rounded-xl border border-slate-200 bg-slate-50 p-3">
                     <div className="sm:col-span-3">
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Standard Code</label>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {ar ? 'رمز المعيار' : 'Standard Code'}
+                      </label>
                       <input
                         type="text"
+                        dir="ltr"
                         placeholder="e.g. CAM-M-6Nf.03"
                         value={customStdCode}
                         onChange={(e) => setCustomStdCode(e.target.value)}
@@ -1403,24 +1455,27 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Board</label>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        {ar ? 'المنهج' : 'Board'}
+                      </label>
                       <select
                         value={customStdBoard}
                         onChange={(e) => setCustomStdBoard(e.target.value as 'Cambridge' | 'Edexcel' | 'Custom')}
                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       >
-                        <option value="Cambridge">Cambridge</option>
-                        <option value="Edexcel">Edexcel</option>
-                        <option value="Custom">Custom</option>
+                        <option value="Cambridge">{ar ? 'كامبريدج' : 'Cambridge'}</option>
+                        <option value="Edexcel">{ar ? 'إدكسل' : 'Edexcel'}</option>
+                        <option value="Custom">{ar ? 'مخصص' : 'Custom'}</option>
                       </select>
                     </div>
                     <div className="sm:col-span-5">
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                        Meaning / Description (Optional)
+                        {ar ? 'المعنى / الوصف (اختياري)' : 'Meaning / Description (Optional)'}
                       </label>
                       <input
                         type="text"
-                        placeholder="Explain what this standard assesses"
+                        dir="auto"
+                        placeholder={ar ? 'اشرح ما يقيسه هذا المعيار' : 'Explain what this standard assesses'}
                         value={customStdMeaning}
                         onChange={(e) => setCustomStdMeaning(e.target.value)}
                         onKeyDown={(e) => {
@@ -1438,7 +1493,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         onClick={() => handleAddCustomStandardToPool()}
                         className="w-full rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer whitespace-nowrap"
                       >
-                        + Add Standard
+                        {ar ? '+ إضافة معيار' : '+ Add Standard'}
                       </button>
                     </div>
                   </div>
@@ -1446,7 +1501,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
 
                 {schoolExistingStandards.length > 0 && canEdit && (
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
-                    <span className="font-semibold text-slate-700 mr-1">Previously used in school:</span>
+                    <span className="font-semibold text-slate-700 me-1">
+                      {ar ? 'المستخدمة سابقاً في المدرسة:' : 'Previously used in school:'}
+                    </span>
                     {schoolExistingStandards.slice(0, 12).map((code) => {
                       const inPool = standardsPool.some((x) => x.code.toLowerCase() === code.toLowerCase());
                       return (
@@ -1470,7 +1527,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
 
                 {standardsPool.length === 0 ? (
                   <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-                    No standards added yet. Use the form above or click &ldquo;Browse Cambridge &amp; Edexcel Meanings&rdquo;.
+                    {ar
+                      ? 'لم تُضف معايير بعد. استخدم النموذج أعلاه أو انقر على "تصفح معاني معايير كامبريدج وإدكسل".'
+                      : 'No standards added yet. Use the form above or click “Browse Cambridge & Edexcel Meanings”.'}
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1481,7 +1540,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                            <span>{item.code}</span>
+                            <span dir="ltr">{item.code}</span>
                             {item.board && (
                               <>
                                 <span aria-hidden="true" className="text-slate-300">·</span>
@@ -1490,7 +1549,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             )}
                           </div>
                           {item.meaning && (
-                            <p className="mt-0.5 text-[11px] text-slate-600 leading-snug">{item.meaning}</p>
+                            <p dir="auto" className="mt-0.5 text-[11px] text-slate-600 leading-snug break-words">{item.meaning}</p>
                           )}
                         </div>
                         {canEdit && (
@@ -1498,7 +1557,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             type="button"
                             onClick={() => removeStandardFromPool(item.code)}
                             className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
-                            aria-label={`Remove ${item.code}`}
+                            aria-label={ar ? `إزالة ${item.code}` : `Remove ${item.code}`}
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
@@ -1512,12 +1571,16 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               {/* 3. Questions + Paper & Standards Dropdowns */}
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <h3 className="text-base font-bold text-slate-900">
-                      3. Questions, Paper Assignment &amp; Standards Dropdown ({questions.length})
+                      {ar
+                        ? `٣. الأسئلة، تعيين الأوراق، وقائمة المعايير (${questions.length})`
+                        : `3. Questions, Paper Assignment & Standards Dropdown (${questions.length})`}
                     </h3>
-                    <p className="text-xs text-slate-500">
-                      Assign each question to a paper and pick 1 or more standards from the dropdown beside the question.
+                    <p className="text-xs text-slate-500 break-words">
+                      {ar
+                        ? 'خصص كل سؤال لورقة واختر معياراً أو أكثر من القائمة المنسدلة بجانب السؤال.'
+                        : 'Assign each question to a paper and pick 1 or more standards from the dropdown beside the question.'}
                     </p>
                   </div>
                   {canEdit && (
@@ -1532,7 +1595,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Add Question
+                      {ar ? 'إضافة سؤال' : 'Add Question'}
                     </button>
                   )}
                 </div>
@@ -1545,9 +1608,12 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     >
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 items-end">
                         <div className="sm:col-span-2">
-                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">Question #</label>
+                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                            {ar ? 'رقم السؤال' : 'Question #'}
+                          </label>
                           <input
                             type="text"
+                            dir="auto"
                             disabled={!canEdit}
                             value={q.label}
                             onChange={(e) =>
@@ -1560,7 +1626,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         </div>
 
                         <div className="sm:col-span-2">
-                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">Paper</label>
+                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                            {ar ? 'الورقة' : 'Paper'}
+                          </label>
                           <select
                             disabled={!canEdit}
                             value={q.paper_id}
@@ -1581,12 +1649,13 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
 
                         <div className="sm:col-span-5">
                           <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                            Question Topic / Note (Optional)
+                            {ar ? 'موضوع / ملاحظة السؤال (اختياري)' : 'Question Topic / Note (Optional)'}
                           </label>
                           <input
                             type="text"
+                            dir="auto"
                             disabled={!canEdit}
-                            placeholder="e.g. Solve multi-step fraction problem"
+                            placeholder={ar ? 'مثال: حل مسألة كسور متعددة الخطوات' : 'e.g. Solve multi-step fraction problem'}
                             value={q.prompt}
                             onChange={(e) =>
                               setQuestions((prev) =>
@@ -1598,7 +1667,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         </div>
 
                         <div className="sm:col-span-2">
-                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">Max Mark</label>
+                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                            {ar ? 'الدرجة القصوى' : 'Max Mark'}
+                          </label>
                           <input
                             type="number"
                             min={0.5}
@@ -1622,7 +1693,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                               type="button"
                               onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
                               className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              aria-label="Remove question"
+                              aria-label={ar ? 'حذف السؤال' : 'Remove question'}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1637,13 +1708,13 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             <select
                               value={q.dropdownChoice}
                               onChange={(e) => attachStandardFromDropdown(qIdx, e.target.value)}
-                              aria-label={`Select standard for ${q.label}`}
+                              aria-label={ar ? `اختر معياراً للسؤال ${q.label}` : `Select standard for ${q.label}`}
                               className="w-full rounded-lg border border-teal-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:outline-none"
                             >
                               <option value="">
                                 {standardsPool.length === 0
-                                  ? 'Add standards in Section 2 first…'
-                                  : '+ Select standard from pool…'}
+                                  ? (ar ? 'أضف المعايير في القسم ٢ أولاً…' : 'Add standards in Section 2 first…')
+                                  : (ar ? '+ اختر معياراً من القائمة…' : '+ Select standard from pool…')}
                               </option>
                               {standardsPool.map((sp) => (
                                 <option
@@ -1662,7 +1733,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         <div className="flex flex-wrap items-center gap-1.5 flex-1">
                           {q.standards.length === 0 ? (
                             <span className="text-xs font-medium text-amber-700">
-                              Select 1 or more standards from the dropdown
+                              {ar ? 'اختر معياراً واحداً أو أكثر من القائمة' : 'Select 1 or more standards from the dropdown'}
                             </span>
                           ) : (
                             q.standards.map((std) => {
@@ -1673,7 +1744,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                                   title={meta.meaning || std}
                                   className="inline-flex items-center gap-1.5 rounded-md border border-teal-300 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-900"
                                 >
-                                  {std}
+                                  <span dir="ltr">{std}</span>
                                   {canEdit && (
                                     <button
                                       type="button"
@@ -1687,7 +1758,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                                         )
                                       }
                                       className="text-teal-700 hover:text-rose-600 cursor-pointer"
-                                      aria-label={`Remove ${std}`}
+                                      aria-label={ar ? `إزالة ${std}` : `Remove ${std}`}
                                     >
                                       <X className="h-3 w-3" />
                                     </button>
@@ -1715,12 +1786,16 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 return (
               <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <h3 className="text-base font-bold text-slate-900">
-                      4. Student Marks per Question ({visibleStudents.length} students)
+                      {ar
+                        ? `٤. درجات الطلاب لكل سؤال (${visibleStudents.length} طالب)`
+                        : `4. Student Marks per Question (${visibleStudents.length} students)`}
                     </h3>
-                    <p className="text-xs text-slate-500">
-                      Enter each student’s mark per question or filter by standard to view/grade matching questions.
+                    <p className="text-xs text-slate-500 break-words">
+                      {ar
+                        ? 'أدخل درجة كل طالب لكل سؤال أو صفِّ حسب المعيار لعرض وتصحيح الأسئلة المطابقة.'
+                        : 'Enter each student’s mark per question or filter by standard to view/grade matching questions.'}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -1728,13 +1803,15 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       <select
                         value={entryStandardFilter}
                         onChange={(e) => setEntryStandardFilter(e.target.value)}
-                        aria-label="Filter marks matrix by standard"
+                        aria-label={ar ? 'تصفية جدول الدرجات حسب المعيار' : 'Filter marks matrix by standard'}
                         className="rounded-lg border border-teal-300 bg-teal-50/60 px-2.5 py-1.5 text-xs font-semibold text-teal-900"
                       >
-                        <option value="all">All Standards ({questions.length} Qs)</option>
+                        <option value="all">
+                          {ar ? `كل المعايير (${questions.length} سؤال)` : `All Standards (${questions.length} Qs)`}
+                        </option>
                         {entryStdOptions.map((std) => (
                           <option key={std} value={std}>
-                            Standard: {std}
+                            {ar ? `المعيار: ${std}` : `Standard: ${std}`}
                           </option>
                         ))}
                       </select>
@@ -1746,10 +1823,10 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                           setFilterYearGroup(e.target.value);
                           setFilterClassId('all');
                         }}
-                        aria-label="Filter by Year Group"
+                        aria-label={ar ? 'تصفية حسب المرحلة الدراسية' : 'Filter by Year Group'}
                         className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
                       >
-                        <option value="all">All Year Groups</option>
+                        <option value="all">{ar ? 'كل المراحل الدراسية' : 'All Year Groups'}</option>
                         {yearGroupOptions.map((yg) => (
                           <option key={yg} value={yg}>
                             {yg}
@@ -1762,7 +1839,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       onChange={(e) => setFilterClassId(e.target.value)}
                       className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
                     >
-                      <option value="all">All Classes</option>
+                      <option value="all">{ar ? 'كل الفصول' : 'All Classes'}</option>
                       {classes
                         .filter((c) => filterYearGroup === 'all' || (c.year_group || '').trim() === filterYearGroup)
                         .map((c) => (
@@ -1773,7 +1850,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     </select>
                     <input
                       type="search"
-                      placeholder="Filter student…"
+                      placeholder={ar ? 'تصفية طالب…' : 'Filter student…'}
                       value={studentSearch}
                       onChange={(e) => setStudentSearch(e.target.value)}
                       className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs flex-1 min-w-0 sm:flex-initial sm:min-w-[140px]"
@@ -1783,19 +1860,19 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
 
                 {visibleStudents.length === 0 ? (
                   <p className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
-                    No students match this class filter.
+                    {ar ? 'لا يوجد طلاب يطابقون تصفية الفصل هذه.' : 'No students match this class filter.'}
                   </p>
                 ) : matrixQuestions.length === 0 ? (
                   <p className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
-                    No questions match standard &ldquo;{entryStandardFilter}&rdquo;.
+                    {ar ? `لا توجد أسئلة تطابق المعيار "${entryStandardFilter}".` : `No questions match standard “${entryStandardFilter}”.`}
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[540px] border-collapse text-left text-xs">
+                    <table className="w-full min-w-[540px] border-collapse text-start text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 bg-slate-50 text-slate-700">
-                          <th className="px-3 py-2.5 font-bold sticky left-0 bg-slate-50 z-10 min-w-[140px] whitespace-nowrap">
-                            Student
+                          <th className="px-3 py-2.5 font-bold sticky start-0 bg-slate-50 z-10 min-w-[140px] whitespace-nowrap">
+                            {ar ? 'الطالب' : 'Student'}
                           </th>
                           {matrixQuestions.map((q) => {
                             const pTitle = papers.find((p) => p.id === q.paper_id)?.name;
@@ -1808,13 +1885,15 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                                   <div className="text-[10px] font-semibold text-amber-700 truncate">{pTitle}</div>
                                 )}
                                 <div className="text-[10px] font-medium text-teal-700 truncate max-w-[120px]">
-                                  {q.standards.join(', ') || 'No standard'}
+                                  {q.standards.join(', ') || (ar ? 'بلا معيار' : 'No standard')}
                                 </div>
                               </th>
                             );
                           })}
-                          <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap">
-                            {entryStandardFilter === 'all' ? 'Total & Avg %' : `${entryStandardFilter} Total %`}
+                          <th className="px-3 py-2.5 font-bold text-end whitespace-nowrap">
+                            {entryStandardFilter === 'all'
+                              ? (ar ? 'المجموع والمتوسط %' : 'Total & Avg %')
+                              : (ar ? `نسبة ${entryStandardFilter}` : `${entryStandardFilter} Total %`)}
                           </th>
                         </tr>
                       </thead>
@@ -1834,8 +1913,8 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             totalPossible > 0 ? Math.round((totalEarned / totalPossible) * 1000) / 10 : null;
                           return (
                             <tr key={st.id} className="hover:bg-slate-50">
-                              <td className="px-3 py-2 font-semibold text-slate-900 sticky left-0 bg-white">
-                                {st.full_name}
+                              <td className="px-3 py-2 font-semibold text-slate-900 sticky start-0 bg-white">
+                                <span dir="auto">{st.full_name}</span>
                               </td>
                               {matrixQuestions.map((q) => (
                                 <td key={q.id} className="px-3 py-2">
@@ -1858,7 +1937,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                                   />
                                 </td>
                               ))}
-                              <td className="px-3 py-2 text-right tabular-nums font-bold text-teal-800 whitespace-nowrap">
+                              <td className="px-3 py-2 text-end tabular-nums font-bold text-teal-800 whitespace-nowrap">
                                 {pct !== null
                                   ? `${Math.round(totalEarned * 10) / 10}/${Math.round(totalPossible * 10) / 10} (${pct}%)`
                                   : '—'}
@@ -1880,7 +1959,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                     >
                       <Save className="h-3.5 w-3.5" />
-                      {saving ? 'Saving…' : 'Save & Calculate Averages'}
+                      {saving
+                        ? (ar ? 'جارٍ الحفظ…' : 'Saving…')
+                        : (ar ? 'حفظ وحساب المتوسطات' : 'Save & Calculate Averages')}
                     </button>
                   </div>
                 )}
@@ -1898,7 +1979,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
                     <Filter className="h-3.5 w-3.5 text-teal-600" />
-                    <span>Filter by Paper &amp; Standard(s)</span>
+                    <span>{ar ? 'تصفية حسب الورقة والمعيار (أو المعايير)' : 'Filter by Paper & Standard(s)'}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                     {activeAssessmentStandards.length > 0 && (
@@ -1918,13 +1999,19 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             setSelectedStandards([v]);
                           }
                         }}
-                        aria-label="Filter analytics by standard"
+                        aria-label={ar ? 'تصفية التحليلات حسب المعيار' : 'Filter analytics by standard'}
                         className="rounded-lg border border-teal-300 bg-teal-50/70 px-2.5 py-1.5 text-xs font-semibold text-teal-900"
                       >
-                        <option value="all">All Standards ({activeAssessmentStandards.length})</option>
+                        <option value="all">
+                          {ar
+                            ? `كل المعايير (${activeAssessmentStandards.length})`
+                            : `All Standards (${activeAssessmentStandards.length})`}
+                        </option>
                         {effectiveSelectedStandards.length > 1 && (
                           <option value="__multi__">
-                            {effectiveSelectedStandards.length} Standards Selected
+                            {ar
+                              ? `تم تحديد ${effectiveSelectedStandards.length} معايير`
+                              : `${effectiveSelectedStandards.length} Standards Selected`}
                           </option>
                         )}
                         {activeAssessmentStandards.map((std) => {
@@ -1945,10 +2032,10 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                           setFilterYearGroup(e.target.value);
                           setFilterClassId('all');
                         }}
-                        aria-label="Filter by Year Group"
+                        aria-label={ar ? 'تصفية حسب المرحلة الدراسية' : 'Filter by Year Group'}
                         className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
                       >
-                        <option value="all">All Year Groups</option>
+                        <option value="all">{ar ? 'كل المراحل الدراسية' : 'All Year Groups'}</option>
                         {yearGroupOptions.map((yg) => (
                           <option key={yg} value={yg}>
                             {yg}
@@ -1961,7 +2048,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       onChange={(e) => setFilterClassId(e.target.value)}
                       className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
                     >
-                      <option value="all">All Classes</option>
+                      <option value="all">{ar ? 'كل الفصول' : 'All Classes'}</option>
                       {classes
                         .filter((c) => filterYearGroup === 'all' || (c.year_group || '').trim() === filterYearGroup)
                         .map((c) => (
@@ -1971,13 +2058,13 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         ))}
                     </select>
                     <div className="relative flex-1 min-w-0 sm:flex-initial sm:min-w-[140px]">
-                      <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                      <Search className="pointer-events-none absolute start-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
                       <input
                         type="search"
-                        placeholder="Search student…"
+                        placeholder={ar ? 'ابحث عن طالب…' : 'Search student…'}
                         value={studentSearch}
                         onChange={(e) => setStudentSearch(e.target.value)}
-                        className="w-full rounded-lg border border-slate-200 py-1.5 pl-8 pr-2.5 text-xs"
+                        className="w-full rounded-lg border border-slate-200 py-1.5 ps-8 pe-2.5 text-xs"
                       />
                     </div>
                     <select
@@ -1985,9 +2072,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       onChange={(e) => setSortOrder(e.target.value as 'desc' | 'asc' | 'name')}
                       className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
                     >
-                      <option value="desc">Highest % First</option>
-                      <option value="asc">Lowest % First</option>
-                      <option value="name">Student Name A–Z</option>
+                      <option value="desc">{ar ? 'الأعلى نسبة % أولاً' : 'Highest % First'}</option>
+                      <option value="asc">{ar ? 'الأقل نسبة % أولاً' : 'Lowest % First'}</option>
+                      <option value="name">{ar ? 'اسم الطالب أ–ي' : 'Student Name A–Z'}</option>
                     </select>
                   </div>
                 </div>
@@ -1995,7 +2082,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 {/* Paper Filter Segmented Control */}
                 {papers.length > 1 && (
                   <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
-                    <span className="text-[11px] font-semibold text-slate-500 mr-1">Paper:</span>
+                    <span className="text-[11px] font-semibold text-slate-500 me-1">
+                      {ar ? 'الورقة:' : 'Paper:'}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setFilterPaperId('all')}
@@ -2005,7 +2094,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                           : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                       }`}
                     >
-                      All Papers ({papers.length})
+                      {ar ? `كل الأوراق (${papers.length})` : `All Papers (${papers.length})`}
                     </button>
                     {papers.map((p) => (
                       <button
@@ -2026,12 +2115,16 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
 
                 {activeAssessmentStandards.length === 0 ? (
                   <p className="text-xs text-slate-500">
-                    No standards tagged yet. Switch to &ldquo;Papers, Standards &amp; Marks&rdquo; to select standards.
+                    {ar
+                      ? 'لم تُوسم معايير بعد. انتقل إلى "الأوراق والمعايير والدرجات" لاختيار المعايير.'
+                      : 'No standards tagged yet. Switch to “Papers, Standards & Marks” to select standards.'}
                   </p>
                 ) : (
                   <div className="space-y-2 border-t border-slate-100 pt-2.5">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-semibold text-slate-500 mr-1">Multi-Select Standards:</span>
+                      <span className="text-[11px] font-semibold text-slate-500 me-1">
+                        {ar ? 'تحديد متعدد للمعايير:' : 'Multi-Select Standards:'}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setSelectedStandards([])}
@@ -2041,7 +2134,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
-                        All Standards ({activeAssessmentStandards.length})
+                        {ar
+                          ? `كل المعايير (${activeAssessmentStandards.length})`
+                          : `All Standards (${activeAssessmentStandards.length})`}
                       </button>
                       {activeAssessmentStandards.map((std) => {
                         const active = effectiveSelectedStandards.includes(std);
@@ -2066,16 +2161,26 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     {effectiveSelectedStandards.length > 0 && (
                       <div className="rounded-lg border border-teal-200 bg-teal-50/60 px-3 py-2 text-xs text-teal-950 flex flex-wrap items-center justify-between gap-2">
                         <span>
-                          Showing marks &amp; averages for{' '}
-                          <strong>{effectiveSelectedStandards.join(', ')}</strong> ({filteredQuestions.length}{' '}
-                          question{filteredQuestions.length === 1 ? '' : 's'}).
+                          {ar ? (
+                            <>
+                              عرض الدرجات والمتوسطات للمعايير{' '}
+                              <strong dir="ltr">{effectiveSelectedStandards.join(', ')}</strong> ({filteredQuestions.length}{' '}
+                              سؤال).
+                            </>
+                          ) : (
+                            <>
+                              Showing marks &amp; averages for{' '}
+                              <strong>{effectiveSelectedStandards.join(', ')}</strong> ({filteredQuestions.length}{' '}
+                              question{filteredQuestions.length === 1 ? '' : 's'}).
+                            </>
+                          )}
                         </span>
                         <button
                           type="button"
                           onClick={() => setSelectedStandards([])}
                           className="font-semibold text-teal-700 hover:underline cursor-pointer"
                         >
-                          Clear Filter
+                          {ar ? 'مسح التصفية' : 'Clear Filter'}
                         </button>
                       </div>
                     )}
@@ -2086,14 +2191,18 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               {/* 4-Card Summary & Calculated Averages Strip */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <p className="text-xs font-semibold text-slate-500">Assessed Students</p>
+                  <p className="text-xs font-semibold text-slate-500">
+                    {ar ? 'الطلاب المُقيَّمون' : 'Assessed Students'}
+                  </p>
                   <p className="mt-1 tabular-nums text-2xl font-bold text-slate-900">
                     {summaryKpis.assessedStudents}{' '}
                     <span className="text-sm font-medium text-slate-400">/ {summaryKpis.totalStudents}</span>
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <p className="text-xs font-semibold text-slate-500">Calculated Average Score</p>
+                  <p className="text-xs font-semibold text-slate-500">
+                    {ar ? 'متوسط الدرجة المحسوب' : 'Calculated Average Score'}
+                  </p>
                   <p className="mt-1 tabular-nums text-2xl font-bold text-slate-900">
                     {summaryKpis.avgMark !== null && summaryKpis.avgPossible !== null
                       ? `${summaryKpis.avgMark} / ${summaryKpis.avgPossible}`
@@ -2102,14 +2211,18 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-slate-500">
-                    {effectiveSelectedStandards.length > 0 ? 'Filtered Average %' : 'Overall Average %'}
+                    {effectiveSelectedStandards.length > 0
+                      ? (ar ? 'نسبة المتوسط المصفاة %' : 'Filtered Average %')
+                      : (ar ? 'المتوسط العام %' : 'Overall Average %')}
                   </p>
                   <p className="mt-1 tabular-nums text-2xl font-bold text-teal-700">
                     {summaryKpis.avgPct !== null ? `${summaryKpis.avgPct}%` : '—'}
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <p className="text-xs font-semibold text-slate-500">Mastery Rate (≥ 80%)</p>
+                  <p className="text-xs font-semibold text-slate-500">
+                    {ar ? 'معدل الإتقان (≥ 80%)' : 'Mastery Rate (≥ 80%)'}
+                  </p>
                   <p className="mt-1 tabular-nums text-2xl font-bold text-emerald-700">
                     {summaryKpis.masteryRate !== null ? `${summaryKpis.masteryRate}%` : '—'}
                   </p>
@@ -2119,25 +2232,31 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               {/* Multi-Paper Averages Bar (whenever >= 2 papers exist) */}
               {papers.length > 1 && (
                 <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2">
-                  <h3 className="text-sm font-bold text-slate-900">Average by Assessment Paper</h3>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {ar ? 'المتوسط حسب ورقة التقييم' : 'Average by Assessment Paper'}
+                  </h3>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     {perPaperAnalytics.map((pa) => (
                       <div
                         key={pa.paper.id}
-                        className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5"
                       >
-                        <div>
-                          <p className="text-xs font-bold text-slate-900">{pa.paper.name}</p>
+                        <div className="min-w-0">
+                          <p dir="auto" className="text-xs font-bold text-slate-900 truncate">{pa.paper.name}</p>
                           <p className="text-[11px] text-slate-500 tabular-nums">
-                            {pa.questionCount} Qs · max {pa.maxMark}
+                            {ar
+                              ? `${pa.questionCount} أسئلة · العظمى ${pa.maxMark}`
+                              : `${pa.questionCount} Qs · max ${pa.maxMark}`}
                           </p>
                         </div>
-                        <div className="text-right tabular-nums">
+                        <div className="text-end tabular-nums shrink-0">
                           <p className="text-base font-bold text-teal-700">
                             {pa.avgPct !== null ? `${pa.avgPct}%` : '—'}
                           </p>
                           <p className="text-[11px] text-slate-500">
-                            {pa.avgMark !== null ? `avg ${pa.avgMark}/${pa.maxMark}` : 'No marks'}
+                            {pa.avgMark !== null
+                              ? (ar ? `متوسط ${pa.avgMark}/${pa.maxMark}` : `avg ${pa.avgMark}/${pa.maxMark}`)
+                              : (ar ? 'بلا درجات' : 'No marks')}
                           </p>
                         </div>
                       </div>
@@ -2149,12 +2268,14 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               {/* Bar Chart 1: Class Average % by Standard */}
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <h3 className="text-base font-bold text-slate-900">
-                      Bar Chart: Class Average by Standard (%)
+                      {ar ? 'الرسم البياني: متوسط الفصل حسب المعيار (%)' : 'Bar Chart: Class Average by Standard (%)'}
                     </h3>
-                    <p className="text-xs text-slate-500">
-                      Click any standard bar to filter student marks below. Dashed line marks 80% mastery.
+                    <p className="text-xs text-slate-500 break-words">
+                      {ar
+                        ? 'انقر على أي عمود معيار لتصفية درجات الطلاب أدناه. يشير الخط المتقطع إلى إتقان 80%.'
+                        : 'Click any standard bar to filter student marks below. Dashed line marks 80% mastery.'}
                     </p>
                   </div>
                   {effectiveSelectedStandards.length > 0 && (
@@ -2163,17 +2284,19 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       onClick={() => setSelectedStandards([])}
                       className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
                     >
-                      Show All Standards
+                      {ar ? 'عرض كل المعايير' : 'Show All Standards'}
                     </button>
                   )}
                 </div>
 
                 {perStandardAnalytics.length === 0 ? (
                   <p className="py-8 text-center text-xs text-slate-500">
-                    Add standards and student marks to see the standard mastery bar chart.
+                    {ar
+                      ? 'أضف معايير ودرجات طلاب لعرض الرسم البياني لإتقان المعايير.'
+                      : 'Add standards and student marks to see the standard mastery bar chart.'}
                   </p>
                 ) : (
-                  <div className="relative pt-4">
+                  <div dir="ltr" className="relative pt-4">
                     <div className="relative h-64 border-b border-l border-slate-300 pl-10 pr-2 flex items-end gap-4 overflow-x-auto">
                       {[25, 50, 75, 80, 100].map((mark) => (
                         <div
@@ -2196,7 +2319,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       {perStandardAnalytics.map((item) => {
                         const pct = item.avgPct ?? 0;
                         const isSelected = effectiveSelectedStandards.includes(item.standard);
-                        const tier = getMasteryLabel(pct);
+                        const tier = getMasteryLabel(pct, ar);
                         return (
                           <button
                             key={item.standard}
@@ -2204,7 +2327,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             onClick={() => toggleStandardFilter(item.standard)}
                             className="group relative z-10 flex h-full min-w-[84px] flex-1 flex-col items-center justify-end cursor-pointer focus:outline-none"
                             title={`${item.standard}${item.meta.meaning ? `: ${item.meta.meaning}` : ''} (${
-                              item.avgPct !== null ? `${item.avgPct}%` : 'No scores yet'
+                              item.avgPct !== null ? `${item.avgPct}%` : (ar ? 'لا توجد درجات بعد' : 'No scores yet')
                             })`}
                           >
                             <span className="mb-1 text-[11px] font-bold tabular-nums text-slate-800">
@@ -2239,7 +2362,9 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                               {item.standard}
                             </p>
                             <p className="text-[10px] text-slate-500 tabular-nums">
-                              {item.questionCount} Q · avg {item.avgMark !== null ? `${item.avgMark}/${item.totalPossible}` : '—'}
+                              {ar
+                                ? `${item.questionCount} س · متوسط ${item.avgMark !== null ? `${item.avgMark}/${item.totalPossible}` : '—'}`
+                                : `${item.questionCount} Q · avg ${item.avgMark !== null ? `${item.avgMark}/${item.totalPossible}` : '—'}`}
                             </p>
                           </div>
                         );
@@ -2252,36 +2377,38 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               {/* Bar Chart 2: Student Marks in Filtered Standard(s) */}
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <h3 className="text-base font-bold text-slate-900">
-                      Bar Chart: Student Performance{' '}
+                      {ar ? 'الرسم البياني: أداء الطلاب ' : 'Bar Chart: Student Performance '}
                       {effectiveSelectedStandards.length > 0
-                        ? `in ${effectiveSelectedStandards.join(', ')}`
-                        : '(All Standards Combined)'}
+                        ? (ar ? `في ${effectiveSelectedStandards.join(', ')}` : `in ${effectiveSelectedStandards.join(', ')}`)
+                        : (ar ? '(جميع المعايير معاً)' : '(All Standards Combined)')}
                     </h3>
-                    <p className="text-xs text-slate-500">
-                      Displays each student’s mark and percentage mastery alongside the class average ({summaryKpis.avgPct !== null ? `${summaryKpis.avgPct}%` : '—'}).
+                    <p className="text-xs text-slate-500 break-words">
+                      {ar
+                        ? `يعرض درجة كل طالب ونسبة الإتقان مقارنة بمتوسط الفصل (${summaryKpis.avgPct !== null ? `${summaryKpis.avgPct}%` : '—'}).`
+                        : `Displays each student’s mark and percentage mastery alongside the class average (${summaryKpis.avgPct !== null ? `${summaryKpis.avgPct}%` : '—'}).`}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
-                    <span className="text-emerald-700">Mastered (≥80%)</span>
-                    <span className="text-amber-700">Developing (60–79%)</span>
-                    <span className="text-rose-700">Needs Support (&lt;60%)</span>
+                    <span className="text-emerald-700">{ar ? 'متقن (≥80%)' : 'Mastered (≥80%)'}</span>
+                    <span className="text-amber-700">{ar ? 'في طور النمو (60–79%)' : 'Developing (60–79%)'}</span>
+                    <span className="text-rose-700">{ar ? 'يحتاج دعماً (<60%)' : 'Needs Support (<60%)'}</span>
                   </div>
                 </div>
 
                 {studentAnalysisRows.length === 0 ? (
                   <p className="py-8 text-center text-xs text-slate-500">
-                    No students match the current filter.
+                    {ar ? 'لا يوجد طلاب يطابقون التصفية الحالية.' : 'No students match the current filter.'}
                   </p>
                 ) : (
                   <div className="space-y-2.5">
                     {studentAnalysisRows.map((row) => {
                       const pct = row.filteredPct ?? 0;
-                      const tier = getMasteryLabel(pct);
+                      const tier = getMasteryLabel(pct, ar);
                       return (
                         <div key={row.student.id} className="grid grid-cols-12 items-center gap-3">
-                          <div className="col-span-4 sm:col-span-3 truncate text-xs font-semibold text-slate-900">
+                          <div dir="auto" className="col-span-4 sm:col-span-3 truncate text-xs font-semibold text-slate-900">
                             {row.student.full_name}
                           </div>
                           <div className="col-span-5 sm:col-span-6">
@@ -2294,7 +2421,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                               )}
                             </div>
                           </div>
-                          <div className="col-span-3 text-right text-xs tabular-nums">
+                          <div className="col-span-3 text-end text-xs tabular-nums">
                             {row.hasFilteredData && row.filteredPct !== null ? (
                               <span>
                                 <strong className="text-slate-900">
@@ -2305,7 +2432,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                                 </span>
                               </span>
                             ) : (
-                              <span className="text-slate-400">No marks</span>
+                              <span className="text-slate-400">{ar ? 'بلا درجات' : 'No marks'}</span>
                             )}
                           </div>
                         </div>
@@ -2327,12 +2454,16 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                 return (
               <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <h3 className="text-base font-bold text-slate-900">
-                      Student Marks &amp; Class Averages by Standard{papers.length > 1 ? ' and Paper' : ''}
+                      {ar
+                        ? `درجات الطلاب ومتوسطات الفصل حسب المعيار${papers.length > 1 ? ' والورقة' : ''}`
+                        : `Student Marks & Class Averages by Standard${papers.length > 1 ? ' and Paper' : ''}`}
                     </h3>
-                    <p className="text-xs text-slate-500">
-                      Click any standard column header to toggle filtering, or use the Standard Filter dropdown above.
+                    <p className="text-xs text-slate-500 break-words">
+                      {ar
+                        ? 'انقر على عنوان أي عمود معيار لتبديل التصفية، أو استخدم قائمة تصفية المعايير أعلاه.'
+                        : 'Click any standard column header to toggle filtering, or use the Standard Filter dropdown above.'}
                     </p>
                   </div>
                   {effectiveSelectedStandards.length > 0 && (
@@ -2341,18 +2472,22 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                       onClick={() => setSelectedStandards([])}
                       className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
                     >
-                      Show All {activeAssessmentStandards.length} Standards
+                      {ar
+                        ? `عرض جميع المعايير (${activeAssessmentStandards.length})`
+                        : `Show All ${activeAssessmentStandards.length} Standards`}
                     </button>
                   )}
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+                  <table className="w-full min-w-[560px] border-collapse text-start text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-slate-700">
-                        <th className="px-3 py-2.5 font-bold whitespace-nowrap">Student</th>
+                        <th className="px-3 py-2.5 font-bold whitespace-nowrap">{ar ? 'الطالب' : 'Student'}</th>
                         <th className="px-3 py-2.5 font-bold whitespace-nowrap">
-                          {effectiveSelectedStandards.length > 0 ? 'Filtered Total' : 'Overall Total'}
+                          {effectiveSelectedStandards.length > 0
+                            ? (ar ? 'المجموع المصفى' : 'Filtered Total')
+                            : (ar ? 'المجموع الكلي' : 'Overall Total')}
                         </th>
                         {papers.length > 1 &&
                           papers.map((p) => (
@@ -2383,7 +2518,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     <tbody className="divide-y divide-slate-100">
                       {/* Class Average Summary Row */}
                       <tr className="bg-teal-50/70 font-bold text-teal-950 border-b border-teal-200">
-                        <td className="px-3 py-2.5">Class Average</td>
+                        <td className="px-3 py-2.5">{ar ? 'متوسط الفصل' : 'Class Average'}</td>
                         <td className="px-3 py-2.5 tabular-nums">
                           {summaryKpis.avgPct !== null
                             ? `${summaryKpis.avgMark}/${summaryKpis.avgPossible} (${summaryKpis.avgPct}%)`
@@ -2412,14 +2547,14 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                             }
                             className="px-3 py-8 text-center text-slate-500"
                           >
-                            No student marks recorded yet.
+                            {ar ? 'لم تُسجل درجات طلاب بعد.' : 'No student marks recorded yet.'}
                           </td>
                         </tr>
                       ) : (
                         studentAnalysisRows.map((row) => (
                           <tr key={row.student.id} className="hover:bg-slate-50">
                             <td className="px-3 py-2.5 font-semibold text-slate-900">
-                              {row.student.full_name}
+                              <span dir="auto">{row.student.full_name}</span>
                             </td>
                             <td className="px-3 py-2.5 tabular-nums font-bold text-slate-900">
                               {row.hasFilteredData && row.filteredPct !== null
@@ -2444,7 +2579,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                                   </td>
                                 );
                               }
-                              const tier = getMasteryLabel(cell.pct);
+                              const tier = getMasteryLabel(cell.pct, ar);
                               return (
                                 <td key={std} className={`px-3 py-2.5 tabular-nums font-semibold whitespace-nowrap ${tier.textCls}`}>
                                   {cell.earned}/{cell.possible} ({cell.pct}%)
@@ -2473,23 +2608,25 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Cambridge and Edexcel Standards Reference"
+          aria-label={ar ? 'مرجع معايير كامبريدج وإدكسل' : 'Cambridge and Edexcel Standards Reference'}
         >
           <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-lg font-bold text-slate-900 font-['Outfit']">
-                  Cambridge &amp; Edexcel Standards Reference
+                  {ar ? 'مرجع معايير كامبريدج وإدكسل' : 'Cambridge & Edexcel Standards Reference'}
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Read what each curriculum standard assesses and add standards directly into this assessment’s dropdown list.
+                <p className="text-xs text-slate-500 break-words">
+                  {ar
+                    ? 'اقرأ ما يقيسه كل معيار منهجي وأضف المعايير مباشرة إلى قائمة هذا التقييم.'
+                    : 'Read what each curriculum standard assesses and add standards directly into this assessment’s dropdown list.'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setReferenceOpen(false)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
-                aria-label="Close standards reference"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer shrink-0"
+                aria-label={ar ? 'إغلاق مرجع المعايير' : 'Close standards reference'}
               >
                 <X className="h-5 w-5" />
               </button>
@@ -2509,7 +2646,11 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {b === 'all' ? 'All Boards' : b}
+                    {b === 'all'
+                      ? (ar ? 'جميع المناهج' : 'All Boards')
+                      : b === 'Cambridge'
+                        ? (ar ? 'كامبريدج' : 'Cambridge')
+                        : (ar ? 'إدكسل' : 'Edexcel')}
                   </button>
                 ))}
               </div>
@@ -2517,10 +2658,10 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               <select
                 value={refSubjectFilter}
                 onChange={(e) => setRefSubjectFilter(e.target.value)}
-                aria-label="Filter standards by subject"
+                aria-label={ar ? 'تصفية المعايير حسب المادة' : 'Filter standards by subject'}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
               >
-                <option value="all">All Subjects</option>
+                <option value="all">{ar ? 'جميع المواد' : 'All Subjects'}</option>
                 {catalogSubjects.map((sub) => (
                   <option key={sub} value={sub}>
                     {sub}
@@ -2529,13 +2670,13 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
               </select>
 
               <div className="relative w-full min-w-0 flex-1 sm:w-auto sm:min-w-[200px]">
-                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                <Search className="pointer-events-none absolute start-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
                 <input
                   type="search"
-                  placeholder="Search code, stage, or meaning…"
+                  placeholder={ar ? 'ابحث بالرمز أو المرحلة أو المعنى…' : 'Search code, stage, or meaning…'}
                   value={refSearch}
                   onChange={(e) => setRefSearch(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-1.5 ps-8 pe-3 text-xs"
                 />
               </div>
             </div>
@@ -2544,7 +2685,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 p-5 space-y-1">
               {filteredCatalog.length === 0 ? (
                 <p className="py-10 text-center text-sm text-slate-500">
-                  No matching standards found for your search filter.
+                  {ar ? 'لم يتم العثور على معايير تطابق بحثك.' : 'No matching standards found for your search filter.'}
                 </p>
               ) : (
                 filteredCatalog.map((item) => {
@@ -2558,7 +2699,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-bold text-slate-900">{item.code}</span>
+                          <span dir="ltr" className="font-bold text-slate-900">{item.code}</span>
                           <span aria-hidden="true" className="text-slate-300">·</span>
                           <span className="font-semibold text-teal-700">{item.board}</span>
                           <span aria-hidden="true" className="text-slate-300">·</span>
@@ -2566,7 +2707,7 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                           <span aria-hidden="true" className="text-slate-300">·</span>
                           <span className="text-slate-500">{item.stage}</span>
                         </div>
-                        <p className="mt-1 text-xs text-slate-700 leading-relaxed">{item.meaning}</p>
+                        <p dir="auto" className="mt-1 text-xs text-slate-700 leading-relaxed break-words">{item.meaning}</p>
                       </div>
 
                       {canEdit && (
@@ -2588,12 +2729,12 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
                           {isAdded ? (
                             <>
                               <Check className="h-3.5 w-3.5" />
-                              Added
+                              {ar ? 'مُضاف' : 'Added'}
                             </>
                           ) : (
                             <>
                               <Plus className="h-3.5 w-3.5" />
-                              Add to Assessment
+                              {ar ? 'إضافة إلى التقييم' : 'Add to Assessment'}
                             </>
                           )}
                         </button>
@@ -2605,13 +2746,17 @@ export const DataAnalysisView: React.FC<DataAnalysisViewProps> = ({
             </div>
 
             <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-600">
-              <span>{standardsPool.length} standard(s) currently in your assessment dropdown</span>
+              <span>
+                {ar
+                  ? `${standardsPool.length} معيار حالياً في قائمة هذا التقييم`
+                  : `${standardsPool.length} standard(s) currently in your assessment dropdown`}
+              </span>
               <button
                 type="button"
                 onClick={() => setReferenceOpen(false)}
                 className="rounded-lg bg-slate-900 px-4 py-1.5 font-semibold text-white hover:bg-slate-800 cursor-pointer"
               >
-                Done
+                {ar ? 'تم' : 'Done'}
               </button>
             </div>
           </div>

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest, trackContentView, uploadFile } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import type {
   CourseMaterial,
   Department,
@@ -67,6 +68,13 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   addOnly = false,
   onNotify,
 }) => {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
+  const platformLabels: Record<VirtualPlatform, string> = {
+    zoom: ar ? 'اجتماع زوم (Zoom)' : 'Zoom Meeting',
+    teams: ar ? 'مايكروسوفت تيمز (Teams)' : 'Microsoft Teams',
+    google_classroom: ar ? 'جوجل كلاس روم / ميت' : 'Google Classroom / Meet',
+  };
   const isStaff = ['owner', 'admin', 'teacher'].includes(currentUser.role);
   const isTeacher = currentUser.role === 'teacher';
   const isLeader = currentUser.role === 'owner' || currentUser.role === 'admin';
@@ -192,7 +200,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
           i === idx ? { ...s, audioUrl: uploaded.url, audioName: uploaded.originalName } : s,
         ),
       );
-      onNotify('Slide audio uploaded!', 'success');
+      onNotify(ar ? 'تم رفع صوت الشريحة!' : 'Slide audio uploaded!', 'success');
     } catch (err: any) {
       onNotify(err.message, 'error');
     } finally {
@@ -213,8 +221,8 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
         if (!matFile) {
           throw new Error(
             matType === 'audio'
-              ? 'Please attach a listening audio file (MP3, WAV, M4A, OGG, or AAC).'
-              : `Please attach a ${matType.toUpperCase()} file.`,
+              ? (ar ? 'يرجى إرفاق ملف صوتي للاستماع (MP3, WAV, M4A, OGG, AAC).' : 'Please attach a listening audio file (MP3, WAV, M4A, OGG, or AAC).')
+              : (ar ? `يرجى إرفاق ملف ${matType.toUpperCase()}.` : `Please attach a ${matType.toUpperCase()} file.`),
           );
         }
         const uploaded = await uploadFile(matFile);
@@ -243,11 +251,11 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
               }))
           : undefined;
       if (matType === 'interactive' && (!validSlides || validSlides.length === 0)) {
-        throw new Error('Add at least one interactive slide with a title and body.');
+        throw new Error(ar ? 'أضف شريحة تفاعلية واحدة على الأقل بعنوان ومحتوى.' : 'Add at least one interactive slide with a title and body.');
       }
 
       if (isTeacher && !matTopicId) {
-        throw new Error('Create or select a topic in your assigned subject before publishing materials.');
+        throw new Error(ar ? 'أنشئ أو اختر موضوعاً في مادتك المخصصة قبل نشر المواد.' : 'Create or select a topic in your assigned subject before publishing materials.');
       }
 
       await apiRequest('/api/materials', {
@@ -267,7 +275,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
         }),
       });
 
-      onNotify('Course material published!', 'success');
+      onNotify(ar ? 'تم نشر المادة التعليمية!' : 'Course material published!', 'success');
       setMatTitle('');
       setMatDesc('');
       setMatYearGroup('');
@@ -287,7 +295,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
     setSavingLesson(true);
     try {
       if (isTeacher && !lesTopicId) {
-        throw new Error('Create or select a topic in your assigned subject before scheduling a virtual lesson.');
+        throw new Error(ar ? 'أنشئ أو اختر موضوعاً في مادتك المخصصة قبل جدولة درس مباشر.' : 'Create or select a topic in your assigned subject before scheduling a virtual lesson.');
       }
       await apiRequest('/api/lessons', {
         method: 'POST',
@@ -303,7 +311,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
           notes: lesNotes,
         }),
       });
-      onNotify('Virtual lesson linked and scheduled!', 'success');
+      onNotify(ar ? 'تم ربط وجدولة الدرس الافتراضي!' : 'Virtual lesson linked and scheduled!', 'success');
       setLesTitle('');
       setLesUrl('');
       setLesYearGroup('');
@@ -319,7 +327,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   const handleDeleteMaterial = async (id: string) => {
     try {
       await apiRequest(`/api/materials/${id}`, { method: 'DELETE' });
-      onNotify('Material deleted.', 'info');
+      onNotify(ar ? 'تم حذف المادة.' : 'Material deleted.', 'info');
       await loadData();
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -329,7 +337,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
   const handleDeleteLesson = async (id: string) => {
     try {
       await apiRequest(`/api/lessons/${id}`, { method: 'DELETE' });
-      onNotify('Lesson removed.', 'info');
+      onNotify(ar ? 'تمت إزالة الدرس.' : 'Lesson removed.', 'info');
       await loadData();
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -372,17 +380,21 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Course Materials &amp; Virtual Lessons</h2>
-          <p className="mt-0.5 text-sm text-slate-600">
-            Access PDFs, PowerPoint decks, interactive lessons, and live Zoom, Microsoft Teams, or Google Classroom sessions.
+      <div className="flex flex-wrap items-end justify-between gap-4 min-w-0">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-2xl font-bold text-slate-900 break-words">
+            {ar ? 'المواد التعليمية والدروس الافتراضية' : 'Course Materials & Virtual Lessons'}
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-600 break-words">
+            {ar
+              ? 'تصفح ملفات PDF وعروض PowerPoint والدروس التفاعلية وجلسات Zoom وMicrosoft Teams وGoogle Classroom المباشرة.'
+              : 'Access PDFs, PowerPoint decks, interactive lessons, and live Zoom, Microsoft Teams, or Google Classroom sessions.'}
           </p>
         </div>
         {subjects.length > 0 && (
           <div className="flex items-center gap-2 shrink-0">
             <label htmlFor="materials-subject-select" className="text-xs font-semibold text-slate-600 whitespace-nowrap">
-              Subject:
+              {ar ? 'المادة:' : 'Subject:'}
             </label>
             <select
               id="materials-subject-select"
@@ -390,7 +402,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
               onChange={(e) => setSelectedSubjectFilter(e.target.value)}
               className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 focus:border-teal-600 focus:outline-none"
             >
-              <option value="all">All Subjects ({subjects.length})</option>
+              <option value="all">{ar ? `كل المواد (${subjects.length})` : `All Subjects (${subjects.length})`}</option>
               {subjects.map((sub) => (
                 <option key={sub.id} value={sub.id}>
                   {sub.icon} {sub.name}
@@ -403,15 +415,20 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
 
       {isTeacher && subjects.length === 0 && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          <strong>No subject assigned yet.</strong> Teachers only have access to materials and lessons inside their assigned subject. Ask your School Admin or Owner to assign your subject first.
+          <strong>{ar ? 'لم تُعيَّن مادة بعد.' : 'No subject assigned yet.'}</strong>{' '}
+          {ar
+            ? 'يمكن للمعلمين الوصول فقط للمواد والدروس الخاصة بمادتهم المخصصة. اطلب من مسؤول المدرسة أو المالك تعيين مادتك أولاً.'
+            : 'Teachers only have access to materials and lessons inside their assigned subject. Ask your School Admin or Owner to assign your subject first.'}
         </div>
       )}
 
       {/* Virtual Lessons Section */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-lg font-bold text-slate-900">Live Virtual Lessons</h3>
-          <span className="text-xs text-slate-500">{filteredLessons.length} scheduled</span>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-lg font-bold text-slate-900">{ar ? 'الدروس الافتراضية المباشرة' : 'Live Virtual Lessons'}</h3>
+          <span className="text-xs text-slate-500">
+            {ar ? `${filteredLessons.length} مجدول` : `${filteredLessons.length} scheduled`}
+          </span>
         </div>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -422,12 +439,12 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
             >
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
                 <Video className="h-4 w-4 text-blue-700" />
-                Link a Virtual Classroom Session
+                {ar ? 'ربط جلسة فصل افتراضي' : 'Link a Virtual Classroom Session'}
               </div>
               <input
                 type="text"
                 required
-                placeholder="Lesson Title (e.g. Stage 5 Angles Live)"
+                placeholder={ar ? 'عنوان الدرس (مثال: الزوايا مباشر للمرحلة ٥)' : 'Lesson Title (e.g. Stage 5 Angles Live)'}
                 value={lesTitle}
                 onChange={(e) => setLesTitle(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
@@ -438,9 +455,9 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                   onChange={(e) => setLesPlatform(e.target.value as VirtualPlatform)}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="zoom">Zoom</option>
-                  <option value="teams">Microsoft Teams</option>
-                  <option value="google_classroom">Google Classroom</option>
+                  <option value="zoom">{ar ? 'زوم (Zoom)' : 'Zoom'}</option>
+                  <option value="teams">{ar ? 'مايكروسوفت تيمز' : 'Microsoft Teams'}</option>
+                  <option value="google_classroom">{ar ? 'جوجل كلاس روم' : 'Google Classroom'}</option>
                 </select>
                 <input
                   type="number"
@@ -448,13 +465,14 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                   max={240}
                   value={lesDuration}
                   onChange={(e) => setLesDuration(Number(e.target.value))}
-                  placeholder="Minutes"
+                  placeholder={ar ? 'بالدقائق' : 'Minutes'}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <input
                 type="url"
                 required
+                dir="ltr"
                 placeholder="https://zoom.us/j/... or teams.microsoft.com/..."
                 value={lesUrl}
                 onChange={(e) => setLesUrl(e.target.value)}
@@ -472,7 +490,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                   onChange={(e) => setLesClassId(e.target.value)}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="">All Classes</option>
+                  <option value="">{ar ? 'جميع الفصول' : 'All Classes'}</option>
                   {classes.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -487,8 +505,10 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                   required={isTeacher}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  {!isTeacher && <option value="">Any Subject / Topic</option>}
-                  {isTeacher && topics.length === 0 && <option value="">Add a topic in Topics &amp; Bank first</option>}
+                  {!isTeacher && <option value="">{ar ? 'أي مادة / موضوع' : 'Any Subject / Topic'}</option>}
+                  {isTeacher && topics.length === 0 && (
+                    <option value="">{ar ? 'أضف موضوعاً في الموضوعات وبنك الأسئلة أولاً' : 'Add a topic in Topics & Bank first'}</option>
+                  )}
                   {topics.map((t) => {
                     const subName = subjects.find((s) => s.id === t.subject_id)?.name;
                     return (
@@ -503,7 +523,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                   onChange={(e) => setLesYearGroup(e.target.value)}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="">All Year Groups</option>
+                  <option value="">{ar ? 'جميع المراحل الدراسية' : 'All Year Groups'}</option>
                   {yearGroupOptions.map((yg) => (
                     <option key={yg} value={yg}>
                       {yg}
@@ -513,7 +533,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
               </div>
               <input
                 type="text"
-                placeholder="Notes or agenda (optional)"
+                placeholder={ar ? 'ملاحظات أو جدول الأعمال (اختياري)' : 'Notes or agenda (optional)'}
                 value={lesNotes}
                 onChange={(e) => setLesNotes(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
@@ -523,7 +543,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                 disabled={savingLesson || (isTeacher && topics.length === 0)}
                 className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
               >
-                {savingLesson ? 'Scheduling…' : 'Schedule Virtual Lesson'}
+                {savingLesson ? (ar ? 'جارٍ الجدولة…' : 'Scheduling…') : (ar ? 'جدولة الدرس الافتراضي' : 'Schedule Virtual Lesson')}
               </button>
             </form>
           )}
@@ -531,38 +551,38 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
           <div className={`space-y-3 min-w-0 ${canAddStaff ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
             {filteredLessons.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-                No virtual lessons scheduled for this filter yet.
+                {ar ? 'لا توجد دروس افتراضية مجدولة لهذا الفلتر بعد.' : 'No virtual lessons scheduled for this filter yet.'}
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {filteredLessons.map((l) => (
                   <div
                     key={l.id}
-                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4"
+                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 min-w-0"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-start justify-between gap-2">
-                        <p className="text-xs font-semibold text-blue-700">
-                          {PLATFORM_LABELS[l.platform]} · {l.duration_min} min
+                        <p className="text-xs font-semibold text-blue-700 break-words">
+                          {platformLabels[l.platform]} · {ar ? `${l.duration_min} دقيقة` : `${l.duration_min} min`}
                           {l.target_year_group ? ` · ${l.target_year_group}` : ''}
                         </p>
                         {canDeleteStaff && (isLeader || l.teacher_id === currentUser.id) && (
                           <button
                             type="button"
                             onClick={() => handleDeleteLesson(l.id)}
-                            className="text-slate-400 hover:text-rose-600"
-                            aria-label="Delete lesson"
+                            className="text-slate-400 hover:text-rose-600 shrink-0"
+                            aria-label={ar ? 'حذف الدرس' : 'Delete lesson'}
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
                         )}
                       </div>
-                      <h4 className="mt-1 text-base font-bold text-slate-900">{l.title}</h4>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {new Date(l.scheduled_at).toLocaleString()} · {l.class_name || 'All Classes'} ·{' '}
+                      <h4 dir="auto" className="mt-1 text-base font-bold text-slate-900 break-words">{l.title}</h4>
+                      <p className="mt-1 text-xs text-slate-500 break-words">
+                        {new Date(l.scheduled_at).toLocaleString(ar ? 'ar-EG' : undefined)} · {l.class_name || (ar ? 'جميع الفصول' : 'All Classes')} ·{' '}
                         {l.teacher_name}
                       </p>
-                      {l.notes && <p className="mt-2 text-xs text-slate-600">{l.notes}</p>}
+                      {l.notes && <p dir="auto" className="mt-2 text-xs text-slate-600 break-words">{l.notes}</p>}
                     </div>
                     <a
                       href={l.meeting_url}
@@ -571,7 +591,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                       className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
-                      Join Session
+                      {ar ? 'انضمام إلى الجلسة' : 'Join Session'}
                     </a>
                   </div>
                 ))}
@@ -584,8 +604,8 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
       {/* Course Materials Section */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-lg font-bold text-slate-900">
-            Course Materials (Worksheets, Audio Lessons, PPT &amp; Interactive)
+          <h3 className="text-lg font-bold text-slate-900 break-words">
+            {ar ? 'المواد التعليمية (أوراق العمل، الدروس الصوتية، PPT والتفاعلية)' : 'Course Materials (Worksheets, Audio Lessons, PPT & Interactive)'}
           </h3>
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
             {(['all', 'pdf', 'ppt', 'audio', 'interactive'] as const).map((t) => (
@@ -593,13 +613,19 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                 key={t}
                 type="button"
                 onClick={() => setFilterType(t)}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold capitalize whitespace-nowrap transition-colors ${
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
                   filterType === t
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {t === 'all' ? 'All' : t === 'audio' ? 'Listening Audio' : t.toUpperCase()}
+                {t === 'all'
+                  ? (ar ? 'الكل' : 'All')
+                  : t === 'audio'
+                    ? (ar ? 'استماع صوتي' : 'Listening Audio')
+                    : t === 'interactive'
+                      ? (ar ? 'تفاعلي' : 'INTERACTIVE')
+                      : t.toUpperCase()}
               </button>
             ))}
           </div>
@@ -613,19 +639,19 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
             >
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
                 <BookOpen className="h-4 w-4 text-amber-600" />
-                Add Course Material / Listening Worksheet
+                {ar ? 'إضافة مادة تعليمية / ورقة استماع' : 'Add Course Material / Listening Worksheet'}
               </div>
               <input
                 type="text"
                 required
-                placeholder="Material Title"
+                placeholder={ar ? 'عنوان المادة' : 'Material Title'}
                 value={matTitle}
                 onChange={(e) => setMatTitle(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
               />
               <textarea
                 rows={2}
-                placeholder="Short description for students and parents"
+                placeholder={ar ? 'وصف قصير للطلاب وأولياء الأمور' : 'Short description for students and parents'}
                 value={matDesc}
                 onChange={(e) => setMatDesc(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
@@ -641,10 +667,10 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                   }}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="pdf">PDF / Worksheet</option>
-                  <option value="ppt">PowerPoint (PPT/PPTX)</option>
-                  {canAddAudio && <option value="audio">Listening Audio Lesson</option>}
-                  <option value="interactive">Interactive Lesson</option>
+                  <option value="pdf">{ar ? 'PDF / ورقة عمل' : 'PDF / Worksheet'}</option>
+                  <option value="ppt">{ar ? 'عرض باوربوينت (PPT/PPTX)' : 'PowerPoint (PPT/PPTX)'}</option>
+                  {canAddAudio && <option value="audio">{ar ? 'درس استماع صوتي' : 'Listening Audio Lesson'}</option>}
+                  <option value="interactive">{ar ? 'درس تفاعلي' : 'Interactive Lesson'}</option>
                 </select>
                 <select
                   value={matTopicId}
@@ -652,8 +678,10 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                   required={isTeacher}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  {!isTeacher && <option value="">Any Subject / Topic</option>}
-                  {isTeacher && topics.length === 0 && <option value="">Add a topic in Topics &amp; Bank first</option>}
+                  {!isTeacher && <option value="">{ar ? 'أي مادة / موضوع' : 'Any Subject / Topic'}</option>}
+                  {isTeacher && topics.length === 0 && (
+                    <option value="">{ar ? 'أضف موضوعاً في الموضوعات وبنك الأسئلة أولاً' : 'Add a topic in Topics & Bank first'}</option>
+                  )}
                   {topics.map((t) => {
                     const subName = subjects.find((s) => s.id === t.subject_id)?.name;
                     return (
@@ -668,9 +696,9 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                 <select
                   value={matClassId}
                   onChange={(e) => setMatClassId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="">All Classes</option>
+                  <option value="">{ar ? 'جميع الفصول' : 'All Classes'}</option>
                   {classes.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -680,9 +708,9 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                 <select
                   value={matYearGroup}
                   onChange={(e) => setMatYearGroup(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="">All Year Groups</option>
+                  <option value="">{ar ? 'جميع المراحل الدراسية' : 'All Year Groups'}</option>
                   {yearGroupOptions.map((yg) => (
                     <option key={yg} value={yg}>
                       {yg}
@@ -696,8 +724,8 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-slate-700">
                       {matType === 'audio'
-                        ? 'Upload Listening Audio File (MP3, WAV, M4A, OGG, AAC)'
-                        : `Upload ${matType.toUpperCase()} File`}
+                        ? (ar ? 'رفع ملف صوتي للاستماع (MP3, WAV, M4A, OGG, AAC)' : 'Upload Listening Audio File (MP3, WAV, M4A, OGG, AAC)')
+                        : (ar ? `رفع ملف ${matType.toUpperCase()}` : `Upload ${matType.toUpperCase()} File`)}
                     </label>
                     <input
                       type="file"
@@ -716,7 +744,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                     <div className="rounded-lg border border-teal-200 bg-teal-50/50 p-3">
                       <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-teal-900">
                         <Headphones className="h-3.5 w-3.5 text-teal-700" />
-                        Attach Listening Audio Track (Optional for English Worksheets)
+                        {ar ? 'إرفاق مسار استماع صوتي (اختياري لأوراق عمل اللغات)' : 'Attach Listening Audio Track (Optional for English Worksheets)'}
                       </label>
                       <input
                         type="file"
@@ -726,7 +754,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                       />
                       {matAudioFile && (
                         <p className="mt-1 text-[11px] font-medium text-teal-800">
-                          Selected audio: {matAudioFile.name}
+                          {ar ? 'الصوت المحدد:' : 'Selected audio:'} {matAudioFile.name}
                         </p>
                       )}
                     </div>
@@ -735,34 +763,34 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
               ) : (
                 <div className="space-y-3 border-t border-slate-200 pt-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-700">Interactive Slides</span>
+                    <span className="text-xs font-bold text-slate-700">{ar ? 'الشرائح التفاعلية' : 'Interactive Slides'}</span>
                     <button
                       type="button"
                       onClick={handleAddSlideRow}
                       className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
                     >
-                      <Plus className="h-3.5 w-3.5" /> Add Slide
+                      <Plus className="h-3.5 w-3.5" /> {ar ? 'إضافة شريحة' : 'Add Slide'}
                     </button>
                   </div>
                   {slidesDraft.map((s, idx) => (
                     <div key={idx} className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
                       <input
                         type="text"
-                        placeholder={`Slide ${idx + 1} Title`}
+                        placeholder={ar ? `عنوان الشريحة ${idx + 1}` : `Slide ${idx + 1} Title`}
                         value={s.title}
                         onChange={(e) => handleUpdateSlide(idx, 'title', e.target.value)}
                         className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       />
                       <textarea
                         rows={2}
-                        placeholder="Concept explanation or listening prompt"
+                        placeholder={ar ? 'شرح المفهوم أو نص الاستماع' : 'Concept explanation or listening prompt'}
                         value={s.body}
                         onChange={(e) => handleUpdateSlide(idx, 'body', e.target.value)}
                         className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       />
                       <input
                         type="text"
-                        placeholder="Key note / formula (optional)"
+                        placeholder={ar ? 'ملاحظة رئيسية / قانون (اختياري)' : 'Key note / formula (optional)'}
                         value={s.formula || ''}
                         onChange={(e) => handleUpdateSlide(idx, 'formula', e.target.value)}
                         className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -772,7 +800,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                           <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-900">
                               <Volume2 className="h-3.5 w-3.5 text-teal-700" />
-                              Slide Listening Audio (Optional)
+                              {ar ? 'صوت استماع للشريحة (اختياري)' : 'Slide Listening Audio (Optional)'}
                             </span>
                             {s.audioUrl && (
                               <button
@@ -783,7 +811,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                                 }}
                                 className="text-[11px] font-semibold text-rose-600 hover:underline"
                               >
-                                Remove Audio
+                                {ar ? 'إزالة الصوت' : 'Remove Audio'}
                               </button>
                             )}
                           </div>
@@ -802,21 +830,21 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                             />
                           )}
                           {uploadingSlideAudioIdx === idx && (
-                            <p className="text-[11px] text-teal-700">Uploading audio…</p>
+                            <p className="text-[11px] text-teal-700">{ar ? 'جارٍ رفع الصوت…' : 'Uploading audio…'}</p>
                           )}
                         </div>
                       )}
                       <div className="grid grid-cols-2 gap-2">
                         <input
                           type="text"
-                          placeholder="Quick check question"
+                          placeholder={ar ? 'سؤال تحقق سريع' : 'Quick check question'}
                           value={s.checkQuestion || ''}
                           onChange={(e) => handleUpdateSlide(idx, 'checkQuestion', e.target.value)}
                           className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                         />
                         <input
                           type="text"
-                          placeholder="Expected answer"
+                          placeholder={ar ? 'الإجابة المتوقعة' : 'Expected answer'}
                           value={s.checkAnswer || ''}
                           onChange={(e) => handleUpdateSlide(idx, 'checkAnswer', e.target.value)}
                           className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -832,7 +860,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                 disabled={uploadingMat || uploadingSlideAudioIdx !== null || (isTeacher && topics.length === 0)}
                 className="w-full rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
               >
-                {uploadingMat ? 'Publishing…' : 'Publish Material'}
+                {uploadingMat ? (ar ? 'جارٍ النشر…' : 'Publishing…') : (ar ? 'نشر المادة' : 'Publish Material')}
               </button>
             </form>
           )}
@@ -843,18 +871,24 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
               return (
                 <div
                   key={m.id}
-                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4"
+                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 min-w-0"
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                        {m.type === 'pdf' && <FileText className="h-4 w-4 text-rose-600" />}
-                        {m.type === 'ppt' && <Presentation className="h-4 w-4 text-amber-600" />}
-                        {m.type === 'audio' && <Headphones className="h-4 w-4 text-teal-700" />}
-                        {m.type === 'interactive' && <Layers className="h-4 w-4 text-blue-700" />}
-                        <span>{m.type === 'audio' ? 'LISTENING AUDIO' : m.type.toUpperCase()}</span>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-600 min-w-0">
+                        {m.type === 'pdf' && <FileText className="h-4 w-4 text-rose-600 shrink-0" />}
+                        {m.type === 'ppt' && <Presentation className="h-4 w-4 text-amber-600 shrink-0" />}
+                        {m.type === 'audio' && <Headphones className="h-4 w-4 text-teal-700 shrink-0" />}
+                        {m.type === 'interactive' && <Layers className="h-4 w-4 text-blue-700 shrink-0" />}
+                        <span>
+                          {m.type === 'audio'
+                            ? (ar ? 'استماع صوتي' : 'LISTENING AUDIO')
+                            : m.type === 'interactive'
+                              ? (ar ? 'تفاعلي' : 'INTERACTIVE')
+                              : m.type.toUpperCase()}
+                        </span>
                         <span>·</span>
-                        <span>{m.teacher_name}</span>
+                        <span className="truncate">{m.teacher_name}</span>
                         {m.target_year_group && (
                           <>
                             <span>·</span>
@@ -866,20 +900,20 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeleteMaterial(m.id)}
-                          className="text-slate-400 hover:text-rose-600"
-                          aria-label="Delete material"
+                          className="text-slate-400 hover:text-rose-600 shrink-0"
+                          aria-label={ar ? 'حذف المادة' : 'Delete material'}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
                       )}
                     </div>
-                    <h4 className="mt-2 text-base font-bold text-slate-900">{m.title}</h4>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-600">{m.description}</p>
+                    <h4 dir="auto" className="mt-2 text-base font-bold text-slate-900 break-words">{m.title}</h4>
+                    <p dir="auto" className="mt-1 text-xs leading-relaxed text-slate-600 break-words">{m.description}</p>
                     {attachedAudio && (
                       <div className="mt-3 rounded-lg border border-teal-200 bg-teal-50/50 p-2.5">
                         <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-teal-900">
-                          <Headphones className="h-3.5 w-3.5 text-teal-700" />
-                          <span>{m.audio_name || 'Listening Audio Track'}</span>
+                          <Headphones className="h-3.5 w-3.5 text-teal-700 shrink-0" />
+                          <span className="truncate">{m.audio_name || (ar ? 'مسار الاستماع الصوتي' : 'Listening Audio Track')}</span>
                         </div>
                         <audio
                           controls
@@ -904,7 +938,9 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                         className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
                       >
                         <Layers className="h-3.5 w-3.5" />
-                        Launch Interactive Lesson ({m.slides?.length || 0} slides)
+                        {ar
+                          ? `تشغيل الدرس التفاعلي (${m.slides?.length || 0} شرائح)`
+                          : `Launch Interactive Lesson (${m.slides?.length || 0} slides)`}
                       </button>
                     ) : (
                       <>
@@ -920,7 +956,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
                           >
                             <FileText className="h-3.5 w-3.5" />
-                            View PDF
+                            {ar ? 'عرض PDF' : 'View PDF'}
                           </button>
                         )}
                         {m.file_url && (
@@ -935,7 +971,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                           >
                             <Download className="h-3.5 w-3.5" />
-                            Download
+                            {ar ? 'تنزيل' : 'Download'}
                           </a>
                         )}
                       </>
@@ -950,13 +986,13 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
                       >
                         <Eye className="h-3.5 w-3.5 text-teal-600" />
-                        Seen by {m.seen_by?.length || 0}
+                        {ar ? `تمت المشاهدة بواسطة ${m.seen_by?.length || 0}` : `Seen by ${m.seen_by?.length || 0}`}
                       </button>
                       {expandedSeenId === m.id && (
                         <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/70 p-2 space-y-1.5">
                           {!m.seen_by || m.seen_by.length === 0 ? (
                             <p className="text-[11px] text-slate-500 px-1">
-                              No students or parents have opened this material yet.
+                              {ar ? 'لم يفتح أي طالب أو ولي أمر هذه المادة بعد.' : 'No students or parents have opened this material yet.'}
                             </p>
                           ) : (
                             m.seen_by.map((v) => (
@@ -973,11 +1009,11 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                                         : 'bg-emerald-100 text-emerald-800'
                                     }`}
                                   >
-                                    {v.viewer_role}
+                                    {ar ? (v.viewer_role === 'parent' ? 'ولي أمر' : 'طالب') : v.viewer_role}
                                   </span>
                                 </div>
                                 <span className="shrink-0 text-[10px] text-slate-500 tabular-nums">
-                                  {new Date(v.last_seen_at).toLocaleString([], {
+                                  {new Date(v.last_seen_at).toLocaleString(ar ? 'ar-EG' : [], {
                                     month: 'short',
                                     day: 'numeric',
                                     hour: '2-digit',
@@ -1004,16 +1040,18 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
           <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
-              <div>
+              <div className="min-w-0">
                 <p className="text-xs font-semibold text-blue-700">
-                  Slide {slideIdx + 1} of {activeInteractive.slides?.length}
+                  {ar
+                    ? `الشريحة ${slideIdx + 1} من ${activeInteractive.slides?.length}`
+                    : `Slide ${slideIdx + 1} of ${activeInteractive.slides?.length}`}
                 </p>
-                <h3 className="text-xl font-bold text-slate-900">{currentSlide.title}</h3>
+                <h3 dir="auto" className="text-xl font-bold text-slate-900 break-words">{currentSlide.title}</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveInteractive(null)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 shrink-0"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1024,58 +1062,58 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                 <div className="rounded-xl border border-teal-200 bg-teal-50 p-3">
                   <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-teal-900">
                     <Headphones className="h-4 w-4 text-teal-700" />
-                    <span>{currentSlide.audioName || 'Listening Audio Track'}</span>
+                    <span>{currentSlide.audioName || (ar ? 'مسار الاستماع الصوتي' : 'Listening Audio Track')}</span>
                   </div>
                   <audio controls preload="metadata" src={currentSlide.audioUrl} className="w-full" />
                 </div>
               )}
 
-              <p className="text-base leading-relaxed text-slate-700">{currentSlide.body}</p>
+              <p dir="auto" className="text-base leading-relaxed text-slate-700 break-words">{currentSlide.body}</p>
 
               {currentSlide.formula && (
-                <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-center font-mono-num text-lg font-bold text-blue-900">
+                <div dir="auto" className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-center font-mono-num text-lg font-bold text-blue-900">
                   {currentSlide.formula}
                 </div>
               )}
 
               {currentSlide.checkQuestion && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-sm font-semibold text-slate-900">
-                    Quick Check: {currentSlide.checkQuestion}
+                  <p dir="auto" className="text-sm font-semibold text-slate-900 break-words">
+                    {ar ? 'تحقق سريع:' : 'Quick Check:'} {currentSlide.checkQuestion}
                   </p>
                   <form onSubmit={checkSlideAnswer} className="mt-2.5 flex gap-2">
                     <input
                       type="text"
                       value={slideCheckInput}
                       onChange={(e) => setSlideCheckInput(e.target.value)}
-                      placeholder="Your answer…"
+                      placeholder={ar ? 'إجابتك…' : 'Your answer…'}
                       className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
                     />
                     <button
                       type="submit"
                       className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
                     >
-                      Check
+                      {ar ? 'تحقق' : 'Check'}
                     </button>
                   </form>
                   {slideCheckStatus === 'ok' && (
                     <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-                      <CheckCircle2 className="h-4 w-4" /> Spot on! Well done.
+                      <CheckCircle2 className="h-4 w-4" /> {ar ? 'إجابة صحيحة! أحسنت.' : 'Spot on! Well done.'}
                     </p>
                   )}
                   {slideCheckStatus === 'bad' && (
                     <div className="mt-2 text-xs text-rose-700">
-                      Not quite yet.{' '}
+                      {ar ? 'ليست دقيقة تماماً بعد.' : 'Not quite yet.'}{' '}
                       {currentSlide.hint && !showSlideHint && (
                         <button
                           type="button"
                           onClick={() => setShowSlideHint(true)}
                           className="font-semibold underline"
                         >
-                          Show hint
+                          {ar ? 'عرض تلميح' : 'Show hint'}
                         </button>
                       )}
-                      {showSlideHint && <span className="ml-1 text-slate-700">{currentSlide.hint}</span>}
+                      {showSlideHint && <span className="ms-1 text-slate-700">{currentSlide.hint}</span>}
                     </div>
                   )}
                 </div>
@@ -1094,7 +1132,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                 }}
                 className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
               >
-                Previous
+                {ar ? 'السابق' : 'Previous'}
               </button>
               <button
                 type="button"
@@ -1107,7 +1145,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                 }}
                 className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-40"
               >
-                Next Slide
+                {ar ? 'الشريحة التالية' : 'Next Slide'}
               </button>
             </div>
           </div>
@@ -1119,7 +1157,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-4 backdrop-blur-sm">
           <div className="flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
-              <span className="text-sm font-bold text-slate-900">PDF Document Viewer</span>
+              <span className="text-sm font-bold text-slate-900">{ar ? 'عارض مستندات PDF' : 'PDF Document Viewer'}</span>
               <button
                 type="button"
                 onClick={() => setPreviewPdfUrl(null)}
@@ -1128,7 +1166,7 @@ export const MaterialsLessonsView: React.FC<MaterialsLessonsViewProps> = ({
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <iframe src={previewPdfUrl} title="Course PDF Preview" className="h-full w-full border-0" />
+            <iframe src={previewPdfUrl} title={ar ? 'معاينة PDF للمادة' : 'Course PDF Preview'} className="h-full w-full border-0" />
           </div>
         </div>
       )}

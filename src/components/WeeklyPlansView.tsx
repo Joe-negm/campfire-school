@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { getAccessibleSubjectIds } from '../lib/hierarchy';
 import type {
   AssignmentScope,
@@ -60,6 +61,26 @@ function makePresetDays(dayNames: string[]): WeeklyPlanDayEntry[] {
   return dayNames.map((day) => ({ day, focus: '', activities: '', homework: '' }));
 }
 
+const DAY_TRANSLATIONS_AR: Record<string, string> = {
+  monday: 'الإثنين',
+  tuesday: 'الثلاثاء',
+  wednesday: 'الأربعاء',
+  thursday: 'الخميس',
+  friday: 'الجمعة',
+  saturday: 'السبت',
+  sunday: 'الأحد',
+};
+
+function translateDayDisplay(day: string, ar: boolean): string {
+  if (!ar) return day;
+  const trimmed = day.trim();
+  const mapped = DAY_TRANSLATIONS_AR[trimmed.toLowerCase()];
+  if (mapped) return mapped;
+  const dayNumMatch = /^day\s+(\d+)$/i.exec(trimmed);
+  if (dayNumMatch) return `اليوم ${dayNumMatch[1]}`;
+  return day;
+}
+
 export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
   currentUser,
   classes,
@@ -74,6 +95,8 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
   addOnly = false,
   onNotify,
 }) => {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
   const canAdd = !readOnly || addOnly;
   const isStaff = ['owner', 'admin', 'teacher'].includes(currentUser.role);
   const isLeader = currentUser.role === 'owner' || currentUser.role === 'admin';
@@ -150,11 +173,11 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
       const res = await apiRequest<{ weekly_plans: WeeklyPlan[] }>('/api/weekly-plans');
       setPlans(res.weekly_plans || []);
     } catch (err: any) {
-      onNotify(err.message || 'Could not load weekly plans.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تحميل الخطط الأسبوعية.' : 'Could not load weekly plans.'), 'error');
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, [ar, onNotify]);
 
   useEffect(() => {
     loadPlans();
@@ -230,23 +253,23 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
   const handleSavePlan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      onNotify('Enter a weekly plan title first.', 'error');
+      onNotify(ar ? 'أدخل عنوان الخطة الأسبوعية أولاً.' : 'Enter a weekly plan title first.', 'error');
       return;
     }
     if (!weekStart || !weekEnd || weekEnd < weekStart) {
-      onNotify('Choose a valid week start and end date.', 'error');
+      onNotify(ar ? 'اختر تاريخ بداية ونهاية أسبوع صحيحين.' : 'Choose a valid week start and end date.', 'error');
       return;
     }
     if (assignmentScope === 'class' && !classId) {
-      onNotify('Select a target class.', 'error');
+      onNotify(ar ? 'اختر الفصل المستهدف.' : 'Select a target class.', 'error');
       return;
     }
     if (assignmentScope === 'year_group' && !targetYearGroup) {
-      onNotify('Select a target year group.', 'error');
+      onNotify(ar ? 'اختر المرحلة الدراسية المستهدفة.' : 'Select a target year group.', 'error');
       return;
     }
     if (assignmentScope === 'selected' && studentIds.length === 0) {
-      onNotify('Select at least one student.', 'error');
+      onNotify(ar ? 'اختر طالباً واحداً على الأقل.' : 'Select at least one student.', 'error');
       return;
     }
 
@@ -260,7 +283,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
       .filter((d) => d.day && (d.focus || d.activities || d.homework));
 
     if (cleanedDays.length === 0 && !summary.trim()) {
-      onNotify('Add an overview or fill in at least one day entry.', 'error');
+      onNotify(ar ? 'أضف نظرة عامة أو املأ يوماً واحداً على الأقل.' : 'Add an overview or fill in at least one day entry.', 'error');
       return;
     }
 
@@ -286,18 +309,18 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
           body: JSON.stringify(payload),
         });
         loadPlanIntoEditor(res.weekly_plan);
-        onNotify('Weekly plan updated!', 'success');
+        onNotify(ar ? 'تم تحديث الخطة الأسبوعية!' : 'Weekly plan updated!', 'success');
       } else {
         const res = await apiRequest<{ weekly_plan: WeeklyPlan }>('/api/weekly-plans', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
         loadPlanIntoEditor(res.weekly_plan);
-        onNotify('Weekly plan saved!', 'success');
+        onNotify(ar ? 'تم حفظ الخطة الأسبوعية!' : 'Weekly plan saved!', 'success');
       }
       await loadPlans();
     } catch (err: any) {
-      onNotify(err.message || 'Could not save weekly plan.', 'error');
+      onNotify(err.message || (ar ? 'تعذر حفظ الخطة الأسبوعية.' : 'Could not save weekly plan.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -322,15 +345,15 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
       onNotify(
         field === 'share_with_students'
           ? nextVal
-            ? 'Plan is now visible to students.'
-            : 'Plan hidden from students.'
+            ? (ar ? 'أصبحت الخطة مرئية للطلاب الآن.' : 'Plan is now visible to students.')
+            : (ar ? 'تم إخفاء الخطة عن الطلاب.' : 'Plan hidden from students.')
           : nextVal
-            ? 'Plan is now visible to parents.'
-            : 'Plan hidden from parents.',
+            ? (ar ? 'أصبحت الخطة مرئية لأولياء الأمور الآن.' : 'Plan is now visible to parents.')
+            : (ar ? 'تم إخفاء الخطة عن أولياء الأمور.' : 'Plan hidden from parents.'),
         'success',
       );
     } catch (err: any) {
-      onNotify(err.message || 'Could not update sharing setting.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تحديث إعداد المشاركة.' : 'Could not update sharing setting.'), 'error');
     } finally {
       setTogglingId(null);
     }
@@ -339,11 +362,11 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
   const handleDeletePlan = async (planId: string) => {
     try {
       await apiRequest(`/api/weekly-plans/${planId}`, { method: 'DELETE' });
-      onNotify('Weekly plan deleted.', 'info');
+      onNotify(ar ? 'تم حذف الخطة الأسبوعية.' : 'Weekly plan deleted.', 'info');
       if (selectedPlanId === planId) loadPlanIntoEditor(null);
       await loadPlans();
     } catch (err: any) {
-      onNotify(err.message || 'Could not delete weekly plan.', 'error');
+      onNotify(err.message || (ar ? 'تعذر حذف الخطة الأسبوعية.' : 'Could not delete weekly plan.'), 'error');
     }
   };
 
@@ -383,7 +406,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
   if (loading) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-        Loading weekly plans…
+        {ar ? 'جارٍ تحميل الخطط الأسبوعية…' : 'Loading weekly plans…'}
       </div>
     );
   }
@@ -398,15 +421,17 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
 
     return (
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900">
-              {currentUser.role === 'parent' ? 'Child Weekly Plans' : 'Weekly Learning Plans'}
-            </h2>
-            <p className="mt-0.5 text-sm text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-2xl font-bold text-slate-900 break-words">
               {currentUser.role === 'parent'
-                ? 'Review upcoming lesson topics, class activities, and homework shared by teachers.'
-                : 'Follow your teachers’ weekly focus, lesson activities, and home practice.'}
+                ? (ar ? 'الخطط الأسبوعية للأبناء' : 'Child Weekly Plans')
+                : (ar ? 'خطط التعلم الأسبوعية' : 'Weekly Learning Plans')}
+            </h2>
+            <p className="mt-0.5 text-sm text-slate-600 break-words">
+              {currentUser.role === 'parent'
+                ? (ar ? 'راجع موضوعات الدروس القادمة والأنشطة الصفية والواجبات التي يشاركها المعلمون.' : 'Review upcoming lesson topics, class activities, and homework shared by teachers.')
+                : (ar ? 'تابع تركيز معلميك الأسبوعي وأنشطة الدروس والتدريبات المنزلية.' : 'Follow your teachers’ weekly focus, lesson activities, and home practice.')}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
@@ -414,10 +439,10 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
               <select
                 value={childFilter}
                 onChange={(e) => setChildFilter(e.target.value)}
-                aria-label="Filter weekly plans by child"
+                aria-label={ar ? 'تصفية الخطط الأسبوعية حسب الابن' : 'Filter weekly plans by child'}
                 className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
               >
-                <option value="all">All Children</option>
+                <option value="all">{ar ? 'جميع الأبناء' : 'All Children'}</option>
                 {linkedChildrenNames.map((name) => (
                   <option key={name} value={name}>
                     {name}
@@ -428,10 +453,10 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
             <select
               value={subjectFilter}
               onChange={(e) => setSubjectFilter(e.target.value)}
-              aria-label="Filter weekly plans by subject"
+              aria-label={ar ? 'تصفية الخطط الأسبوعية حسب المادة' : 'Filter weekly plans by subject'}
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
             >
-              <option value="all">All Subjects</option>
+              <option value="all">{ar ? 'جميع المواد' : 'All Subjects'}</option>
               {subjects.map((sub) => (
                 <option key={sub.id} value={sub.id}>
                   {sub.name}
@@ -439,13 +464,13 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
               ))}
             </select>
             <div className="relative flex-1 min-w-[160px] sm:flex-initial">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <Search className="pointer-events-none absolute start-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
               <input
                 type="search"
-                placeholder="Search plans…"
+                placeholder={ar ? 'ابحث في الخطط…' : 'Search plans…'}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs"
+                className="w-full rounded-xl border border-slate-200 bg-white py-2 ps-8 pe-3 text-xs"
               />
             </div>
           </div>
@@ -453,7 +478,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
 
         {filteredPlans.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-            No weekly plans have been shared yet. Check back after your teacher publishes this week’s plan.
+            {ar ? 'لم تتم مشاركة أي خطط أسبوعية بعد. تحقق لاحقاً بعد نشر معلمك لخطة هذا الأسبوع.' : 'No weekly plans have been shared yet. Check back after your teacher publishes this week’s plan.'}
           </div>
         ) : (
           <div className="space-y-5">
@@ -481,16 +506,16 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                         </span>
                       )}
                     </div>
-                    <h3 className="text-lg font-bold text-slate-900">{plan.title}</h3>
-                    <p className="text-xs text-slate-500">
-                      {plan.teacher_name || 'Teacher'}
+                    <h3 dir="auto" className="text-lg font-bold text-slate-900 break-words">{plan.title}</h3>
+                    <p className="text-xs text-slate-500 break-words">
+                      {plan.teacher_name || (ar ? 'المعلم' : 'Teacher')}
                       {plan.target_label ? ` · ${plan.target_label}` : ''}
                     </p>
                   </div>
                 </div>
 
                 {plan.summary && (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 whitespace-pre-wrap break-words">
+                  <div dir="auto" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 whitespace-pre-wrap break-words">
                     {plan.summary}
                   </div>
                 )}
@@ -502,25 +527,25 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                         key={`${plan.id}-day-${idx}`}
                         className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2 min-w-0"
                       >
-                        <p className="text-xs font-bold uppercase tracking-wide text-teal-800 border-b border-slate-200 pb-1.5">
-                          {entry.day}
+                        <p dir="auto" className="text-xs font-bold uppercase tracking-wide text-teal-800 border-b border-slate-200 pb-1.5">
+                          {translateDayDisplay(entry.day, ar)}
                         </p>
                         {entry.focus && (
                           <div>
-                            <p className="text-[11px] font-semibold text-slate-500">Focus &amp; Objectives</p>
-                            <p className="text-xs font-medium text-slate-900 whitespace-pre-wrap break-words">{entry.focus}</p>
+                            <p className="text-[11px] font-semibold text-slate-500">{ar ? 'التركيز والأهداف' : 'Focus & Objectives'}</p>
+                            <p dir="auto" className="text-xs font-medium text-slate-900 whitespace-pre-wrap break-words">{entry.focus}</p>
                           </div>
                         )}
                         {entry.activities && (
                           <div>
-                            <p className="text-[11px] font-semibold text-slate-500">Lesson Activities</p>
-                            <p className="text-xs text-slate-700 whitespace-pre-wrap break-words">{entry.activities}</p>
+                            <p className="text-[11px] font-semibold text-slate-500">{ar ? 'أنشطة الدرس' : 'Lesson Activities'}</p>
+                            <p dir="auto" className="text-xs text-slate-700 whitespace-pre-wrap break-words">{entry.activities}</p>
                           </div>
                         )}
                         {entry.homework && (
                           <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5">
-                            <p className="text-[11px] font-semibold text-amber-900">Homework / Practice</p>
-                            <p className="text-xs text-amber-950 whitespace-pre-wrap break-words">{entry.homework}</p>
+                            <p className="text-[11px] font-semibold text-amber-900">{ar ? 'الواجب / التدريب المنزلي' : 'Homework / Practice'}</p>
+                            <p dir="auto" className="text-xs text-amber-950 whitespace-pre-wrap break-words">{entry.homework}</p>
                           </div>
                         )}
                       </div>
@@ -542,19 +567,21 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
         <div className="min-w-0 flex-1">
-          <h2 className="text-2xl font-bold text-slate-900 break-words">Teacher Weekly Plans</h2>
+          <h2 className="text-2xl font-bold text-slate-900 break-words">
+            {ar ? 'الخطط الأسبوعية للمعلمين' : 'Teacher Weekly Plans'}
+          </h2>
           <p className="mt-0.5 text-sm text-slate-600 break-words">
-            Create and edit weekly lesson plans by class, year group, or individual students, and share them with students and parents.
+            {ar ? 'أنشئ وعدّل خطط الدروس الأسبوعية حسب الفصل أو المرحلة أو طلاب محددين، وشاركها مع الطلاب وأولياء الأمور.' : 'Create and edit weekly lesson plans by class, year group, or individual students, and share them with students and parents.'}
           </p>
         </div>
         {canAdd && (
           <button
             type="button"
             onClick={() => loadPlanIntoEditor(null)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer shrink-0"
           >
             <Plus className="h-4 w-4" />
-            New Weekly Plan
+            {ar ? 'خطة أسبوعية جديدة' : 'New Weekly Plan'}
           </button>
         )}
       </div>
@@ -565,18 +592,18 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
           <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
-                Saved Plans ({filteredPlans.length})
+                {ar ? `الخطط المحفوظة (${filteredPlans.length})` : `Saved Plans (${filteredPlans.length})`}
               </h3>
             </div>
             <div className="space-y-2">
               <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <Search className="pointer-events-none absolute start-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
                 <input
                   type="search"
-                  placeholder="Search plans…"
+                  placeholder={ar ? 'ابحث في الخطط…' : 'Search plans…'}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 py-1.5 pl-8 pr-2.5 text-xs"
+                  className="w-full rounded-lg border border-slate-200 py-1.5 ps-8 pe-2.5 text-xs"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -585,7 +612,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                   onChange={(e) => setSubjectFilter(e.target.value)}
                   className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
                 >
-                  <option value="all">All Subjects</option>
+                  <option value="all">{ar ? 'جميع المواد' : 'All Subjects'}</option>
                   {editableSubjects.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -597,17 +624,17 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                   onChange={(e) => setShareFilter(e.target.value as typeof shareFilter)}
                   className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
                 >
-                  <option value="all">All Visibility</option>
-                  <option value="students">Shared w/ Students</option>
-                  <option value="parents">Shared w/ Parents</option>
-                  <option value="private">Private Only</option>
+                  <option value="all">{ar ? 'كل حالات العرض' : 'All Visibility'}</option>
+                  <option value="students">{ar ? 'مشاركة مع الطلاب' : 'Shared w/ Students'}</option>
+                  <option value="parents">{ar ? 'مشاركة مع أولياء الأمور' : 'Shared w/ Parents'}</option>
+                  <option value="private">{ar ? 'خاصة فقط' : 'Private Only'}</option>
                 </select>
               </div>
             </div>
 
             {filteredPlans.length === 0 ? (
               <p className="py-6 text-center text-xs text-slate-500">
-                No weekly plans match this filter yet.
+                {ar ? 'لا توجد خطط أسبوعية تطابق هذا الفلتر بعد.' : 'No weekly plans match this filter yet.'}
               </p>
             ) : (
               <div className="space-y-2.5 max-h-[68vh] overflow-y-auto">
@@ -627,10 +654,10 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                       <button
                         type="button"
                         onClick={() => loadPlanIntoEditor(plan)}
-                        className="w-full text-left cursor-pointer"
+                        className="w-full text-start cursor-pointer"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <p className="text-sm font-bold text-slate-900">{plan.title}</p>
+                          <p dir="auto" className="text-sm font-bold text-slate-900 min-w-0 break-words">{plan.title}</p>
                           <Pencil className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                         </div>
                         <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
@@ -638,7 +665,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                           {plan.subject_name ? ` · ${plan.subject_name}` : ''}
                         </p>
                         <p className="mt-0.5 text-[11px] font-medium text-teal-800">
-                          {plan.target_label || 'All Students'} · {plan.days.length} day(s)
+                          {plan.target_label || (ar ? 'جميع الطلاب' : 'All Students')} · {ar ? `${plan.days.length} يوم` : `${plan.days.length} day(s)`}
                         </p>
                       </button>
 
@@ -659,7 +686,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                           ) : (
                             <EyeOff className="h-3 w-3" />
                           )}
-                          Students: {plan.share_with_students ? 'Shared' : 'Hidden'}
+                          {ar ? `الطلاب: ${plan.share_with_students ? 'مشارك' : 'مخفي'}` : `Students: ${plan.share_with_students ? 'Shared' : 'Hidden'}`}
                         </button>
                         <button
                           type="button"
@@ -676,7 +703,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                           ) : (
                             <EyeOff className="h-3 w-3" />
                           )}
-                          Parents: {plan.share_with_parents ? 'Shared' : 'Hidden'}
+                          {ar ? `أولياء الأمور: ${plan.share_with_parents ? 'مشارك' : 'مخفي'}` : `Parents: ${plan.share_with_parents ? 'Shared' : 'Hidden'}`}
                         </button>
                       </div>
                     </div>
@@ -693,18 +720,26 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
           className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-8 space-y-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                {selectedPlan ? `Edit Weekly Plan: ${selectedPlan.title}` : 'Create New Weekly Plan'}
-              </h3>
-              <p className="text-xs text-slate-500">
+            <div className="min-w-0 flex-1">
+              <h3 dir="auto" className="text-base font-bold text-slate-900 break-words">
                 {selectedPlan
-                  ? `Created by ${selectedPlan.teacher_name || 'Teacher'} · Last updated ${new Date(selectedPlan.updated_at).toLocaleDateString()}`
-                  : 'Outline weekly goals, daily activities, and homework, then choose whether to share with students and parents.'}
+                  ? (ar ? `تعديل الخطة الأسبوعية: ${selectedPlan.title}` : `Edit Weekly Plan: ${selectedPlan.title}`)
+                  : (ar ? 'إنشاء خطة أسبوعية جديدة' : 'Create New Weekly Plan')}
+              </h3>
+              <p className="text-xs text-slate-500 break-words">
+                {selectedPlan
+                  ? (ar
+                      ? `أنشئت بواسطة ${selectedPlan.teacher_name || 'المعلم'} · آخر تحديث ${new Date(selectedPlan.updated_at).toLocaleDateString('ar-EG')}`
+                      : `Created by ${selectedPlan.teacher_name || 'Teacher'} · Last updated ${new Date(selectedPlan.updated_at).toLocaleDateString()}`)
+                  : (ar
+                      ? 'حدّد الأهداف الأسبوعية والأنشطة اليومية والواجبات، ثم اختر مشاركتها مع الطلاب وأولياء الأمور.'
+                      : 'Outline weekly goals, daily activities, and homework, then choose whether to share with students and parents.')}
               </p>
               {selectedPlan && readOnly && addOnly && (
                 <p className="mt-1 text-xs font-semibold text-amber-800">
-                  Existing plan is locked in Add-Only mode. Click &ldquo;New Weekly Plan&rdquo; above to add a new plan.
+                  {ar
+                    ? 'الخطة الحالية مقفلة في وضع الإضافة فقط. اضغط «خطة أسبوعية جديدة» أعلاه لإضافة خطة جديدة.'
+                    : 'Existing plan is locked in Add-Only mode. Click “New Weekly Plan” above to add a new plan.'}
                 </p>
               )}
             </div>
@@ -712,20 +747,20 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
               <div>
                 {confirmDeleteId === selectedPlan.id ? (
                   <div className="flex items-center gap-2 text-xs">
-                    <span className="font-semibold text-rose-700">Delete plan?</span>
+                    <span className="font-semibold text-rose-700">{ar ? 'حذف الخطة؟' : 'Delete plan?'}</span>
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(null)}
                       className="rounded border border-slate-200 px-2 py-1 text-slate-600 cursor-pointer"
                     >
-                      Cancel
+                      {ar ? 'إلغاء' : 'Cancel'}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDeletePlan(selectedPlan.id)}
                       className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white cursor-pointer"
                     >
-                      Confirm Delete
+                      {ar ? 'تأكيد الحذف' : 'Confirm Delete'}
                     </button>
                   </div>
                 ) : (
@@ -735,7 +770,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                     className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    Delete
+                    {ar ? 'حذف' : 'Delete'}
                   </button>
                 )}
               </div>
@@ -744,12 +779,12 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Plan Title</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">{ar ? 'عنوان الخطة' : 'Plan Title'}</label>
               <input
                 type="text"
                 required
                 disabled={!canEditSelected}
-                placeholder="e.g. Week 4 — Fractions, Decimals & Word Problems"
+                placeholder={ar ? 'مثال: الأسبوع ٤ — الكسور والأعداد العشرية والمسائل الكلامية' : 'e.g. Week 4 — Fractions, Decimals & Word Problems'}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
@@ -757,7 +792,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Week Start Date</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">{ar ? 'تاريخ بداية الأسبوع' : 'Week Start Date'}</label>
               <input
                 type="date"
                 required
@@ -769,7 +804,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Week End Date</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">{ar ? 'تاريخ نهاية الأسبوع' : 'Week End Date'}</label>
               <input
                 type="date"
                 required
@@ -781,14 +816,14 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
             </div>
 
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Subject (Optional)</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">{ar ? 'المادة (اختياري)' : 'Subject (Optional)'}</label>
               <select
                 disabled={!canEditSelected}
                 value={subjectId}
                 onChange={(e) => setSubjectId(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
               >
-                <option value="">General / Cross-Subject</option>
+                <option value="">{ar ? 'عام / متعدد المواد' : 'General / Cross-Subject'}</option>
                 {editableSubjects.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -802,19 +837,19 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-xs font-semibold text-slate-800">
-                Target Audience
+                {ar ? 'الجمهور المستهدف' : 'Target Audience'}
               </label>
               <span className="text-[11px] font-medium text-slate-500">
-                Applies to Students &amp; their linked Parents when shared
+                {ar ? 'ينطبق على الطلاب وأولياء أمورهم المرتبطين عند المشاركة' : 'Applies to Students & their linked Parents when shared'}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {(
                 [
-                  { id: 'all', label: 'All Students' },
-                  { id: 'class', label: 'Specific Class' },
-                  { id: 'year_group', label: 'Year Group' },
-                  { id: 'selected', label: 'Selected Students' },
+                  { id: 'all', label: ar ? 'جميع الطلاب' : 'All Students' },
+                  { id: 'class', label: ar ? 'فصل محدد' : 'Specific Class' },
+                  { id: 'year_group', label: ar ? 'المرحلة الدراسية' : 'Year Group' },
+                  { id: 'selected', label: ar ? 'طلاب محددون' : 'Selected Students' },
                 ] as const
               ).map((opt) => (
                 <button
@@ -840,7 +875,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                 onChange={(e) => setClassId(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-50"
               >
-                <option value="">Select Class…</option>
+                <option value="">{ar ? 'اختر الفصل…' : 'Select Class…'}</option>
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -857,7 +892,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                 onChange={(e) => setTargetYearGroup(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-50"
               >
-                <option value="">Select Year Group…</option>
+                <option value="">{ar ? 'اختر المرحلة الدراسية…' : 'Select Year Group…'}</option>
                 {yearGroupOptions.map((yg) => (
                   <option key={yg} value={yg}>
                     {yg}
@@ -872,13 +907,13 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                   <input
                     type="search"
                     disabled={!canEditSelected}
-                    placeholder="Search students…"
+                    placeholder={ar ? 'ابحث عن الطلاب…' : 'Search students…'}
                     value={studentSearch}
                     onChange={(e) => setStudentSearch(e.target.value)}
                     className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                   />
                   <span className="text-xs font-semibold text-teal-800">
-                    {studentIds.length} selected
+                    {ar ? `${studentIds.length} محدد` : `${studentIds.length} selected`}
                   </span>
                 </div>
                 <div className="grid max-h-40 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
@@ -934,12 +969,12 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
           {/* Weekly Overview */}
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Weekly Overview / Learning Objectives (Optional)
+              {ar ? 'النظرة الأسبوعية العامة / أهداف التعلم (اختياري)' : 'Weekly Overview / Learning Objectives (Optional)'}
             </label>
             <textarea
               rows={2}
               disabled={!canEditSelected}
-              placeholder="Summarize key skills, upcoming assessments, or reminders for this week…"
+              placeholder={ar ? 'لخّص المهارات الأساسية أو التقييمات القادمة أو الملاحظات لهذا الأسبوع…' : 'Summarize key skills, upcoming assessments, or reminders for this week…'}
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
@@ -950,7 +985,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-bold text-slate-900">
-                Daily Schedule ({days.length} day{days.length === 1 ? '' : 's'})
+                {ar ? `الجدول اليومي (${days.length} يوم)` : `Daily Schedule (${days.length} day${days.length === 1 ? '' : 's'})`}
               </h4>
               {canEditSelected && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -959,14 +994,14 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                     onClick={() => handleApplyDayPreset(MON_FRI_DAYS)}
                     className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                   >
-                    Mon–Fri
+                    {ar ? 'الإثنين–الجمعة' : 'Mon–Fri'}
                   </button>
                   <button
                     type="button"
                     onClick={() => handleApplyDayPreset(SUN_THU_DAYS)}
                     className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                   >
-                    Sun–Thu
+                    {ar ? 'الأحد–الخميس' : 'Sun–Thu'}
                   </button>
                   {days.length < 7 && (
                     <button
@@ -974,13 +1009,13 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                       onClick={() =>
                         setDays((prev) => [
                           ...prev,
-                          { day: `Day ${prev.length + 1}`, focus: '', activities: '', homework: '' },
+                          { day: ar ? `اليوم ${prev.length + 1}` : `Day ${prev.length + 1}`, focus: '', activities: '', homework: '' },
                         ])
                       }
                       className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 font-semibold text-white hover:bg-slate-800 cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Add Day
+                      {ar ? 'إضافة يوم' : 'Add Day'}
                     </button>
                   )}
                 </div>
@@ -997,13 +1032,13 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                     <input
                       type="text"
                       disabled={!canEditSelected}
-                      value={entry.day}
+                      value={translateDayDisplay(entry.day, ar)}
                       onChange={(e) =>
                         setDays((prev) =>
                           prev.map((item, i) => (i === idx ? { ...item, day: e.target.value } : item)),
                         )
                       }
-                      placeholder="Day name (e.g. Monday)"
+                      placeholder={ar ? 'اسم اليوم (مثال: الإثنين)' : 'Day name (e.g. Monday)'}
                       className="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-teal-900 disabled:bg-slate-50"
                     />
                     {canEditSelected && days.length > 1 && (
@@ -1012,19 +1047,19 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                         onClick={() => setDays((prev) => prev.filter((_, i) => i !== idx))}
                         className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
                       >
-                        Remove Day
+                        {ar ? 'إزالة اليوم' : 'Remove Day'}
                       </button>
                     )}
                   </div>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                     <div>
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                        Lesson Focus / Topic
+                        {ar ? 'تركيز الدرس / الموضوع' : 'Lesson Focus / Topic'}
                       </label>
                       <textarea
                         rows={2}
                         disabled={!canEditSelected}
-                        placeholder="e.g. Adding mixed numbers"
+                        placeholder={ar ? 'مثال: جمع الأعداد الكسرية' : 'e.g. Adding mixed numbers'}
                         value={entry.focus}
                         onChange={(e) =>
                           setDays((prev) =>
@@ -1036,12 +1071,12 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                     </div>
                     <div>
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                        Class Activities &amp; Materials
+                        {ar ? 'أنشطة الفصل والمواد' : 'Class Activities & Materials'}
                       </label>
                       <textarea
                         rows={2}
                         disabled={!canEditSelected}
-                        placeholder="e.g. Guided practice pp. 42–44 + quiz"
+                        placeholder={ar ? 'مثال: تدريب موجه ص ٤٢–٤٤ + اختبار قصير' : 'e.g. Guided practice pp. 42–44 + quiz'}
                         value={entry.activities}
                         onChange={(e) =>
                           setDays((prev) =>
@@ -1053,12 +1088,12 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                     </div>
                     <div>
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                        Homework / Home Practice
+                        {ar ? 'الواجب / التدريب المنزلي' : 'Homework / Home Practice'}
                       </label>
                       <textarea
                         rows={2}
                         disabled={!canEditSelected}
-                        placeholder="e.g. Complete 5 online practice questions"
+                        placeholder={ar ? 'مثال: إكمال ٥ أسئلة تدريبية عبر المنصة' : 'e.g. Complete 5 online practice questions'}
                         value={entry.homework || ''}
                         onChange={(e) =>
                           setDays((prev) =>
@@ -1076,7 +1111,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
 
           {/* Sharing Options */}
           <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-4 space-y-2.5">
-            <p className="text-xs font-bold text-teal-950">Sharing Options</p>
+            <p className="text-xs font-bold text-teal-950">{ar ? 'خيارات المشاركة' : 'Sharing Options'}</p>
             <div className="flex flex-wrap gap-4 text-xs">
               <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
                 <input
@@ -1086,7 +1121,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                   onChange={(e) => setShareWithStudents(e.target.checked)}
                   className="h-4 w-4 accent-teal-600"
                 />
-                <span>Share with Students</span>
+                <span>{ar ? 'مشاركة مع الطلاب' : 'Share with Students'}</span>
               </label>
               <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
                 <input
@@ -1096,11 +1131,13 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                   onChange={(e) => setShareWithParents(e.target.checked)}
                   className="h-4 w-4 accent-blue-600"
                 />
-                <span>Share with Parents</span>
+                <span>{ar ? 'مشاركة مع أولياء الأمور' : 'Share with Parents'}</span>
               </label>
             </div>
             <p className="text-[11px] text-slate-600">
-              Uncheck both to keep this weekly plan as a private draft until you are ready to share.
+              {ar
+                ? 'قم بإلغاء تحديد الخيارين للاحتفاظ بهذه الخطة كمسودة خاصة حتى تكون جاهزاً للمشاركة.'
+                : 'Uncheck both to keep this weekly plan as a private draft until you are ready to share.'}
             </p>
           </div>
 
@@ -1112,7 +1149,7 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                   onClick={() => loadPlanIntoEditor(null)}
                   className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  Cancel Edit
+                  {ar ? 'إلغاء التعديل' : 'Cancel Edit'}
                 </button>
               )}
               <button
@@ -1121,7 +1158,11 @@ export const WeeklyPlansView: React.FC<WeeklyPlansViewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
               >
                 {selectedPlan ? <Save className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
-                {saving ? 'Saving…' : selectedPlan ? 'Save Plan Changes' : 'Save Weekly Plan'}
+                {saving
+                  ? (ar ? 'جارٍ الحفظ…' : 'Saving…')
+                  : selectedPlan
+                    ? (ar ? 'حفظ تعديلات الخطة' : 'Save Plan Changes')
+                    : (ar ? 'حفظ الخطة الأسبوعية' : 'Save Weekly Plan')}
               </button>
             </div>
           )}

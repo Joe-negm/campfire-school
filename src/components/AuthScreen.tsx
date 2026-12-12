@@ -158,16 +158,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const copyText = async (val: string, label: string) => {
     try {
       await navigator.clipboard.writeText(val);
-      onNotify(`${label} copied!`, 'success');
+      onNotify(lang === 'ar' ? `تم نسخ ${label}!` : `${label} copied!`, 'success');
     } catch {
-      onNotify(`Could not copy ${label.toLowerCase()}.`, 'error');
+      onNotify(lang === 'ar' ? `تعذر نسخ ${label}.` : `Could not copy ${label.toLowerCase()}.`, 'error');
     }
   };
 
   const handleValidatePromo = async () => {
     const code = subPromoInput.trim();
     if (!code) {
-      onNotify('Enter a gift promo code first.', 'error');
+      onNotify(lang === 'ar' ? 'أدخل كود الهدية أولاً.' : 'Enter a gift promo code first.', 'error');
       return;
     }
     setValidatingPromo(true);
@@ -186,13 +186,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       });
       onNotify(
         res.duration_type === 'lifetime'
-          ? `Gift code ${res.code} applied — Fee waived for lifetime!`
-          : `Gift code ${res.code} applied — Fee waived for ${res.duration_days} days!`,
+          ? lang === 'ar'
+            ? `تم تطبيق كود الهدية ${res.code} — تم إعفاء الرسوم مدى الحياة!`
+            : `Gift code ${res.code} applied — Fee waived for lifetime!`
+          : lang === 'ar'
+            ? `تم تطبيق كود الهدية ${res.code} — تم إعفاء الرسوم لمدة ${res.duration_days} يوماً!`
+            : `Gift code ${res.code} applied — Fee waived for ${res.duration_days} days!`,
         'success',
       );
     } catch (err: any) {
       setAppliedPromo(null);
-      onNotify(err.message || 'Invalid promo code.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'كود الهدية غير صالح.' : 'Invalid promo code.'), 'error');
     } finally {
       setValidatingPromo(false);
     }
@@ -211,7 +215,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         }),
       });
       setAuthToken(res.token);
-      onNotify('Welcome! Platform Owner account initialized.', 'success');
+      onNotify(
+        lang === 'ar' ? 'مرحباً! تم تفعيل حساب مالك المنصة.' : 'Welcome! Platform Owner account initialized.',
+        'success',
+      );
       onAuthenticated(res.user);
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -233,7 +240,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         }),
       });
       setAuthToken(res.token);
-      onNotify('Welcome back! Ready to learn.', 'success');
+      onNotify(
+        lang === 'ar' ? 'أهلاً بعودتك! جاهز للتعلم.' : 'Welcome back! Ready to learn.',
+        'success',
+      );
       onAuthenticated(res.user);
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -255,7 +265,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         }),
       });
       setAuthToken(res.token);
-      onNotify(`Signed in as ${res.user.full_name}`, 'success');
+      onNotify(
+        lang === 'ar' ? `تم تسجيل الدخول باسم ${res.user.full_name}` : `Signed in as ${res.user.full_name}`,
+        'success',
+      );
       onAuthenticated(res.user);
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -268,7 +281,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     e.preventDefault();
     setBusy(true);
     try {
-      const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/register-teacher', {
+      const res = await apiRequest<{
+        token: string;
+        user: UserProfile;
+        pending_school_request?: { id: string; name: string; status: string } | null;
+      }>('/api/auth/register-teacher', {
         method: 'POST',
         body: JSON.stringify({
           full_name: teacherName,
@@ -278,7 +295,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         }),
       });
       setAuthToken(res.token);
-      onNotify('Teacher workspace created with a 30-day free trial!', 'success');
+      onNotify(
+        res.pending_school_request
+          ? lang === 'ar'
+            ? `تم إنشاء حساب المعلم! تم إرسال طلب إنشاء مدرسة "${res.pending_school_request.name}" لمالك المنصة وبانتظار الموافقة.`
+            : `Teacher account created! New school request "${res.pending_school_request.name}" sent to Platform Owner for approval.`
+          : lang === 'ar'
+            ? 'تم إنشاء مساحة عمل المعلم بفترة تجريبية مجانية لمدة 30 يوماً!'
+            : 'Teacher workspace created with a 30-day free trial!',
+        'success',
+      );
       onAuthenticated(res.user);
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -302,7 +328,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         }),
       });
       setAuthToken(res.token);
-      onNotify('Parent account created!', 'success');
+      onNotify(lang === 'ar' ? 'تم إنشاء حساب ولي الأمر بنجاح!' : 'Parent account created!', 'success');
       onAuthenticated(res.user);
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -314,11 +340,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const handleSubscribeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (subPlanType === 'teacher_annual' && effectiveStudentCount < minTeacherStudents) {
-      onNotify(`Teachers must subscribe for at least ${minTeacherStudents} students.`, 'error');
+      onNotify(
+        lang === 'ar'
+          ? `يجب أن يكون اشتراك المعلم لـ ${minTeacherStudents} طالباً على الأقل.`
+          : `Teachers must subscribe for at least ${minTeacherStudents} students.`,
+        'error',
+      );
       return;
     }
     if (!appliedPromo && instapayReference.trim().length < 3) {
-      onNotify('Enter your InstaPay transfer reference number (or apply a valid gift promo code).', 'error');
+      onNotify(
+        lang === 'ar'
+          ? 'أدخل رقم مرجع تحويل إنستاباي (أو طبّق كود هدية صالح).'
+          : 'Enter your InstaPay transfer reference number (or apply a valid gift promo code).',
+        'error',
+      );
       return;
     }
 
@@ -329,6 +365,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         user: UserProfile;
         order: { status: string };
         child_created?: UserProfile | null;
+        pending_approval?: boolean;
+        pending_school_request?: { id: string; name: string; status: string } | null;
       }>('/api/billing/subscribe', {
         method: 'POST',
         body: JSON.stringify({
@@ -358,15 +396,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         }),
       });
       setAuthToken(res.token);
+      const pendingSchoolNote = res.pending_school_request
+        ? lang === 'ar'
+          ? ` تم إرسال طلب إنشاء مدرسة "${res.pending_school_request.name}" لموافقة المالك.`
+          : ` School creation request "${res.pending_school_request.name}" sent for Owner approval.`
+        : '';
       onNotify(
         appliedPromo
-          ? `Subscription activated with gift code ${appliedPromo.code}!${res.child_created ? ` Child login "${res.child_created.username}" created.` : ''}`
-          : 'Subscription submitted! Your InstaPay transfer is awaiting Owner confirmation.',
+          ? lang === 'ar'
+            ? `تم تفعيل الاشتراك بكود الهدية ${appliedPromo.code}!${res.child_created ? ` تم إنشاء حساب الطالب "${res.child_created.username}".` : ''}${pendingSchoolNote}`
+            : `Subscription activated with gift code ${appliedPromo.code}!${res.child_created ? ` Child login "${res.child_created.username}" created.` : ''}${pendingSchoolNote}`
+          : lang === 'ar'
+            ? `تم إرسال طلب الاشتراك! تحويل إنستاباي بانتظار تأكيد المالك.${pendingSchoolNote}`
+            : `Subscription submitted! Your InstaPay transfer is awaiting Owner confirmation.${pendingSchoolNote}`,
         'success',
       );
       onAuthenticated(res.user);
     } catch (err: any) {
-      onNotify(err.message || 'Could not complete subscription.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'تعذر إكمال الاشتراك.' : 'Could not complete subscription.'), 'error');
     } finally {
       setBusy(false);
     }
@@ -1257,6 +1304,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   onChange={(e) => setTeacherSchool(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-600 focus:outline-none"
                 />
+                <p className="mt-1 text-[11px] text-slate-500 break-words">
+                  {lang === 'ar'
+                    ? 'إذا كانت المدرسة غير مسجلة بعد، يتم إرسال طلب لموافقة مالك المنصة قبل إنشائها.'
+                    : 'If this is a new school, a creation request is sent to the Platform Owner for approval first.'}
+                </p>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">

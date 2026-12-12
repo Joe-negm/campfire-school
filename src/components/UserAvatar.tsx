@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useI18n } from '../lib/i18n';
 
 interface UserAvatarProps {
   name: string;
@@ -33,6 +34,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   online,
   className = '',
 }) => {
+  const { lang } = useI18n();
   const [imgFailed, setImgFailed] = useState(false);
   const showImage = Boolean(avatarUrl) && !imgFailed;
 
@@ -56,8 +58,8 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
       )}
       {online && (
         <span
-          title="Online now"
-          className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-500"
+          title={lang === 'ar' ? 'متصل الآن' : 'Online now'}
+          className="absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-500"
         />
       )}
     </span>

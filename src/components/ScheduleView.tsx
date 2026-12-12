@@ -1256,7 +1256,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 type="file"
                 accept=".pdf,.xlsx,.xls,.csv,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
                 onChange={(e) => setImportFile(e.target.files?.[0] || null)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-teal-50 file:px-3 file:py-1 file:text-xs file:font-semibold file:text-teal-800 hover:file:bg-teal-100 cursor-pointer"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs file:me-3 file:rounded-lg file:border-0 file:bg-teal-50 file:px-3 file:py-1 file:text-xs file:font-semibold file:text-teal-800 hover:file:bg-teal-100 cursor-pointer"
               />
             </div>
 
@@ -1379,7 +1379,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
                 {entryType === 'duty' && <option value="">{isAr ? 'بدون فصل (مناوبة)' : 'No specific class (Duty only)'}</option>}
-                {entryType === 'lesson' && classes.length === 0 && <option value="">No classes yet</option>}
+                {entryType === 'lesson' && classes.length === 0 && (
+                  <option value="">{isAr ? 'لا توجد فصول بعد' : 'No classes yet'}</option>
+                )}
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -1400,7 +1402,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               >
                 {(entryType === 'duty' || !isTeacher) && <option value="">{isAr ? 'عام / مناوبة' : 'General / Duty'}</option>}
                 {entryType === 'lesson' && isTeacher && availableSubjects.length === 0 && (
-                  <option value="">No assigned subject</option>
+                  <option value="">{isAr ? 'لا توجد مادة مسندة' : 'No assigned subject'}</option>
                 )}
                 {availableSubjects.map((s) => (
                   <option key={s.id} value={s.id}>

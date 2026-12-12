@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" fill="none">
+  <rect width="640" height="360" rx="20" fill="#F8FAFC"/>
+  <rect x="24" y="24" width="592" height="312" rx="16" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2"/>
+  <rect x="24" y="24" width="592" height="54" rx="16" fill="#0F2942"/>
+  <text x="48" y="58" fill="#FFFFFF" font-family="Arial, sans-serif" font-size="20" font-weight="700">Science Inquiry · Photosynthesis &amp; States of Matter</text>
+  <circle cx="165" cy="195" r="56" fill="#FEF3C7" stroke="#F59E0B" stroke-width="4"/>
+  <text x="165" y="202" text-anchor="middle" fill="#92400E" font-family="Arial, sans-serif" font-size="18" font-weight="700">Sunlight</text>
+  <path d="M235 195H310" stroke="#0D9488" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="310,187 328,195 310,203" fill="#0D9488"/>
+  <rect x="340" y="135" width="236" height="122" rx="14" fill="#ECFDF5" stroke="#10B981" stroke-width="3"/>
+  <text x="458" y="176" text-anchor="middle" fill="#065F46" font-family="Arial, sans-serif" font-size="18" font-weight="700">Green Leaf (Chlorophyll)</text>
+  <text x="458" y="206" text-anchor="middle" fill="#047857" font-family="Arial, sans-serif" font-size="15">CO₂ + Water → Glucose + O₂</text>
+  <text x="458" y="234" text-anchor="middle" fill="#065F46" font-family="Arial, sans-serif" font-size="13" font-weight="600">What gas is released?</text>
+</svg>

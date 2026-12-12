@@ -3,8 +3,11 @@ import QRCode from 'qrcode';
 
 export interface StudentLoginCardItem {
   full_name: string;
+  role?: 'student' | 'teacher' | 'staff' | 'admin';
   year_group?: string | null;
   class_name?: string | null;
+  staff_title?: string | null;
+  subjects_label?: string | null;
   username?: string | null;
   password?: string | null;
 }
@@ -14,6 +17,7 @@ export interface GenerateStudentCardsPdfOptions {
   platformUrl: string;
   schoolName?: string | null;
   schoolLogoUrl?: string | null;
+  cardRole?: 'student' | 'teacher';
   lang?: 'en' | 'ar';
   filename?: string;
 }
@@ -159,12 +163,21 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
     platformUrl,
     schoolName,
     schoolLogoUrl,
+    cardRole = 'student',
     lang = 'en',
     filename,
   } = options;
 
   if (!cards || cards.length === 0) {
-    throw new Error(lang === 'ar' ? 'لا يوجد طلاب لإنشاء البطاقات.' : 'No students selected for cards.');
+    throw new Error(
+      lang === 'ar'
+        ? cardRole === 'teacher'
+          ? 'لا يوجد معلمون لإنشاء البطاقات.'
+          : 'لا يوجد طلاب لإنشاء البطاقات.'
+        : cardRole === 'teacher'
+          ? 'No teachers selected for cards.'
+          : 'No students selected for cards.',
+    );
   }
 
   if (typeof document !== 'undefined' && document.fonts?.ready) {
@@ -240,6 +253,8 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
     const slice = cards.slice(pageIdx * cardsPerPage, (pageIdx + 1) * cardsPerPage);
 
     slice.forEach((card, slotIdx) => {
+      const isTeacherCard =
+        cardRole === 'teacher' || card.role === 'teacher' || card.role === 'staff' || card.role === 'admin';
       const col = slotIdx % cols;
       const row = Math.floor(slotIdx / cols);
       const x = marginX + col * (cardW + gapX);
@@ -326,7 +341,17 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
-      ctx.fillText(lang === 'ar' ? 'بطاقة دخول الطالب' : 'STUDENT ACCESS', badgeX + badgeW / 2, badgeY + badgeH / 2 + 1);
+      ctx.fillText(
+        isTeacherCard
+          ? lang === 'ar'
+            ? 'بطاقة دخول المعلم'
+            : 'TEACHER ACCESS'
+          : lang === 'ar'
+            ? 'بطاقة دخول الطالب'
+            : 'STUDENT ACCESS',
+        badgeX + badgeW / 2,
+        badgeY + badgeH / 2 + 1,
+      );
 
       // Brand + School subtitle in Header
       const titleMaxW = badgeX - textStartX - 12;
@@ -348,7 +373,13 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
 
       const subtitleText =
         (schoolName && schoolName.trim()) ||
-        (lang === 'ar' ? 'حساب الطالب ومتابعة ولي الأمر' : 'Student & Parent Portal Card');
+        (isTeacherCard
+          ? lang === 'ar'
+            ? 'حساب المعلم وبوابة المدرسة'
+            : 'Teacher & Staff Portal Card'
+          : lang === 'ar'
+            ? 'حساب الطالب ومتابعة ولي الأمر'
+            : 'Student & Parent Portal Card');
       drawAlignedText(
         ctx,
         subtitleText,
@@ -363,18 +394,24 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
         '#CCFBF1',
       );
 
-      // BODY LEFT ZONE: Name, Year, Class, Username, Password
+      // BODY LEFT ZONE: Name, Year/Title, Class/Subjects, Username/Email, Password
       const leftX = x + 24;
       const infoW = 446;
       const infoRightX = leftX + infoW;
 
-      // 1) Student Name
+      // 1) Student or Teacher Name
       ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
       ctx.textAlign = lang === 'ar' ? 'right' : 'left';
       ctx.fillStyle = '#64748B';
       ctx.font = `700 12px ${sansFont}`;
       ctx.fillText(
-        lang === 'ar' ? 'اسم الطالب' : 'STUDENT NAME',
+        isTeacherCard
+          ? lang === 'ar'
+            ? 'اسم المعلم'
+            : 'TEACHER NAME'
+          : lang === 'ar'
+            ? 'اسم الطالب'
+            : 'STUDENT NAME',
         lang === 'ar' ? infoRightX : leftX,
         y + 138,
       );
@@ -393,13 +430,13 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
         '#0F172A',
       );
 
-      // 2) Year Group & Class pills side by side
+      // 2) Year Group / Title & Class / Subjects pills side by side
       const boxGap = 14;
       const halfW = (infoW - boxGap) / 2;
       const boxY = y + 194;
       const boxH = 74;
 
-      // Year box
+      // Left box
       ctx.fillStyle = '#F8FAFC';
       drawRoundedRectPath(ctx, leftX, boxY, halfW, boxH, 12);
       ctx.fill();
@@ -412,13 +449,21 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
       ctx.fillStyle = '#64748B';
       ctx.font = `700 11px ${sansFont}`;
       ctx.fillText(
-        lang === 'ar' ? 'الصف / المرحلة' : 'YEAR GROUP',
+        isTeacherCard
+          ? lang === 'ar'
+            ? 'الدور الوظيفي'
+            : 'ROLE / TITLE'
+          : lang === 'ar'
+            ? 'الصف / المرحلة'
+            : 'YEAR GROUP',
         lang === 'ar' ? leftX + halfW - 12 : leftX + 12,
         boxY + 22,
       );
       drawAlignedText(
         ctx,
-        card.year_group?.trim() || '—',
+        isTeacherCard
+          ? card.staff_title?.trim() || (lang === 'ar' ? 'معلم مادة' : 'Subject Teacher')
+          : card.year_group?.trim() || '—',
         leftX + 12,
         leftX + halfW - 12,
         boxY + 54,
@@ -430,7 +475,7 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
         '#0F2942',
       );
 
-      // Class box
+      // Right box
       const classBoxX = leftX + halfW + boxGap;
       ctx.fillStyle = '#F8FAFC';
       drawRoundedRectPath(ctx, classBoxX, boxY, halfW, boxH, 12);
@@ -444,13 +489,21 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
       ctx.fillStyle = '#64748B';
       ctx.font = `700 11px ${sansFont}`;
       ctx.fillText(
-        lang === 'ar' ? 'الفصل' : 'CLASS',
+        isTeacherCard
+          ? lang === 'ar'
+            ? 'المواد'
+            : 'SUBJECTS'
+          : lang === 'ar'
+            ? 'الفصل'
+            : 'CLASS',
         lang === 'ar' ? classBoxX + halfW - 12 : classBoxX + 12,
         boxY + 22,
       );
       drawAlignedText(
         ctx,
-        card.class_name?.trim() || '—',
+        isTeacherCard
+          ? card.subjects_label?.trim() || (lang === 'ar' ? 'عام' : 'All Assigned')
+          : card.class_name?.trim() || '—',
         classBoxX + 12,
         classBoxX + halfW - 12,
         boxY + 54,
@@ -462,7 +515,7 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
         '#0F2942',
       );
 
-      // 3) Credentials Panel (Username & Password)
+      // 3) Credentials Panel (Username/Email & Password)
       const credY = y + 286;
       const credH = 214;
       ctx.fillStyle = '#F0FDFA';
@@ -472,13 +525,19 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Username row
+      // Username / Email row
       ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
       ctx.textAlign = lang === 'ar' ? 'right' : 'left';
       ctx.fillStyle = '#0F766E';
       ctx.font = `700 12px ${sansFont}`;
       ctx.fillText(
-        lang === 'ar' ? 'اسم المستخدم (Username)' : 'USERNAME',
+        isTeacherCard
+          ? lang === 'ar'
+            ? 'البريد / اسم المستخدم'
+            : 'EMAIL / USERNAME'
+          : lang === 'ar'
+            ? 'اسم المستخدم (Username)'
+            : 'USERNAME',
         lang === 'ar' ? infoRightX - 16 : leftX + 16,
         credY + 30,
       );
@@ -491,8 +550,8 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
         credY + 68,
         infoW - 32,
         700,
-        22,
-        13,
+        21,
+        12,
         card.username?.trim() ? monoFont : sansFont,
         card.username?.trim() ? '#0F2942' : '#B45309',
         Boolean(card.username?.trim()),
@@ -543,9 +602,13 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
       ctx.fillStyle = '#0F766E';
       ctx.font = `600 11px ${sansFont}`;
       ctx.fillText(
-        lang === 'ar'
-          ? 'يدخل ولي الأمر عبر رابط المنصة باستخدام اسم مستخدم الطالب'
-          : 'Parents can link this username on the platform to follow progress',
+        isTeacherCard
+          ? lang === 'ar'
+            ? 'سجّل الدخول من تبويب المعلم / الإدارة باستخدام البريد وكلمة المرور'
+            : 'Sign in via Staff / Parent tab using this email and password'
+          : lang === 'ar'
+            ? 'يدخل ولي الأمر عبر رابط المنصة باستخدام اسم مستخدم الطالب'
+            : 'Parents can link this username on the platform to follow progress',
         lang === 'ar' ? infoRightX - 16 : leftX + 16,
         credY + 198,
       );
@@ -586,7 +649,13 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
       ctx.fillStyle = '#0F766E';
       ctx.font = `600 12px ${sansFont}`;
       ctx.fillText(
-        lang === 'ar' ? 'دخول الطالب ومتابعة ولي الأمر' : 'Parent & Student Portal',
+        isTeacherCard
+          ? lang === 'ar'
+            ? 'بوابة المعلمين والمدرسة'
+            : 'Teacher & Staff Portal'
+          : lang === 'ar'
+            ? 'دخول الطالب ومتابعة ولي الأمر'
+            : 'Parent & Student Portal',
         qrZoneCenterX,
         qrBoxY + qrBoxSize + 52,
       );
@@ -626,5 +695,6 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
   }
 
   const safeDate = new Date().toISOString().slice(0, 10);
-  doc.save(filename || `student-login-cards-${safeDate}.pdf`);
+  const defaultPrefix = cardRole === 'teacher' ? 'teacher-login-cards' : 'student-login-cards';
+  doc.save(filename || `${defaultPrefix}-${safeDate}.pdf`);
 }

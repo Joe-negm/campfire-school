@@ -30,13 +30,22 @@ interface CommunityViewsProps {
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
-const CERTIFICATE_PRESETS = [
+const CERTIFICATE_PRESETS_EN = [
   'Certificate of Achievement',
   'Academic Excellence Award',
   'Most Improved Student',
   'Problem Solving Champion',
   'Reading & Listening Star',
   'Outstanding Classroom Effort',
+];
+
+const CERTIFICATE_PRESETS_AR = [
+  'شهادة تقدير وتفوق',
+  'جائزة التميز الأكاديمي',
+  'الطالب الأكثر تطوراً',
+  'بطل حل المسائل',
+  'نجم القراءة والاستماع',
+  'جهد صفي متميز',
 ];
 
 export const CommunityViews: React.FC<CommunityViewsProps> = ({
@@ -52,6 +61,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   onNotify,
 }) => {
   const { lang } = useI18n();
+  const ar = lang === 'ar';
   const canAdd = !readOnly || addOnly;
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [postContent, setPostContent] = useState('');
@@ -77,7 +87,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   // Teacher / Admin / Owner Custom Certificate Builder State
   const [certClassFilter, setCertClassFilter] = useState('all');
   const [certStudentIds, setCertStudentIds] = useState<string[]>([]);
-  const [certTitle, setCertTitle] = useState('Certificate of Achievement');
+  const [certTitle, setCertTitle] = useState(ar ? 'شهادة تقدير وتفوق' : 'Certificate of Achievement');
   const [certReason, setCertReason] = useState('');
   const [certDate, setCertDate] = useState(new Date().toISOString().slice(0, 10));
   const [certRankInput, setCertRankInput] = useState('');
@@ -126,9 +136,9 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
       setLeaderboardStudents(res.students || []);
       setLbLoaded(true);
     } catch (err: any) {
-      onNotify(err.message || 'Could not load leaderboard.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تحميل لوحة المتصدرين.' : 'Could not load leaderboard.'), 'error');
     }
-  }, [onNotify]);
+  }, [ar, onNotify]);
 
   useEffect(() => {
     if (tab === 'feed') loadFeed();
@@ -189,7 +199,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         }
         setPendingMedia((prev) => [...prev, ...added].slice(0, 8));
       } catch (err: any) {
-        onNotify(err.message || 'Could not upload media.', 'error');
+        onNotify(err.message || (ar ? 'تعذر رفع الوسائط.' : 'Could not upload media.'), 'error');
       } finally {
         setUploadingFeedMedia(false);
         if (feedMediaInputRef.current) feedMediaInputRef.current.value = '';
@@ -199,7 +209,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
     const handleCreatePost = async (e: React.FormEvent) => {
       e.preventDefault();
       if (!postContent.trim() && pendingMedia.length === 0) {
-        onNotify('Add text, an image, or a video.', 'error');
+        onNotify(ar ? 'أضف نصاً أو صورة أو فيديو.' : 'Add text, an image, or a video.', 'error');
         return;
       }
       setPosting(true);
@@ -222,7 +232,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         setPostContent('');
         setPostYearGroup('');
         setPendingMedia([]);
-        onNotify('Posted to Campfire Feed!', 'success');
+        onNotify(ar ? 'تم النشر في الساحة التعليمية!' : 'Posted to Campfire Feed!', 'success');
         await loadFeed();
       } catch (err: any) {
         onNotify(err.message, 'error');
@@ -243,7 +253,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         });
         setPosts((prev) => prev.map((item) => (item.id === postId ? res.post : item)));
       } catch (err: any) {
-        onNotify(err.message || 'Could not update reaction.', 'error');
+        onNotify(err.message || (ar ? 'تعذر تحديث التفاعل.' : 'Could not update reaction.'), 'error');
       } finally {
         setReactingKey(null);
       }
@@ -258,16 +268,20 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900">Campfire Feed</h2>
-            <p className="mt-0.5 text-sm text-slate-600">
-              Share classroom updates, photos, and videos with your school community.
+          <div className="min-w-0">
+            <h2 className="text-2xl font-bold text-slate-900">
+              {ar ? 'الساحة التعليمية' : 'Campfire Feed'}
+            </h2>
+            <p className="mt-0.5 text-sm text-slate-600 break-words">
+              {ar
+                ? 'شارك تحديثات الفصل والصور ومقاطع الفيديو مع مجتمع مدرستك.'
+                : 'Share classroom updates, photos, and videos with your school community.'}
             </p>
           </div>
           {isStaffAuthor && yearGroupOptions.length > 0 && (
             <div className="flex items-center gap-2 shrink-0">
               <label htmlFor="feed-yg-filter" className="text-xs font-semibold text-slate-600">
-                Year Group:
+                {ar ? 'المرحلة الدراسية:' : 'Year Group:'}
               </label>
               <select
                 id="feed-yg-filter"
@@ -275,7 +289,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                 onChange={(e) => setFeedYearGroupFilter(e.target.value)}
                 className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
               >
-                <option value="all">All Posts</option>
+                <option value="all">{ar ? 'جميع المنشورات' : 'All Posts'}</option>
                 {yearGroupOptions.map((yg) => (
                   <option key={yg} value={yg}>
                     {yg}
@@ -289,17 +303,19 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         {canAdd && (
           <form onSubmit={handleCreatePost} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-slate-900">Share an Update</h3>
+              <h3 className="text-base font-bold text-slate-900">
+                {ar ? 'مشاركة تحديث جديد' : 'Share an Update'}
+              </h3>
               {isStaffAuthor && yearGroupOptions.length > 0 && (
                 <select
                   value={postYearGroup}
                   onChange={(e) => setPostYearGroup(e.target.value)}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
                 >
-                  <option value="">All Year Groups (School-Wide)</option>
+                  <option value="">{ar ? 'جميع المراحل (على مستوى المدرسة)' : 'All Year Groups (School-Wide)'}</option>
                   {yearGroupOptions.map((yg) => (
                     <option key={yg} value={yg}>
-                      Only {yg}
+                      {ar ? `فقط ${yg}` : `Only ${yg}`}
                     </option>
                   ))}
                 </select>
@@ -307,7 +323,8 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
             </div>
             <textarea
               rows={3}
-              placeholder="Write an update, share a project, or celebrate a class win…"
+              dir="auto"
+              placeholder={ar ? 'اكتب تحديثاً أو شارك مشروعاً أو احتفل بإنجاز الفصل…' : 'Write an update, share a project, or celebrate a class win…'}
               value={postContent}
               onChange={(e) => setPostContent(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
@@ -320,8 +337,8 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                     <button
                       type="button"
                       onClick={() => setPendingMedia((prev) => prev.filter((_, i) => i !== idx))}
-                      className="absolute right-3 top-3 z-10 rounded-full bg-slate-900/75 p-1 text-white hover:bg-rose-600 cursor-pointer"
-                      aria-label="Remove media"
+                      className="absolute end-3 top-3 z-10 rounded-full bg-slate-900/75 p-1 text-white hover:bg-rose-600 cursor-pointer"
+                      aria-label={ar ? 'إزالة الوسائط' : 'Remove media'}
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -367,7 +384,9 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                 >
                   <ImageIcon className="h-3.5 w-3.5 text-teal-600" />
                   <Film className="h-3.5 w-3.5 text-indigo-600" />
-                  {uploadingFeedMedia ? 'Uploading media…' : 'Add Images / Videos'}
+                  {uploadingFeedMedia
+                    ? (ar ? 'جارٍ رفع الوسائط…' : 'Uploading media…')
+                    : (ar ? 'إضافة صور / فيديو' : 'Add Images / Videos')}
                 </button>
               </div>
               <button
@@ -375,7 +394,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                 disabled={posting || uploadingFeedMedia || (!postContent.trim() && pendingMedia.length === 0)}
                 className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
               >
-                {posting ? 'Posting…' : 'Publish Post'}
+                {posting ? (ar ? 'جارٍ النشر…' : 'Posting…') : (ar ? 'نشر المنشور' : 'Publish Post')}
               </button>
             </div>
           </form>
@@ -384,7 +403,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         <div className="space-y-4">
           {visiblePosts.length === 0 ? (
             <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-              No posts yet. Be the first to share!
+              {ar ? 'لا توجد منشورات بعد. كن أول من يشارك!' : 'No posts yet. Be the first to share!'}
             </div>
           ) : (
             visiblePosts.map((p) => {
@@ -403,10 +422,10 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
               return (
                 <article key={p.id} className="rounded-xl border border-slate-200 bg-white p-5">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <UserAvatar name={p.author_name} avatarUrl={authorAvatar} size="sm" />
-                      <div>
-                        <p className="text-sm font-bold text-slate-900">
+                      <div className="min-w-0">
+                        <p dir="auto" className="text-sm font-bold text-slate-900 break-words">
                           {p.author_name}{' '}
                           <span className="text-xs font-normal capitalize text-slate-500">
                             · {p.author_role}
@@ -423,14 +442,14 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                           await apiRequest(`/api/posts/${p.id}`, { method: 'DELETE' });
                           await loadFeed();
                         }}
-                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                        aria-label="Delete post"
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                        aria-label={ar ? 'حذف المنشور' : 'Delete post'}
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
                     )}
                   </div>
-                  {p.content && <p className="mt-3 whitespace-pre-wrap text-sm text-slate-800">{p.content}</p>}
+                  {p.content && <p dir="auto" className="mt-3 whitespace-pre-wrap text-sm text-slate-800 break-words">{p.content}</p>}
                   {mediaList.length > 0 && (
                     <div
                       className={`mt-3 grid gap-3 ${
@@ -470,7 +489,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                           onClick={() =>
                             setOpenEmojiPickerPostId((prev) => (prev === p.id ? null : p.id))
                           }
-                          aria-label="Add emoji reaction"
+                          aria-label={ar ? 'إضافة تفاعل' : 'Add emoji reaction'}
                           className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
                             openEmojiPickerPostId === p.id
                               ? 'border-teal-600 bg-teal-50 text-teal-800'
@@ -478,11 +497,11 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                           }`}
                         >
                           <SmilePlus className="h-3.5 w-3.5 text-teal-600" />
-                          <span>React</span>
+                          <span>{ar ? 'تفاعل' : 'React'}</span>
                         </button>
 
                         {openEmojiPickerPostId === p.id && (
-                          <div className="absolute left-0 bottom-full mb-2 z-20 flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+                          <div className="absolute start-0 bottom-full mb-2 z-20 flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
                             {FEED_EMOJI_OPTIONS.map((emoji) => {
                               const userIds = p.reactions?.[emoji] || [];
                               const iReacted = userIds.includes(currentUser.id);
@@ -553,7 +572,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
     const handleIssueCertificate = async (e: React.FormEvent) => {
       e.preventDefault();
       if (certStudentIds.length === 0) {
-        onNotify('Select at least one student first.', 'error');
+        onNotify(ar ? 'اختر طالباً واحداً على الأقل أولاً.' : 'Select at least one student first.', 'error');
         return;
       }
       setIssuingCert(true);
@@ -567,7 +586,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
             method: 'POST',
             body: JSON.stringify({
               student_ids: certStudentIds,
-              title: certTitle.trim() || 'Certificate of Achievement',
+              title: certTitle.trim() || (ar ? 'شهادة تقدير وتفوق' : 'Certificate of Achievement'),
               reason: certReason.trim(),
               award_date: certDate,
               ...(validRank ? { rank: validRank } : {}),
@@ -575,7 +594,9 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
           },
         );
         onNotify(
-          `Generated ${res.created} certificate(s)! You can download the PDF right below.`,
+          ar
+            ? `تم إصدار ${res.created} شهادة! يمكنك تنزيل ملف PDF مباشرة أدناه.`
+            : `Generated ${res.created} certificate(s)! You can download the PDF right below.`,
           'success',
         );
         setCertStudentIds([]);
@@ -583,7 +604,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         setCertRankInput('');
         await loadCerts();
       } catch (err: any) {
-        onNotify(err.message || 'Could not generate certificate.', 'error');
+        onNotify(err.message || (ar ? 'تعذر إصدار الشهادة.' : 'Could not generate certificate.'), 'error');
       } finally {
         setIssuingCert(false);
       }
@@ -603,10 +624,14 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900">Student Certificates</h2>
-            <p className="mt-0.5 text-sm text-slate-600">
-              Top-3 Weekly Certificates per Year Group (including shared ties) and custom teacher awards.
+          <div className="min-w-0">
+            <h2 className="text-2xl font-bold text-slate-900">
+              {ar ? 'شهادات الطلاب' : 'Student Certificates'}
+            </h2>
+            <p className="mt-0.5 text-sm text-slate-600 break-words">
+              {ar
+                ? 'شهادات المراكز الثلاثة الأولى الأسبوعية لكل مرحلة دراسية (شاملة التعادل) وجوائز المعلمين المخصصة.'
+                : 'Top-3 Weekly Certificates per Year Group (including shared ties) and custom teacher awards.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -616,7 +641,9 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                 onChange={(e) => setCertYearGroupFilter(e.target.value)}
                 className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
               >
-                <option value="all">All Year Groups ({certs.length})</option>
+                <option value="all">
+                  {ar ? `جميع المراحل الدراسية (${certs.length})` : `All Year Groups (${certs.length})`}
+                </option>
                 {certYearGroups.map((yg) => (
                   <option key={yg} value={yg}>
                     {yg}
@@ -631,13 +658,18 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                   const res = await apiRequest<{ created: number }>('/api/certificates/generate', {
                     method: 'POST',
                   });
-                  onNotify(`Generated ${res.created} weekly top-3 certificate(s) across Year Groups.`, 'success');
+                  onNotify(
+                    ar
+                      ? `تم إصدار ${res.created} شهادة أسبوعية للمراكز الثلاثة الأولى عبر المراحل.`
+                      : `Generated ${res.created} weekly top-3 certificate(s) across Year Groups.`,
+                    'success',
+                  );
                   await loadCerts();
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                Generate Weekly Top-3 Batch
+                {ar ? 'إصدار شهادات الأوائل الأسبوعية' : 'Generate Weekly Top-3 Batch'}
               </button>
             )}
           </div>
@@ -646,10 +678,14 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         {canIssueCustom && (
           <form onSubmit={handleIssueCertificate} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Generate Student Certificate</h3>
-                <p className="text-xs text-slate-500">
-                  Award a downloadable PDF certificate to one or multiple students right away.
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900">
+                  {ar ? 'إصدار شهادة طالب مخصصة' : 'Generate Student Certificate'}
+                </h3>
+                <p className="text-xs text-slate-500 break-words">
+                  {ar
+                    ? 'امنح شهادة PDF قابلة للتنزيل لطالب واحد أو عدة طلاب فوراً.'
+                    : 'Award a downloadable PDF certificate to one or multiple students right away.'}
                 </p>
               </div>
               {filteredCertStudents.length > 0 && (
@@ -659,7 +695,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                     onClick={() => setCertStudentIds(filteredCertStudents.map((s) => s.id))}
                     className="font-semibold text-teal-700 hover:underline cursor-pointer"
                   >
-                    Select All ({filteredCertStudents.length})
+                    {ar ? `تحديد الكل (${filteredCertStudents.length})` : `Select All (${filteredCertStudents.length})`}
                   </button>
                   {certStudentIds.length > 0 && (
                     <button
@@ -667,7 +703,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                       onClick={() => setCertStudentIds([])}
                       className="font-semibold text-slate-500 hover:underline cursor-pointer"
                     >
-                      Clear
+                      {ar ? 'مسح' : 'Clear'}
                     </button>
                   )}
                 </div>
@@ -676,13 +712,17 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
 
             <div className="grid gap-3 sm:grid-cols-4">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Filter Class</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {ar ? 'تصفية الفصل' : 'Filter Class'}
+                </label>
                 <select
                   value={certClassFilter}
                   onChange={(e) => setCertClassFilter(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
-                  <option value="all">All My Students ({accessibleStudents.length})</option>
+                  <option value="all">
+                    {ar ? `جميع طلابي (${accessibleStudents.length})` : `All My Students (${accessibleStudents.length})`}
+                  </option>
                   {classes.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -691,24 +731,27 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Certificate Title</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {ar ? 'عنوان الشهادة' : 'Certificate Title'}
+                </label>
                 <input
                   type="text"
+                  dir="auto"
                   list="certificate-title-presets"
                   value={certTitle}
                   onChange={(e) => setCertTitle(e.target.value)}
-                  placeholder="Certificate of Achievement"
+                  placeholder={ar ? 'شهادة تقدير وتفوق' : 'Certificate of Achievement'}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
                 <datalist id="certificate-title-presets">
-                  {CERTIFICATE_PRESETS.map((preset) => (
+                  {(ar ? CERTIFICATE_PRESETS_AR : CERTIFICATE_PRESETS_EN).map((preset) => (
                     <option key={preset} value={preset} />
                   ))}
                 </datalist>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  {lang === 'ar' ? 'المركز / الترتيب (اختياري)' : 'Place / Rank (Optional)'}
+                  {ar ? 'المركز / الترتيب (اختياري)' : 'Place / Rank (Optional)'}
                 </label>
                 <input
                   type="number"
@@ -716,12 +759,14 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                   max={999}
                   value={certRankInput}
                   onChange={(e) => setCertRankInput(e.target.value)}
-                  placeholder={lang === 'ar' ? 'تلقائي حسب نقاط الطالب' : 'Auto from student rank'}
+                  placeholder={ar ? 'تلقائي حسب نقاط الطالب' : 'Auto from student rank'}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Award Date</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {ar ? 'تاريخ المنح' : 'Award Date'}
+                </label>
                 <input
                   type="date"
                   value={certDate}
@@ -733,11 +778,13 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                Select Student(s) ({certStudentIds.length} selected)
+                {ar
+                  ? `اختر الطلاب (${certStudentIds.length} محدد)`
+                  : `Select Student(s) (${certStudentIds.length} selected)`}
               </label>
               {filteredCertStudents.length === 0 ? (
                 <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
-                  No students found in this filter.
+                  {ar ? 'لا يوجد طلاب في هذه التصفية.' : 'No students found in this filter.'}
                 </p>
               ) : (
                 <div className="grid max-h-40 gap-2 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -761,7 +808,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                             onChange={() => toggleStudentForCert(st.id)}
                             className="accent-teal-600 shrink-0"
                           />
-                          <span className="truncate">
+                          <span dir="auto" className="truncate">
                             {st.full_name}
                             {clsName ? ` (${clsName})` : ''}
                           </span>
@@ -779,11 +826,12 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="flex-1">
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Achievement Note / Reason
+                  {ar ? 'سبب التقدير / الإنجاز' : 'Achievement Note / Reason'}
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. For mastering fractions and showing great teamwork in class"
+                  dir="auto"
+                  placeholder={ar ? 'مثال: لإتقان الكسور والتعاون المتميز في الفصل' : 'e.g. For mastering fractions and showing great teamwork in class'}
                   value={certReason}
                   onChange={(e) => setCertReason(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -795,7 +843,9 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
               >
                 <Plus className="h-3.5 w-3.5" />
-                {issuingCert ? 'Generating…' : 'Generate Certificate'}
+                {issuingCert
+                  ? (ar ? 'جارٍ الإصدار…' : 'Generating…')
+                  : (ar ? 'إصدار الشهادة' : 'Generate Certificate')}
               </button>
             </div>
           </form>
@@ -804,9 +854,13 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
         {visibleCerts.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
             <Award className="mx-auto h-10 w-10 text-amber-500" />
-            <p className="mt-3 text-sm font-semibold text-slate-800">No certificates issued yet</p>
+            <p className="mt-3 text-sm font-semibold text-slate-800">
+              {ar ? 'لم تصدر شهادات بعد' : 'No certificates issued yet'}
+            </p>
             <p className="mt-1 text-xs text-slate-500">
-              Use the generator above to award certificates to any student anytime.
+              {ar
+                ? 'استخدم نموذج الإصدار أعلاه لمنح الشهادات لأي طالب في أي وقت.'
+                : 'Use the generator above to award certificates to any student anytime.'}
             </p>
           </div>
         ) : (
@@ -909,19 +963,19 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                                 onClick={async () => {
                                   await apiRequest(`/api/certificates/${c.id}`, { method: 'DELETE' });
                                   setConfirmDeleteCertId(null);
-                                  onNotify('Certificate removed.', 'info');
+                                  onNotify(ar ? 'تم حذف الشهادة.' : 'Certificate removed.', 'info');
                                   await loadCerts();
                                 }}
                                 className="font-bold text-rose-600 hover:underline cursor-pointer"
                               >
-                                {lang === 'ar' ? 'حذف' : 'Delete'}
+                                {ar ? 'حذف' : 'Delete'}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteCertId(null)}
                                 className="text-slate-500 hover:underline cursor-pointer"
                               >
-                                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                                {ar ? 'إلغاء' : 'Cancel'}
                               </button>
                             </div>
                           ) : (
@@ -929,7 +983,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                               type="button"
                               onClick={() => setConfirmDeleteCertId(c.id)}
                               className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                              aria-label="Delete certificate"
+                              aria-label={ar ? 'حذف الشهادة' : 'Delete certificate'}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -938,32 +992,32 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                       </div>
                       <p dir="auto" className="mt-2 text-xs font-bold" style={{ color: certTheme.secondary }}>
                         {isCustom
-                          ? c.title || (lang === 'ar' ? 'شهادة تقدير وتفوق' : 'Certificate of Achievement')
-                          : lang === 'ar'
+                          ? c.title || (ar ? 'شهادة تقدير وتفوق' : 'Certificate of Achievement')
+                          : ar
                             ? 'شهادة التفوق الأسبوعي'
                             : 'Weekly Challenge Honor'}
                       </p>
                       <h3 dir="auto" className="mt-1 text-lg font-bold text-slate-900">{c.student_name}</h3>
                       {isCustom ? (
                         <>
-                          <p dir="auto" className="mt-2 text-xs text-slate-700">
+                          <p dir="auto" className="mt-2 text-xs text-slate-700 break-words">
                             {c.reason ||
-                              (lang === 'ar'
+                              (ar
                                 ? 'تقديراً للالتزام والاجتهاد والتقدم الأكاديمي.'
                                 : 'For outstanding dedication and academic progress.')}
                           </p>
                           <p className="mt-2 text-[11px] text-slate-500">
-                            {lang === 'ar' ? 'مُنحت بواسطة' : 'Awarded by'} {c.awarded_by_name || 'Teacher'} · {c.week_start}
+                            {ar ? 'مُنحت بواسطة' : 'Awarded by'} {c.awarded_by_name || (ar ? 'المعلم' : 'Teacher')} · {c.week_start}
                           </p>
                         </>
                       ) : (
                         <>
                           <p className="mt-2 tabular-nums text-sm font-bold" style={{ color: certTheme.secondary }}>
-                            {c.questions_solved} {lang === 'ar' ? 'أسئلة محلولة' : 'questions solved'}
-                            {typeof c.score === 'number' ? ` · ${c.score} ${lang === 'ar' ? 'نقطة' : 'pts'}` : ''}
+                            {c.questions_solved} {ar ? 'أسئلة محلولة' : 'questions solved'}
+                            {typeof c.score === 'number' ? ` · ${c.score} ${ar ? 'نقطة' : 'pts'}` : ''}
                           </p>
                           <p className="mt-1 text-xs text-slate-400">
-                            {lang === 'ar' ? 'أسبوع' : 'Week of'} {c.week_start} – {c.week_end}
+                            {ar ? 'أسبوع' : 'Week of'} {c.week_start} – {c.week_end}
                           </p>
                         </>
                       )}
@@ -996,10 +1050,10 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                     >
                       <Download className="h-3.5 w-3.5" style={{ color: certTheme.accent }} />
                       {downloadingCertId === c.id
-                        ? lang === 'ar'
+                        ? ar
                           ? 'جارٍ إعداد الشهادة…'
                           : 'Preparing PDF…'
-                        : lang === 'ar'
+                        : ar
                           ? 'تحميل الشهادة PDF (بشعار المدرسة والمركز)'
                           : 'Download PDF Certificate (School Theme & Rank)'}
                     </button>
@@ -1050,12 +1104,16 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-2xl font-bold text-slate-900">
-            {tab === 'class-leaderboard' ? 'My Class Leaderboard' : 'Year Group Leaderboards'}
+            {tab === 'class-leaderboard'
+              ? (ar ? 'لوحة متصدري فصلي' : 'My Class Leaderboard')
+              : (ar ? 'لوحات متصدري المراحل الدراسية' : 'Year Group Leaderboards')}
           </h2>
-          <p className="mt-0.5 text-sm text-slate-600">
-            Each Year Group is ranked separately. Students with identical score and solved count share the same place.
+          <p className="mt-0.5 text-sm text-slate-600 break-words">
+            {ar
+              ? 'يُرتّب كل صف دراسي بشكل مستقل. يشترك الطلاب المتساوون في النقاط والحلول في نفس المركز.'
+              : 'Each Year Group is ranked separately. Students with identical score and solved count share the same place.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1065,7 +1123,7 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
               onChange={(e) => setLbYearGroupFilter(e.target.value)}
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800"
             >
-              <option value="all">All Year Groups (Separated)</option>
+              <option value="all">{ar ? 'جميع المراحل الدراسية (منفصلة)' : 'All Year Groups (Separated)'}</option>
               {activeLbYearGroups.map((yg) => (
                 <option key={yg} value={yg}>
                   {yg}
@@ -1074,13 +1132,13 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
             </select>
           )}
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="search"
-              placeholder="Search student or school…"
+              placeholder={ar ? 'ابحث عن طالب أو مدرسة…' : 'Search student or school…'}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm"
+              className="rounded-lg border border-slate-200 bg-white py-2 ps-9 pe-3 text-sm"
             />
           </div>
         </div>
@@ -1105,9 +1163,12 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
           <section key={ygName} className="space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">
-                {ygName} · {ranked.length} student{ranked.length === 1 ? '' : 's'}
+                {ygName === 'General' && ar ? 'عام' : ygName} ·{' '}
+                {ar ? `${ranked.length} طالب` : `${ranked.length} student${ranked.length === 1 ? '' : 's'}`}
               </h3>
-              <span className="text-xs text-slate-500">Top 3 earn weekly certificates</span>
+              <span className="text-xs text-slate-500">
+                {ar ? 'الثلاثة الأوائل يحصلون على شهادات أسبوعية' : 'Top 3 earn weekly certificates'}
+              </span>
             </div>
 
             {podium.length > 0 && (
@@ -1120,15 +1181,20 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                     }`}
                   >
                     <p className="text-xs font-semibold text-amber-700">
-                      #{s.rank} {placeWord(s.rank)} {s.tied ? '· Shared Place' : ''}
+                      #{s.rank} {ar ? formatRankPlaceLabel(s.rank, 'ar') : placeWord(s.rank)}{' '}
+                      {s.tied ? (ar ? '· مركز مشترك' : '· Shared Place') : ''}
                     </p>
                     <div className="mt-2 flex justify-center">
                       <UserAvatar name={s.full_name} avatarUrl={s.avatar_url} size="md" />
                     </div>
-                    <h4 className="mt-2 text-lg font-bold text-slate-900">{s.full_name}</h4>
-                    <p className="text-xs text-slate-500">{s.school_name || 'School'}</p>
-                    <p className="mt-3 tabular-nums text-2xl font-bold text-teal-700">{s.score} pts</p>
-                    <p className="text-xs text-slate-500 tabular-nums">{s.questions_solved} solved</p>
+                    <h4 dir="auto" className="mt-2 text-lg font-bold text-slate-900">{s.full_name}</h4>
+                    <p dir="auto" className="text-xs text-slate-500">{s.school_name || (ar ? 'مدرسة' : 'School')}</p>
+                    <p className="mt-3 tabular-nums text-2xl font-bold text-teal-700">
+                      {s.score} {ar ? 'نقطة' : 'pts'}
+                    </p>
+                    <p className="text-xs text-slate-500 tabular-nums">
+                      {s.questions_solved} {ar ? 'محلول' : 'solved'}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -1136,21 +1202,21 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
 
             <div className="rounded-xl border border-slate-200 bg-white p-5">
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[540px] border-collapse text-left text-sm">
+                <table className="w-full min-w-[540px] border-collapse text-start text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="px-3 py-2.5 whitespace-nowrap">Rank</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">Student</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">School</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">Solved</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">Score</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{ar ? 'المركز' : 'Rank'}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{ar ? 'الطالب' : 'Student'}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{ar ? 'المدرسة' : 'School'}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{ar ? 'المحلول' : 'Solved'}</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">{ar ? 'النقاط' : 'Score'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filtered.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="px-3 py-8 text-center text-sm text-slate-500">
-                          No students ranked in {ygName} yet.
+                          {ar ? `لا يوجد طلاب مصنفون في ${ygName} بعد.` : `No students ranked in ${ygName} yet.`}
                         </td>
                       </tr>
                     ) : (
@@ -1160,20 +1226,30 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                           <tr key={s.id} className={isMe ? 'bg-teal-50/70' : 'hover:bg-slate-50'}>
                             <td className="px-3 py-2.5 tabular-nums font-bold">
                               #{s.rank}
-                              {s.tied && <span className="ml-1 text-xs font-normal text-amber-700">(tied)</span>}
+                              {s.tied && (
+                                <span className="ms-1 text-xs font-normal text-amber-700">
+                                  {ar ? '(متعادل)' : '(tied)'}
+                                </span>
+                              )}
                             </td>
                             <td className="px-3 py-2.5 font-medium text-slate-900">
                               <div className="flex items-center gap-2.5">
                                 <UserAvatar name={s.full_name} avatarUrl={s.avatar_url} size="xs" />
-                                <span>
+                                <span dir="auto">
                                   {s.full_name}
-                                  {isMe && <span className="ml-2 text-xs font-semibold text-teal-700">(You)</span>}
+                                  {isMe && (
+                                    <span className="ms-2 text-xs font-semibold text-teal-700">
+                                      {ar ? '(أنت)' : '(You)'}
+                                    </span>
+                                  )}
                                 </span>
                               </div>
                             </td>
-                            <td className="px-3 py-2.5 text-xs text-slate-600">{s.school_name || '—'}</td>
+                            <td dir="auto" className="px-3 py-2.5 text-xs text-slate-600">{s.school_name || '—'}</td>
                             <td className="px-3 py-2.5 tabular-nums">{s.questions_solved}</td>
-                            <td className="px-3 py-2.5 tabular-nums font-bold text-teal-700">{s.score} pts</td>
+                            <td className="px-3 py-2.5 tabular-nums font-bold text-teal-700">
+                              {s.score} {ar ? 'نقطة' : 'pts'}
+                            </td>
                           </tr>
                         );
                       })

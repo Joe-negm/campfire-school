@@ -199,11 +199,11 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
       setQuizzes(res.quizzes || []);
       setSubmissions(res.submissions || []);
     } catch (err: any) {
-      onNotify(err.message || 'Could not load quizzes.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'تعذر تحميل الاختبارات.' : 'Could not load quizzes.'), 'error');
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, [lang, onNotify]);
 
   useEffect(() => {
     loadQuizzes();
@@ -255,10 +255,16 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         });
         onNotify(
           autoLockReason
-            ? `Quiz auto-submitted (${autoLockReason}). Score: ${res.submission.total_score} / ${res.submission.max_mark}`
+            ? lang === 'ar'
+              ? `تم تسليم الاختبار تلقائياً (${autoLockReason}). الدرجة: ${res.submission.total_score} / ${res.submission.max_mark}`
+              : `Quiz auto-submitted (${autoLockReason}). Score: ${res.submission.total_score} / ${res.submission.max_mark}`
             : isAutoSubmit
-              ? `Time is up! Quiz submitted automatically. Score: ${res.submission.total_score} / ${res.submission.max_mark}`
-              : `Quiz submitted! Score: ${res.submission.total_score} / ${res.submission.max_mark}`,
+              ? lang === 'ar'
+                ? `انتهى الوقت! تم تسليم الاختبار تلقائياً. الدرجة: ${res.submission.total_score} / ${res.submission.max_mark}`
+                : `Time is up! Quiz submitted automatically. Score: ${res.submission.total_score} / ${res.submission.max_mark}`
+              : lang === 'ar'
+                ? `تم تسليم الاختبار! الدرجة: ${res.submission.total_score} / ${res.submission.max_mark}`
+                : `Quiz submitted! Score: ${res.submission.total_score} / ${res.submission.max_mark}`,
           autoLockReason ? 'error' : 'success',
         );
         await loadQuizzes();
@@ -267,12 +273,12 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         setSecondsLeft(null);
         autoSubmittedRef.current = false;
       } catch (err: any) {
-        onNotify(err.message || 'Could not submit quiz.', 'error');
+        onNotify(err.message || (lang === 'ar' ? 'تعذر تسليم الاختبار.' : 'Could not submit quiz.'), 'error');
       } finally {
         setSubmittingQuiz(false);
       }
     },
-    [loadQuizzes, onNotify],
+    [lang, loadQuizzes, onNotify],
   );
 
   const reportQuizIntegrityEvent = useCallback(
@@ -466,7 +472,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   if (loading) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-        Loading quizzes…
+        {lang === 'ar' ? 'جاري تحميل الاختبارات…' : 'Loading quizzes…'}
       </div>
     );
   }
@@ -523,7 +529,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                 }}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
                 {t('exit', 'Exit')}
               </button>
               <div className="min-w-0">
@@ -795,12 +801,12 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
               onClick={() => setActiveReviewQuizId(null)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Quizzes
+              <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
+              {lang === 'ar' ? 'العودة إلى الاختبارات' : 'Back to Quizzes'}
             </button>
             {sub && (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-900 tabular-nums">
-                Score: {sub.total_score} / {sub.max_mark} ({pct}%)
+                {lang === 'ar' ? 'الدرجة:' : 'Score:'} {sub.total_score} / {sub.max_mark} ({pct}%)
               </div>
             )}
           </div>
@@ -809,13 +815,21 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
             enabled={reviewProtected}
             blockPaste={false}
             studentWatermark={`${currentUser.full_name} · ${currentUser.id.slice(-6)}`}
-            badgeLabel="Review Protection — Copying or printing quiz questions is disabled"
+            badgeLabel={lang === 'ar'
+              ? 'حماية المراجعة — نسخ أو طباعة أسئلة الاختبار معطّل'
+              : 'Review Protection — Copying or printing quiz questions is disabled'}
           >
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
-            <h2 className="text-xl font-bold text-slate-900">{activeReviewQuiz.title}</h2>
+            <h2 dir="auto" className="text-xl font-bold text-slate-900 break-words">{activeReviewQuiz.title}</h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              {activeReviewQuiz.teacher_name ? `By ${activeReviewQuiz.teacher_name} · ` : ''}
-              Submitted {sub ? new Date(sub.submitted_at).toLocaleString() : ''}
+              {activeReviewQuiz.teacher_name
+                ? lang === 'ar' ? `بواسطة ${activeReviewQuiz.teacher_name} · ` : `By ${activeReviewQuiz.teacher_name} · `
+                : ''}
+              {sub
+                ? lang === 'ar'
+                  ? `تم التسليم ${new Date(sub.submitted_at).toLocaleString()}`
+                  : `Submitted ${new Date(sub.submitted_at).toLocaleString()}`
+                : ''}
             </p>
           </div>
 
@@ -831,7 +845,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-bold text-slate-700">Question {idx + 1}</span>
+                    <span className="font-bold text-slate-700">
+                      {lang === 'ar' ? `السؤال ${idx + 1}` : `Question ${idx + 1}`}
+                    </span>
                     <span
                       className={`inline-flex items-center gap-1 font-bold tabular-nums ${
                         isCorrect ? 'text-emerald-700' : 'text-rose-700'
@@ -842,29 +858,29 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       ) : (
                         <XCircle className="h-4 w-4" />
                       )}
-                      {ans?.points_awarded ?? 0} / {qq.points} pts
+                      {ans?.points_awarded ?? 0} / {qq.points} {t('pts', 'pts')}
                     </span>
                   </div>
-                  <p className="text-sm font-bold text-slate-900">{qq.prompt}</p>
+                  <p dir="auto" className="text-sm font-bold text-slate-900 break-words">{qq.prompt}</p>
                   {qq.audio_url && (
                     <audio controls preload="metadata" src={qq.audio_url} className="h-8 w-full" />
                   )}
                   <div className="rounded-lg bg-slate-50 p-3 text-xs space-y-1">
-                    <p>
-                      <strong className="text-slate-700">Your Answer:</strong>{' '}
-                      <span className={isCorrect ? 'text-emerald-800 font-semibold' : 'text-rose-800 font-semibold'}>
-                        {ans?.answer || 'No answer submitted'}
+                    <p className="break-words">
+                      <strong className="text-slate-700">{lang === 'ar' ? 'إجابتك:' : 'Your Answer:'}</strong>{' '}
+                      <span dir="auto" className={isCorrect ? 'text-emerald-800 font-semibold' : 'text-rose-800 font-semibold'}>
+                        {ans?.answer || (lang === 'ar' ? 'لم تُقدّم إجابة' : 'No answer submitted')}
                       </span>
                     </p>
                     {ans?.correct_answer && (
-                      <p>
-                        <strong className="text-slate-700">Expected Answer:</strong>{' '}
-                        <span className="text-slate-800">{ans.correct_answer}</span>
+                      <p className="break-words">
+                        <strong className="text-slate-700">{lang === 'ar' ? 'الإجابة النموذجية:' : 'Expected Answer:'}</strong>{' '}
+                        <span dir="auto" className="text-slate-800">{ans.correct_answer}</span>
                       </p>
                     )}
                     {ans?.ai_feedback && (
-                      <p className="text-teal-800">
-                        <strong>Feedback:</strong> {ans.ai_feedback}
+                      <p dir="auto" className="text-teal-800 break-words">
+                        <strong>{lang === 'ar' ? 'الملاحظات:' : 'Feedback:'}</strong> {ans.ai_feedback}
                       </p>
                     )}
                   </div>
@@ -894,10 +910,14 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900">Online Quizzes</h2>
-            <p className="mt-0.5 text-sm text-slate-600">
-              Choose a subject to view and complete quizzes assigned for your year group.
+          <div className="min-w-0 flex-1">
+            <h2 className="text-2xl font-bold text-slate-900 break-words">
+              {lang === 'ar' ? 'الاختبارات الإلكترونية' : 'Online Quizzes'}
+            </h2>
+            <p className="mt-0.5 text-sm text-slate-600 break-words">
+              {lang === 'ar'
+                ? 'اختر مادة لعرض وإكمال الاختبارات المعينة لصفك الدراسي.'
+                : 'Choose a subject to view and complete quizzes assigned for your year group.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -907,7 +927,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
               aria-label="Filter quizzes by subject"
               className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
             >
-              <option value="all">All Subjects ({quizzes.length})</option>
+              <option value="all">
+                {lang === 'ar' ? `جميع المواد (${quizzes.length})` : `All Subjects (${quizzes.length})`}
+              </option>
               {subjects.map((sub) => (
                 <option key={sub.id} value={sub.id}>
                   {sub.icon} {sub.name}
@@ -917,9 +939,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
             <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
               {(
                 [
-                  { id: 'todo', label: `To Do (${todoQuizzes.length})` },
-                  { id: 'completed', label: `Completed (${completedQuizzes.length})` },
-                  { id: 'all', label: `All (${quizzesForSubject.length})` },
+                  { id: 'todo', label: lang === 'ar' ? `قيد الانتظار (${todoQuizzes.length})` : `To Do (${todoQuizzes.length})` },
+                  { id: 'completed', label: lang === 'ar' ? `مكتملة (${completedQuizzes.length})` : `Completed (${completedQuizzes.length})` },
+                  { id: 'all', label: lang === 'ar' ? `الكل (${quizzesForSubject.length})` : `All (${quizzesForSubject.length})` },
                 ] as const
               ).map((f) => (
                 <button
@@ -942,8 +964,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         {visibleList.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
             {studentFilter === 'todo'
-              ? 'No pending quizzes for this subject right now.'
-              : 'No quizzes found for this subject yet.'}
+              ? lang === 'ar' ? 'لا توجد اختبارات معلقة لهذه المادة حالياً.' : 'No pending quizzes for this subject right now.'
+              : lang === 'ar' ? 'لم يتم العثور على اختبارات لهذه المادة بعد.' : 'No quizzes found for this subject yet.'}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -954,12 +976,12 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
               return (
                 <div
                   key={qz.id}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4"
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 min-w-0"
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                       <span>
-                        {qz.teacher_name || 'Teacher'}
+                        {qz.teacher_name || (lang === 'ar' ? 'المعلم' : 'Teacher')}
                         {qz.topic_name ? ` · ${qz.topic_name}` : ''}
                       </span>
                       {sub ? (
@@ -968,25 +990,28 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         </span>
                       ) : qz.time_limit_min ? (
                         <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
-                          <Clock className="h-3 w-3" /> {qz.time_limit_min} min timer
+                          <Clock className="h-3 w-3" />{' '}
+                          {lang === 'ar' ? `مؤقت ${qz.time_limit_min} د` : `${qz.time_limit_min} min timer`}
                         </span>
                       ) : (
                         <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
-                          Untimed
+                          {lang === 'ar' ? 'بدون وقت محدد' : 'Untimed'}
                         </span>
                       )}
                     </div>
-                    <h3 className="mt-1.5 text-lg font-bold text-slate-900">{qz.title}</h3>
+                    <h3 dir="auto" className="mt-1.5 text-lg font-bold text-slate-900 break-words">{qz.title}</h3>
                     {qz.description && (
-                      <p className="mt-1 text-xs text-slate-600 line-clamp-2">{qz.description}</p>
+                      <p dir="auto" className="mt-1 text-xs text-slate-600 line-clamp-2 break-words">{qz.description}</p>
                     )}
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500 tabular-nums">
                       <span>
-                        {qCount} Question{qCount === 1 ? '' : 's'} · {qz.max_mark} pts · Due {qz.quiz_date}
+                        {lang === 'ar'
+                          ? `${qCount} سؤال · ${qz.max_mark} درجة · موعد التسليم ${qz.quiz_date}`
+                          : `${qCount} Question${qCount === 1 ? '' : 's'} · ${qz.max_mark} pts · Due ${qz.quiz_date}`}
                       </span>
                       {qz.anti_cheat_enabled !== false && (
                         <span className="inline-flex items-center gap-1 rounded bg-teal-50 px-1.5 py-0.5 text-[11px] font-semibold text-teal-800">
-                          <ShieldCheck className="h-3 w-3" /> Anti-AI Lock
+                          <ShieldCheck className="h-3 w-3" /> {lang === 'ar' ? 'قفل النزاهة مفعل' : 'Anti-AI Lock'}
                         </span>
                       )}
                     </div>
@@ -1003,7 +1028,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
                       >
                         <BookOpenCheck className="h-4 w-4 text-emerald-600" />
-                        Review Answers
+                        {lang === 'ar' ? 'مراجعة الإجابات' : 'Review Answers'}
                       </button>
                     ) : (
                       <button
@@ -1027,7 +1052,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         }}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
                       >
-                        Start Quiz
+                        {lang === 'ar' ? 'بدء الاختبار' : 'Start Quiz'}
                       </button>
                     )}
                   </div>
@@ -1075,9 +1100,14 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
           };
         }),
       );
-      onNotify(kind === 'image' ? 'Image attached to question.' : 'Listening audio attached.', 'success');
+      onNotify(
+        kind === 'image'
+          ? lang === 'ar' ? 'تم إرفاق الصورة بالسؤال.' : 'Image attached to question.'
+          : lang === 'ar' ? 'تم إرفاق ملف الاستماع الصوتي.' : 'Listening audio attached.',
+        'success',
+      );
     } catch (err: any) {
-      onNotify(err.message || 'Upload failed.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'فشل رفع الملف.' : 'Upload failed.'), 'error');
     } finally {
       setUploadingKey(null);
     }
@@ -1151,17 +1181,20 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
       },
     ]);
     setBankPickerOpen(false);
-    onNotify(`Added "${bq.title}" to your quiz!`, 'success');
+    onNotify(
+      lang === 'ar' ? `تمت إضافة "${bq.title}" إلى الاختبار!` : `Added "${bq.title}" to your quiz!`,
+      'success',
+    );
   };
 
   const handleSaveQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!qTitle.trim()) {
-      onNotify('Enter a quiz title first.', 'error');
+      onNotify(lang === 'ar' ? 'أدخل عنوان الاختبار أولاً.' : 'Enter a quiz title first.', 'error');
       return;
     }
     if (draftQuestions.length === 0) {
-      onNotify('Add at least 1 question to the quiz.', 'error');
+      onNotify(lang === 'ar' ? 'أضف سؤالاً واحداً على الأقل إلى الاختبار.' : 'Add at least 1 question to the quiz.', 'error');
       return;
     }
 
@@ -1169,7 +1202,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
     for (let i = 0; i < draftQuestions.length; i++) {
       const dq = draftQuestions[i];
       if (!dq.prompt.trim()) {
-        onNotify(`Question #${i + 1} needs question text.`, 'error');
+        onNotify(lang === 'ar' ? `السؤال رقم ${i + 1} يحتاج إلى نص.` : `Question #${i + 1} needs question text.`, 'error');
         return;
       }
       const parsedStandards = Array.from(
@@ -1188,18 +1221,33 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
           const right = p.right.trim();
           if (!left && !right) continue;
           if (!left || !right) {
-            onNotify(`Question #${i + 1}: every matching row needs both a left prompt and right match.`, 'error');
+            onNotify(
+              lang === 'ar'
+                ? `السؤال #${i + 1}: كل صف مطابقة يحتاج إلى طرف أيمن وأيسر.`
+                : `Question #${i + 1}: every matching row needs both a left prompt and right match.`,
+              'error',
+            );
             return;
           }
           if (seenLeft.has(left.toLowerCase())) {
-            onNotify(`Question #${i + 1}: duplicate left prompt "${left}".`, 'error');
+            onNotify(
+              lang === 'ar'
+                ? `السؤال #${i + 1}: تكرار في العنصر "${left}".`
+                : `Question #${i + 1}: duplicate left prompt "${left}".`,
+              'error',
+            );
             return;
           }
           seenLeft.add(left.toLowerCase());
           cleanedPairs.push({ left, right });
         }
         if (cleanedPairs.length < 2) {
-          onNotify(`Question #${i + 1} (Match) requires at least 2 complete pairs.`, 'error');
+          onNotify(
+            lang === 'ar'
+              ? `السؤال #${i + 1} (توصيل) يتطلب زوجين مكتملين على الأقل.`
+              : `Question #${i + 1} (Match) requires at least 2 complete pairs.`,
+            'error',
+          );
           return;
         }
         formattedQuestions.push({
@@ -1218,11 +1266,21 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         const cleanOpts = Array.from(new Set(dq.mcq_options.map((o) => o.trim()).filter(Boolean)));
         const chosen = (dq.mcq_options[dq.correct_idx] || '').trim();
         if (cleanOpts.length < 2) {
-          onNotify(`Question #${i + 1} (MCQ) needs at least 2 distinct options.`, 'error');
+          onNotify(
+            lang === 'ar'
+              ? `السؤال #${i + 1} (اختيار من متعدد) يحتاج خيارين مختلفين على الأقل.`
+              : `Question #${i + 1} (MCQ) needs at least 2 distinct options.`,
+            'error',
+          );
           return;
         }
         if (!chosen || !cleanOpts.some((o) => o.toLowerCase() === chosen.toLowerCase())) {
-          onNotify(`Question #${i + 1}: mark a non-empty option as the correct answer.`, 'error');
+          onNotify(
+            lang === 'ar'
+              ? `السؤال #${i + 1}: حدد خياراً غير فارغ كإجابة صحيحة.`
+              : `Question #${i + 1}: mark a non-empty option as the correct answer.`,
+            'error',
+          );
           return;
         }
         formattedQuestions.push({
@@ -1241,8 +1299,8 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         if (!dq.correct_answer.trim()) {
           onNotify(
             dq.answer_mode === 'explanation'
-              ? `Question #${i + 1}: enter a model explanation meaning.`
-              : `Question #${i + 1}: enter the accepted answer.`,
+              ? lang === 'ar' ? `السؤال #${i + 1}: أدخل نموذج الشرح المطلوب.` : `Question #${i + 1}: enter a model explanation meaning.`
+              : lang === 'ar' ? `السؤال #${i + 1}: أدخل الإجابة المقبولة.` : `Question #${i + 1}: enter the accepted answer.`,
             'error',
           );
           return;
@@ -1265,22 +1323,22 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
     if (qHasTimer) {
       const parsedMin = Number(qTimeLimit);
       if (!Number.isFinite(parsedMin) || parsedMin < 1 || parsedMin > 180) {
-        onNotify('Enter a quiz timer between 1 and 180 minutes.', 'error');
+        onNotify(lang === 'ar' ? 'أدخل مدة الاختبار بين 1 و 180 دقيقة.' : 'Enter a quiz timer between 1 and 180 minutes.', 'error');
         return;
       }
       resolvedTimeLimit = Math.round(parsedMin);
     }
 
     if (qAssignmentScope === 'class' && !qClassId) {
-      onNotify('Select a target class for this quiz.', 'error');
+      onNotify(lang === 'ar' ? 'اختر الفصل المستهدف لهذا الاختبار.' : 'Select a target class for this quiz.', 'error');
       return;
     }
     if (qAssignmentScope === 'year_group' && !qYearGroup) {
-      onNotify('Select a target year group for this quiz.', 'error');
+      onNotify(lang === 'ar' ? 'اختر الصف الدراسي المستهدف لهذا الاختبار.' : 'Select a target year group for this quiz.', 'error');
       return;
     }
     if (qAssignmentScope === 'selected' && qStudentIds.length === 0) {
-      onNotify('Select at least 1 student for this quiz.', 'error');
+      onNotify(lang === 'ar' ? 'اختر طالباً واحداً على الأقل لهذا الاختبار.' : 'Select at least 1 student for this quiz.', 'error');
       return;
     }
 
@@ -1306,7 +1364,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
           method: 'PUT',
           body: JSON.stringify(payload),
         });
-        onNotify('Quiz updated and synced!', 'success');
+        onNotify(lang === 'ar' ? 'تم تحديث الاختبار ومزامنته!' : 'Quiz updated and synced!', 'success');
       } else {
         const res = await apiRequest<{ quiz: Quiz }>('/api/quizzes', {
           method: 'POST',
@@ -1314,13 +1372,15 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         });
         setSelectedQuizId(res.quiz.id);
         onNotify(
-          qPublished ? 'Quiz created and published to students!' : 'Quiz saved as draft.',
+          qPublished
+            ? lang === 'ar' ? 'تم إنشاء الاختبار ونشره للطلاب!' : 'Quiz created and published to students!'
+            : lang === 'ar' ? 'تم حفظ الاختبار كمسودة.' : 'Quiz saved as draft.',
           'success',
         );
       }
       await loadQuizzes();
     } catch (err: any) {
-      onNotify(err.message || 'Could not save quiz.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'تعذر حفظ الاختبار.' : 'Could not save quiz.'), 'error');
     } finally {
       setSavingQuiz(false);
     }
@@ -1329,11 +1389,11 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   const handleDeleteQuiz = async (quizId: string) => {
     try {
       await apiRequest(`/api/quizzes/${quizId}`, { method: 'DELETE' });
-      onNotify('Quiz deleted.', 'info');
+      onNotify(lang === 'ar' ? 'تم حذف الاختبار.' : 'Quiz deleted.', 'info');
       loadQuizIntoEditor(null);
       await loadQuizzes();
     } catch (err: any) {
-      onNotify(err.message || 'Could not delete quiz.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'تعذر حذف الاختبار.' : 'Could not delete quiz.'), 'error');
     }
   };
 
@@ -1355,10 +1415,13 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         method: 'PATCH',
         body: JSON.stringify({ answers: updates }),
       });
-      onNotify('Student quiz grade updated and synced to gradebook!', 'success');
+      onNotify(
+        lang === 'ar' ? 'تم تحديث درجة الطالب ومزامنتها مع دفتر الدرجات!' : 'Student quiz grade updated and synced to gradebook!',
+        'success',
+      );
       await loadQuizzes();
     } catch (err: any) {
-      onNotify(err.message || 'Could not update grade.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'تعذر تحديث الدرجة.' : 'Could not update grade.'), 'error');
     } finally {
       setSavingOverrideSubId(null);
     }
@@ -1370,11 +1433,16 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
       await apiRequest(`/api/quizzes/${selectedQuiz.id}/submissions/${sub.id}`, {
         method: 'DELETE',
       });
-      onNotify(`${sub.student_name || 'Student'} can now retake this quiz.`, 'info');
+      onNotify(
+        lang === 'ar'
+          ? `يمكن لـ ${sub.student_name || 'الطالب'} إعادة الاختبار الآن.`
+          : `${sub.student_name || 'Student'} can now retake this quiz.`,
+        'info',
+      );
       setExpandedSubId(null);
       await loadQuizzes();
     } catch (err: any) {
-      onNotify(err.message || 'Could not reset submission.', 'error');
+      onNotify(err.message || (lang === 'ar' ? 'تعذر إعادة ضبط التسليم.' : 'Could not reset submission.'), 'error');
     }
   };
 
@@ -1387,20 +1455,24 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Quiz Maker &amp; Online Assessments</h2>
-          <p className="mt-0.5 text-sm text-slate-600">
-            Create quizzes with Multiple Choice (MCQ), Short Answer, and AI Explanation questions. Student scores sync automatically to Marks &amp; Reports.
+        <div className="min-w-0 flex-1">
+          <h2 className="text-2xl font-bold text-slate-900 break-words">
+            {lang === 'ar' ? 'صانع الاختبارات والتقييمات الإلكترونية' : 'Quiz Maker & Online Assessments'}
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-600 break-words">
+            {lang === 'ar'
+              ? 'أنشئ اختبارات بأسئلة اختيار من متعدد أو إجابة قصيرة أو توصيل أو شرح بالذكاء الاصطناعي. تتم مزامنة درجات الطلاب تلقائياً مع الدرجات والتقارير.'
+              : 'Create quizzes with Multiple Choice (MCQ), Short Answer, and AI Explanation questions. Student scores sync automatically to Marks & Reports.'}
           </p>
         </div>
         {canAddQuiz && (
           <button
             type="button"
             onClick={() => loadQuizIntoEditor(null)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer shrink-0"
           >
             <Plus className="h-4 w-4" />
-            New Interactive Quiz
+            {lang === 'ar' ? 'اختبار تفاعلي جديد' : 'New Interactive Quiz'}
           </button>
         )}
       </div>
@@ -1409,10 +1481,14 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         {/* Left: Quiz List */}
         <div className="space-y-3 min-w-0 lg:col-span-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
-            <h3 className="text-sm font-bold text-slate-900">Quizzes ({quizzes.length})</h3>
+            <h3 className="text-sm font-bold text-slate-900">
+              {lang === 'ar' ? `الاختبارات (${quizzes.length})` : `Quizzes (${quizzes.length})`}
+            </h3>
             {quizzes.length === 0 ? (
               <p className="text-xs text-slate-500">
-                No quizzes created yet. Build your first MCQ or mixed quiz on the right.
+                {lang === 'ar'
+                  ? 'لا توجد اختبارات منشأة بعد. أنشئ أول اختبار اختيار من متعدد أو متنوع من اليسار.'
+                  : 'No quizzes created yet. Build your first MCQ or mixed quiz on the right.'}
               </p>
             ) : (
               <div className="space-y-2 max-h-[70vh] overflow-y-auto">
@@ -1428,14 +1504,14 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         loadQuizIntoEditor(qz);
                         setTeacherSubTab('builder');
                       }}
-                      className={`w-full rounded-xl border p-3 text-left transition cursor-pointer ${
+                      className={`w-full rounded-xl border p-3 text-start transition cursor-pointer ${
                         isSel
                           ? 'border-teal-600 bg-teal-50/70'
                           : 'border-slate-200 bg-white hover:border-teal-300'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <p className="text-sm font-bold text-slate-900">{qz.title}</p>
+                        <p dir="auto" className="text-sm font-bold text-slate-900 break-words min-w-0">{qz.title}</p>
                         <span
                           className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
                             qCount === 0
@@ -1445,19 +1521,27 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                 : 'bg-amber-100 text-amber-800'
                           }`}
                         >
-                          {qCount === 0 ? 'Gradebook' : qz.published ? 'Published' : 'Draft'}
+                          {qCount === 0
+                            ? lang === 'ar' ? 'دفتر الدرجات' : 'Gradebook'
+                            : qz.published
+                              ? lang === 'ar' ? 'منشور' : 'Published'
+                              : lang === 'ar' ? 'مسودة' : 'Draft'}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                        {qCount > 0 ? `${qCount} Qs · ` : ''}
-                        {qz.max_mark} pts · {qz.quiz_date}
-                        {qCount > 0 ? (qz.time_limit_min ? ` · ⏱ ${qz.time_limit_min}m` : ' · Untimed') : ''}
-                        {subCount > 0 ? ` · ${subCount} submitted` : ''}
-                        {` · ${qz.seen_by?.length || 0} seen`}
+                        {qCount > 0 ? (lang === 'ar' ? `${qCount} سؤال · ` : `${qCount} Qs · `) : ''}
+                        {qz.max_mark} {lang === 'ar' ? 'نقطة' : 'pts'} · {qz.quiz_date}
+                        {qCount > 0
+                          ? qz.time_limit_min
+                            ? lang === 'ar' ? ` · ⏱ ${qz.time_limit_min} د` : ` · ⏱ ${qz.time_limit_min}m`
+                            : lang === 'ar' ? ' · بدون وقت' : ' · Untimed'
+                          : ''}
+                        {subCount > 0 ? (lang === 'ar' ? ` · ${subCount} تسليم` : ` · ${subCount} submitted`) : ''}
+                        {lang === 'ar' ? ` · ${qz.seen_by?.length || 0} مشاهدة` : ` · ${qz.seen_by?.length || 0} seen`}
                       </p>
                       {qz.target_label && (
                         <p className="mt-1 text-[11px] font-semibold text-teal-800">
-                          Assigned: {qz.target_label}
+                          {lang === 'ar' ? 'المُكلّف:' : 'Assigned:'} {qz.target_label}
                         </p>
                       )}
                     </button>
@@ -1472,7 +1556,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
         <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0 lg:col-span-8 space-y-5">
           {selectedQuiz && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setTeacherSubTab('builder')}
@@ -1482,7 +1566,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  Edit Quiz Questions
+                  {lang === 'ar' ? 'تعديل أسئلة الاختبار' : 'Edit Quiz Questions'}
                 </button>
                 <button
                   type="button"
@@ -1493,7 +1577,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  Student Submissions ({selectedQuizSubmissions.length})
+                  {lang === 'ar'
+                    ? `تسليمات الطلاب (${selectedQuizSubmissions.length})`
+                    : `Student Submissions (${selectedQuizSubmissions.length})`}
                 </button>
                 <button
                   type="button"
@@ -1505,27 +1591,31 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   }`}
                 >
                   <Eye className="h-3.5 w-3.5" />
-                  Seen By ({selectedQuiz.seen_by?.length || 0})
+                  {lang === 'ar'
+                    ? `المشاهدون (${selectedQuiz.seen_by?.length || 0})`
+                    : `Seen By (${selectedQuiz.seen_by?.length || 0})`}
                 </button>
               </div>
               {!readOnly && canEditQuiz && (
                 <div>
                   {confirmDeleteQuizId === selectedQuiz.id ? (
                     <div className="flex items-center gap-2 text-xs">
-                      <span className="font-semibold text-rose-700">Delete this quiz?</span>
+                      <span className="font-semibold text-rose-700">
+                        {lang === 'ar' ? 'حذف هذا الاختبار؟' : 'Delete this quiz?'}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteQuizId(null)}
                         className="rounded border border-slate-200 px-2 py-1 text-slate-600 cursor-pointer"
                       >
-                        Cancel
+                        {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteQuiz(selectedQuiz.id)}
                         className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white cursor-pointer"
                       >
-                        Confirm Delete
+                        {lang === 'ar' ? 'تأكيد الحذف' : 'Confirm Delete'}
                       </button>
                     </div>
                   ) : (
@@ -1535,7 +1625,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      Delete Quiz
+                      {lang === 'ar' ? 'حذف الاختبار' : 'Delete Quiz'}
                     </button>
                   )}
                 </div>
@@ -1547,7 +1637,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
             <div className="space-y-4">
               {selectedQuizSubmissions.length === 0 ? (
                 <p className="py-10 text-center text-sm text-slate-500">
-                  No students have submitted this quiz online yet.
+                  {lang === 'ar'
+                    ? 'لم يقم أي طالب بتسليم هذا الاختبار إلكترونياً بعد.'
+                    : 'No students have submitted this quiz online yet.'}
                 </p>
               ) : (
                 selectedQuizSubmissions.map((sub) => {
@@ -1556,30 +1648,40 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   const integ = sub.integrity_summary;
                   const flagCount = integ?.total_flags || 0;
                   return (
-                    <div key={sub.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+                    <div key={sub.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3 min-w-0">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
+                        <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-sm font-bold text-slate-900">{sub.student_name || 'Student'}</p>
+                            <p className="text-sm font-bold text-slate-900">
+                              {sub.student_name || (lang === 'ar' ? 'طالب' : 'Student')}
+                            </p>
                             {integ?.auto_locked ? (
                               <span className="inline-flex items-center gap-1 rounded-md bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-800">
-                                <ShieldAlert className="h-3 w-3" /> Auto-Locked ({integ.tab_switches} tab switches)
+                                <ShieldAlert className="h-3 w-3" />{' '}
+                                {lang === 'ar'
+                                  ? `إغلاق تلقائي (${integ.tab_switches} تبديل تبويب)`
+                                  : `Auto-Locked (${integ.tab_switches} tab switches)`}
                               </span>
                             ) : flagCount > 0 ? (
                               <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
-                                <ShieldAlert className="h-3 w-3" /> {flagCount} Integrity Flag{flagCount === 1 ? '' : 's'}
+                                <ShieldAlert className="h-3 w-3" />{' '}
+                                {lang === 'ar'
+                                  ? `${flagCount} تنبيه نزاهة`
+                                  : `${flagCount} Integrity Flag${flagCount === 1 ? '' : 's'}`}
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                                <ShieldCheck className="h-3 w-3" /> Verified Clean
+                                <ShieldCheck className="h-3 w-3" /> {lang === 'ar' ? 'موثق ونظيف' : 'Verified Clean'}
                               </span>
                             )}
                           </div>
                           <p className="text-xs text-slate-500">
-                            Submitted {new Date(sub.submitted_at).toLocaleString()}
+                            {lang === 'ar' ? 'تم التسليم' : 'Submitted'} {new Date(sub.submitted_at).toLocaleString()}
                             {integ && flagCount > 0 && (
-                              <span className="ml-2 text-amber-800 font-medium">
-                                ({integ.tab_switches} tab switch · {integ.copy_attempts} copy · {integ.paste_attempts} paste · {integ.shortcut_attempts + integ.right_clicks} shortcut/menu)
+                              <span className="ms-2 text-amber-800 font-medium">
+                                {lang === 'ar'
+                                  ? `(${integ.tab_switches} تبديل تبويب · ${integ.copy_attempts} نسخ · ${integ.paste_attempts} لصق · ${integ.shortcut_attempts + integ.right_clicks} اختصار/قائمة)`
+                                  : `(${integ.tab_switches} tab switch · ${integ.copy_attempts} copy · ${integ.paste_attempts} paste · ${integ.shortcut_attempts + integ.right_clicks} shortcut/menu)`}
                               </span>
                             )}
                           </p>
@@ -1593,7 +1695,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                             onClick={() => setExpandedSubId(isExp ? null : sub.id)}
                             className="rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                           >
-                            {isExp ? 'Hide Details' : 'Review & Grade'}
+                            {isExp
+                              ? lang === 'ar' ? 'إخفاء التفاصيل' : 'Hide Details'
+                              : lang === 'ar' ? 'مراجعة وتصحيح' : 'Review & Grade'}
                           </button>
                         </div>
                       </div>
@@ -1604,7 +1708,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                             <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs space-y-1">
                               <p className="font-bold text-amber-950 flex items-center gap-1.5">
                                 <ShieldAlert className="h-3.5 w-3.5 text-amber-700" />
-                                Recorded Integrity Activity ({integ.events.length})
+                                {lang === 'ar'
+                                  ? `سجل نشاط النزاهة المسجل (${integ.events.length})`
+                                  : `Recorded Integrity Activity (${integ.events.length})`}
                               </p>
                               <div className="max-h-28 overflow-y-auto space-y-0.5 text-[11px] text-amber-900">
                                 {integ.events.map((ev, eIdx) => (
@@ -1623,13 +1729,13 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                 ? overridePoints[sub.id][qq.id]
                                 : String(ans?.points_awarded ?? 0);
                             return (
-                              <div key={qq.id} className="rounded-lg border border-slate-200 bg-white p-3 text-xs space-y-1.5">
+                              <div key={qq.id} className="rounded-lg border border-slate-200 bg-white p-3 text-xs space-y-1.5 min-w-0">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <span className="font-bold text-slate-800">
-                                    Q{idx + 1}: {qq.prompt}
+                                  <span dir="auto" className="font-bold text-slate-800 break-words">
+                                    {lang === 'ar' ? `س${idx + 1}:` : `Q${idx + 1}:`} {qq.prompt}
                                   </span>
                                   <div className="flex items-center gap-1.5">
-                                    <span className="text-slate-500">Points:</span>
+                                    <span className="text-slate-500">{lang === 'ar' ? 'النقاط:' : 'Points:'}</span>
                                     <input
                                       type="number"
                                       min={0}
@@ -1651,18 +1757,18 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                     <span className="text-slate-500">/ {qq.points}</span>
                                   </div>
                                 </div>
-                                <p>
-                                  <strong>Student Answer:</strong>{' '}
+                                <p dir="auto" className="break-words">
+                                  <strong>{lang === 'ar' ? 'إجابة الطالب:' : 'Student Answer:'}</strong>{' '}
                                   <span className={ans?.is_correct ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold'}>
-                                    {ans?.answer || 'No answer'}
+                                    {ans?.answer || (lang === 'ar' ? 'لا توجد إجابة' : 'No answer')}
                                   </span>
                                 </p>
-                                <p>
-                                  <strong>Correct / Model Answer:</strong> {qq.correct_answer}
+                                <p dir="auto" className="break-words">
+                                  <strong>{lang === 'ar' ? 'الإجابة الصحيحة / النموذجية:' : 'Correct / Model Answer:'}</strong> {qq.correct_answer}
                                 </p>
                                 {ans?.ai_feedback && (
-                                  <p className="text-teal-800">
-                                    <strong>AI Feedback:</strong> {ans.ai_feedback}
+                                  <p dir="auto" className="text-teal-800 break-words">
+                                    <strong>{lang === 'ar' ? 'ملاحظات الذكاء الاصطناعي:' : 'AI Feedback:'}</strong> {ans.ai_feedback}
                                   </p>
                                 )}
                               </div>
@@ -1677,7 +1783,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                 className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
                               >
                                 <RotateCcw className="h-3.5 w-3.5" />
-                                Reset Attempt (Allow Retake)
+                                {lang === 'ar' ? 'إعادة ضبط المحاولة (السماح بالإعادة)' : 'Reset Attempt (Allow Retake)'}
                               </button>
                               <button
                                 type="button"
@@ -1686,7 +1792,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                 className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
                               >
                                 <Save className="h-3.5 w-3.5" />
-                                {savingOverrideSubId === sub.id ? 'Saving…' : 'Save Grade Adjustments'}
+                                {savingOverrideSubId === sub.id
+                                  ? lang === 'ar' ? 'جاري الحفظ…' : 'Saving…'
+                                  : lang === 'ar' ? 'حفظ تعديلات الدرجات' : 'Save Grade Adjustments'}
                               </button>
                             </div>
                           )}
@@ -1699,22 +1807,26 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
             </div>
           ) : selectedQuiz && teacherSubTab === 'views' ? (
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
                   <h4 className="text-sm font-bold text-slate-900">
-                    Students &amp; Parents Who Viewed This Quiz
+                    {lang === 'ar' ? 'الطلاب وأولياء الأمور الذين شاهدوا هذا الاختبار' : 'Students & Parents Who Viewed This Quiz'}
                   </h4>
-                  <p className="text-xs text-slate-500">
-                    Recorded automatically when a student opens, reviews, or submits this quiz, or when a parent views it in Child Progress.
+                  <p className="text-xs text-slate-500 break-words">
+                    {lang === 'ar'
+                      ? 'يُسجّل تلقائياً عند فتح الطالب للاختبار أو مراجعته أو تسليمه، أو عند عرضه بواسطة ولي الأمر.'
+                      : 'Recorded automatically when a student opens, reviews, or submits this quiz, or when a parent views it in Child Progress.'}
                   </p>
                 </div>
-                <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 tabular-nums">
-                  {selectedQuiz.seen_by?.length || 0} total
+                <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 tabular-nums shrink-0">
+                  {lang === 'ar' ? `${selectedQuiz.seen_by?.length || 0} إجمالي` : `${selectedQuiz.seen_by?.length || 0} total`}
                 </span>
               </div>
               {!selectedQuiz.seen_by || selectedQuiz.seen_by.length === 0 ? (
                 <p className="py-10 text-center text-sm text-slate-500">
-                  No student or parent views recorded for this quiz yet.
+                  {lang === 'ar'
+                    ? 'لم تُسجل مشاهدات للطلاب أو أولياء الأمور لهذا الاختبار بعد.'
+                    : 'No student or parent views recorded for this quiz yet.'}
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -1732,20 +1844,22 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                               : 'bg-emerald-100 text-emerald-800'
                           }`}
                         >
-                          {v.viewer_role}
+                          {v.viewer_role === 'parent'
+                            ? lang === 'ar' ? 'ولي أمر' : 'parent'
+                            : lang === 'ar' ? 'طالب' : v.viewer_role}
                         </span>
                         {v.view_count > 1 && (
                           <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 tabular-nums">
-                            {v.view_count}× opened
+                            {lang === 'ar' ? `فُتح ${v.view_count}×` : `${v.view_count}× opened`}
                           </span>
                         )}
                       </div>
                       <div className="flex items-center gap-3 text-[11px] text-slate-500 tabular-nums">
                         <span>
-                          First: {new Date(v.first_seen_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                          {lang === 'ar' ? 'الأولى:' : 'First:'} {new Date(v.first_seen_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                         </span>
                         <span>
-                          Last: {new Date(v.last_seen_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                          {lang === 'ar' ? 'الأخيرة:' : 'Last:'} {new Date(v.last_seen_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                         </span>
                       </div>
                     </div>
@@ -1756,18 +1870,23 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
           ) : (
             <form onSubmit={handleSaveQuiz} className="space-y-5">
               {selectedQuiz && readOnly && addOnly && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
-                  Existing quiz questions and settings are locked in Add-Only mode. Click &ldquo;New Interactive Quiz&rdquo; above to create a new quiz.
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 break-words">
+                  {lang === 'ar'
+                    ? 'أسئلة وإعدادات الاختبار الحالي مقفلة في وضع الإضافة فقط. اضغط «اختبار تفاعلي جديد» أعلاه لإنشاء اختبار جديد.'
+                    : 'Existing quiz questions and settings are locked in Add-Only mode. Click “New Interactive Quiz” above to create a new quiz.'}
                 </div>
               )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Quiz Title</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'عنوان الاختبار' : 'Quiz Title'}
+                  </label>
                   <input
                     type="text"
+                    dir="auto"
                     required
                     disabled={!canEditQuiz}
-                    placeholder="e.g. Unit 3 English Listening & Grammar Quiz"
+                    placeholder={lang === 'ar' ? 'مثال: اختبار الوحدة 3 في القواعد والاستماع' : 'e.g. Unit 3 English Listening & Grammar Quiz'}
                     value={qTitle}
                     onChange={(e) => setQTitle(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
@@ -1775,19 +1894,22 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Instructions for Students (Optional)
+                    {lang === 'ar' ? 'تعليمات للطلاب (اختياري)' : 'Instructions for Students (Optional)'}
                   </label>
                   <input
                     type="text"
+                    dir="auto"
                     disabled={!canEditQuiz}
-                    placeholder="e.g. Listen carefully to audio tracks and choose the best answer."
+                    placeholder={lang === 'ar' ? 'مثال: استمع جيداً للمقاطع الصوتية واختر الإجابة الصحيحة.' : 'e.g. Listen carefully to audio tracks and choose the best answer.'}
                     value={qDesc}
                     onChange={(e) => setQDesc(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Quiz Date</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'تاريخ الاختبار' : 'Quiz Date'}
+                  </label>
                   <input
                     type="date"
                     required
@@ -1798,7 +1920,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Quiz Timer</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'مؤقت الاختبار' : 'Quiz Timer'}
+                  </label>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -1810,7 +1934,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      No Time Limit
+                      {lang === 'ar' ? 'بدون حد زمني' : 'No Time Limit'}
                     </button>
                     <button
                       type="button"
@@ -1826,7 +1950,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       }`}
                     >
                       <Clock className="h-3.5 w-3.5" />
-                      Timed Quiz
+                      {lang === 'ar' ? 'اختبار مؤقت' : 'Timed Quiz'}
                     </button>
                   </div>
                 </div>
@@ -1834,10 +1958,10 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   <div className="sm:col-span-2 rounded-xl border border-amber-200 bg-amber-50/50 p-3 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-amber-950">
-                        Set Countdown Duration (minutes)
+                        {lang === 'ar' ? 'تحديد مدة العد التنازلي (بالدقائق)' : 'Set Countdown Duration (minutes)'}
                       </span>
                       <span className="text-[11px] text-amber-800">
-                        Auto-submits when the countdown reaches 00:00
+                        {lang === 'ar' ? 'يتم التسليم تلقائياً عند وصول العداد إلى 00:00' : 'Auto-submits when the countdown reaches 00:00'}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -1855,12 +1979,14 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                 : 'border-amber-200 bg-white text-amber-900 hover:bg-amber-100'
                             }`}
                           >
-                            {preset} min
+                            {lang === 'ar' ? `${preset} د` : `${preset} min`}
                           </button>
                         );
                       })}
-                      <div className="flex items-center gap-1.5 ml-auto">
-                        <span className="text-xs font-medium text-slate-700">Custom:</span>
+                      <div className="flex items-center gap-1.5 ms-auto">
+                        <span className="text-xs font-medium text-slate-700">
+                          {lang === 'ar' ? 'مخصص:' : 'Custom:'}
+                        </span>
                         <input
                           type="number"
                           min={1}
@@ -1870,7 +1996,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           onChange={(e) => setQTimeLimit(e.target.value)}
                           className="w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-center font-mono-num text-xs disabled:bg-slate-50"
                         />
-                        <span className="text-xs text-slate-600">min</span>
+                        <span className="text-xs text-slate-600">{lang === 'ar' ? 'دقيقة' : 'min'}</span>
                       </div>
                     </div>
                   </div>
@@ -1878,19 +2004,21 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                 <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="block text-xs font-semibold text-slate-800">
-                      Assign Quiz To
+                      {lang === 'ar' ? 'توجيه الاختبار إلى' : 'Assign Quiz To'}
                     </label>
                     <span className="text-[11px] font-medium text-slate-500">
-                      Choose All Students, Class, Year Group, or individual Students
+                      {lang === 'ar'
+                        ? 'اختر كل الطلاب أو فصل معين أو مرحلة دراسية أو طلاب محددين'
+                        : 'Choose All Students, Class, Year Group, or individual Students'}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                     {(
                       [
-                        { id: 'all', label: 'All Students' },
-                        { id: 'class', label: 'Specific Class' },
-                        { id: 'year_group', label: 'Year Group' },
-                        { id: 'selected', label: 'Selected Students' },
+                        { id: 'all', label: lang === 'ar' ? 'كل الطلاب' : 'All Students' },
+                        { id: 'class', label: lang === 'ar' ? 'فصل محدد' : 'Specific Class' },
+                        { id: 'year_group', label: lang === 'ar' ? 'مرحلة دراسية' : 'Year Group' },
+                        { id: 'selected', label: lang === 'ar' ? 'طلاب محددون' : 'Selected Students' },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -1917,7 +2045,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         onChange={(e) => setQClassId(e.target.value)}
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-50"
                       >
-                        <option value="">Select Class…</option>
+                        <option value="">{lang === 'ar' ? 'اختر الفصل…' : 'Select Class…'}</option>
                         {classes.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name}
@@ -1936,7 +2064,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         onChange={(e) => setQYearGroup(e.target.value)}
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-50"
                       >
-                        <option value="">Select Year Group…</option>
+                        <option value="">{lang === 'ar' ? 'اختر المرحلة الدراسية…' : 'Select Year Group…'}</option>
                         {availableYearGroups.map((yg) => (
                           <option key={yg} value={yg}>
                             {yg}
@@ -1952,14 +2080,14 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         <input
                           type="search"
                           disabled={!canEditQuiz}
-                          placeholder="Search student by name, class, or year…"
+                          placeholder={lang === 'ar' ? 'ابحث عن طالب بالاسم أو الفصل أو المرحلة…' : 'Search student by name, class, or year…'}
                           value={studentPickerSearch}
                           onChange={(e) => setStudentPickerSearch(e.target.value)}
                           className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                         />
                         <div className="flex items-center gap-2 text-xs">
                           <span className="font-semibold text-teal-800">
-                            {qStudentIds.length} selected
+                            {lang === 'ar' ? `${qStudentIds.length} محدد` : `${qStudentIds.length} selected`}
                           </span>
                           {canEditQuiz && schoolStudents.length > 0 && (
                             <>
@@ -1968,14 +2096,14 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                 onClick={() => setQStudentIds(schoolStudents.map((s) => s.id))}
                                 className="rounded border border-slate-200 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                               >
-                                Select All
+                                {lang === 'ar' ? 'تحديد الكل' : 'Select All'}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setQStudentIds([])}
                                 className="rounded border border-slate-200 px-2 py-1 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                               >
-                                Clear
+                                {lang === 'ar' ? 'مسح' : 'Clear'}
                               </button>
                             </>
                           )}
@@ -2031,7 +2159,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           })}
                         {schoolStudents.length === 0 && (
                           <p className="col-span-2 py-3 text-center text-xs text-slate-500">
-                            No students registered in this school yet.
+                            {lang === 'ar' ? 'لا يوجد طلاب مسجلون في هذه المدرسة بعد.' : 'No students registered in this school yet.'}
                           </p>
                         )}
                       </div>
@@ -2039,14 +2167,16 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                   )}
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Subject &amp; Topic</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    {lang === 'ar' ? 'المادة والموضوع' : 'Subject & Topic'}
+                  </label>
                   <select
                     disabled={!canEditQuiz}
                     value={qTopicId}
                     onChange={(e) => setQTopicId(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
                   >
-                    <option value="">General / All Topics</option>
+                    <option value="">{lang === 'ar' ? 'عام / كل المواضيع' : 'General / All Topics'}</option>
                     {editableTopics.map((t) => {
                       const sub = subjects.find((s) => s.id === t.subject_id);
                       return (
@@ -2069,10 +2199,14 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       onChange={(e) => setQPublished(e.target.checked)}
                       className="h-4 w-4 accent-teal-600"
                     />
-                    <span>Published (visible for students to take online)</span>
+                    <span>
+                      {lang === 'ar' ? 'منشور (متاح للطلاب لأدائه إلكترونياً)' : 'Published (visible for students to take online)'}
+                    </span>
                   </label>
                   <span className="font-mono-num font-bold text-teal-800">
-                    {draftQuestions.length} Question{draftQuestions.length === 1 ? '' : 's'} · Total {totalDraftPoints} pts
+                    {lang === 'ar'
+                      ? `${draftQuestions.length} سؤال · الإجمالي ${totalDraftPoints} نقطة`
+                      : `${draftQuestions.length} Question${draftQuestions.length === 1 ? '' : 's'} · Total ${totalDraftPoints} pts`}
                   </span>
                 </div>
 
@@ -2085,23 +2219,29 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       onChange={(e) => setQAntiCheat(e.target.checked)}
                       className="h-4 w-4 accent-teal-600"
                     />
-                    <ShieldCheck className="h-4 w-4 text-teal-700" />
-                    <span>Anti-AI Exam Lock (blocks copy, paste, right-click, print &amp; hides questions on tab switch)</span>
+                    <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0" />
+                    <span className="break-words">
+                      {lang === 'ar'
+                        ? 'قفل الاختبار ضد الغش (يمنع النسخ واللصق والنقر الأيمن والطباعة ويخفي الأسئلة عند تبديل التبويب)'
+                        : 'Anti-AI Exam Lock (blocks copy, paste, right-click, print & hides questions on tab switch)'}
+                    </span>
                   </label>
 
                   {qAntiCheat && (
                     <div className="flex items-center gap-2">
-                      <span className="font-semibold text-slate-700">Tab-Switch Action:</span>
+                      <span className="font-semibold text-slate-700">
+                        {lang === 'ar' ? 'إجراء تبديل التبويب:' : 'Tab-Switch Action:'}
+                      </span>
                       <select
                         disabled={!canEditQuiz}
                         value={qMaxTabSwitches}
                         onChange={(e) => setQMaxTabSwitches(e.target.value)}
                         className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
                       >
-                        <option value="">Log &amp; Flag Teacher Only</option>
-                        <option value="2">Auto-Submit after 2 switches</option>
-                        <option value="3">Auto-Submit after 3 switches</option>
-                        <option value="5">Auto-Submit after 5 switches</option>
+                        <option value="">{lang === 'ar' ? 'تسجيل وإشعار المعلم فقط' : 'Log & Flag Teacher Only'}</option>
+                        <option value="2">{lang === 'ar' ? 'تسليم تلقائي بعد تبديلين' : 'Auto-Submit after 2 switches'}</option>
+                        <option value="3">{lang === 'ar' ? 'تسليم تلقائي بعد 3 تبديلات' : 'Auto-Submit after 3 switches'}</option>
+                        <option value="5">{lang === 'ar' ? 'تسليم تلقائي بعد 5 تبديلات' : 'Auto-Submit after 5 switches'}</option>
                       </select>
                     </div>
                   )}
@@ -2118,7 +2258,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-flex h-6 items-center rounded-md bg-slate-900 px-2 text-xs font-bold text-white">
-                          Q{idx + 1}
+                          {lang === 'ar' ? `س${idx + 1}` : `Q${idx + 1}`}
                         </span>
                         <select
                           disabled={!canEditQuiz}
@@ -2133,13 +2273,13 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           }}
                           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800"
                         >
-                          <option value="mcq">Multiple Choice (MCQ)</option>
-                          <option value="short">Short Answer / Number</option>
-                          <option value="match">Match Pairs</option>
-                          <option value="explanation">Explanation (AI Meaning Check)</option>
+                          <option value="mcq">{lang === 'ar' ? 'اختيار من متعدد (MCQ)' : 'Multiple Choice (MCQ)'}</option>
+                          <option value="short">{lang === 'ar' ? 'إجابة قصيرة / رقم' : 'Short Answer / Number'}</option>
+                          <option value="match">{lang === 'ar' ? 'توصيل الأزواج' : 'Match Pairs'}</option>
+                          <option value="explanation">{lang === 'ar' ? 'شرح (تقييم الذكاء الاصطناعي للمعنى)' : 'Explanation (AI Meaning Check)'}</option>
                         </select>
                         <label className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700">
-                          <span>Pts:</span>
+                          <span>{lang === 'ar' ? 'النقاط:' : 'Pts:'}</span>
                           <input
                             type="number"
                             min={0.5}
@@ -2171,7 +2311,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                               })
                             }
                             className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
-                            title="Move up"
+                            title={lang === 'ar' ? 'نقل لأعلى' : 'Move up'}
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                           </button>
@@ -2186,7 +2326,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                               })
                             }
                             className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
-                            title="Move down"
+                            title={lang === 'ar' ? 'نقل لأسفل' : 'Move down'}
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
                           </button>
@@ -2198,7 +2338,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                               }
                               className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                             >
-                              Remove
+                              {lang === 'ar' ? 'حذف' : 'Remove'}
                             </button>
                           )}
                         </div>
@@ -2207,9 +2347,10 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
 
                     <textarea
                       rows={2}
+                      dir="auto"
                       required
                       disabled={!canEditQuiz}
-                      placeholder={`Write question #${idx + 1} prompt…`}
+                      placeholder={lang === 'ar' ? `اكتب نص السؤال #${idx + 1}…` : `Write question #${idx + 1} prompt…`}
                       value={dq.prompt}
                       onChange={(e) =>
                         setDraftQuestions((prev) =>
@@ -2235,7 +2376,13 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       {canEditQuiz && (
                         <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
                           <ImageIcon className="h-3.5 w-3.5 text-blue-600" />
-                          <span>{uploadingKey === `${idx}-image` ? 'Uploading…' : dq.image_url ? 'Change Image' : 'Add Image'}</span>
+                          <span>
+                            {uploadingKey === `${idx}-image`
+                              ? lang === 'ar' ? 'جاري الرفع…' : 'Uploading…'
+                              : dq.image_url
+                                ? lang === 'ar' ? 'تغيير الصورة' : 'Change Image'
+                                : lang === 'ar' ? 'إضافة صورة' : 'Add Image'}
+                          </span>
                           <input
                             type="file"
                             accept="image/*"
@@ -2247,7 +2394,13 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       {canEditQuiz && canAttachAudio && (
                         <label className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1.5 font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer">
                           <Headphones className="h-3.5 w-3.5" />
-                          <span>{uploadingKey === `${idx}-audio` ? 'Uploading…' : dq.audio_url ? 'Change Audio' : 'Add Listening Audio'}</span>
+                          <span>
+                            {uploadingKey === `${idx}-audio`
+                              ? lang === 'ar' ? 'جاري الرفع…' : 'Uploading…'
+                              : dq.audio_url
+                                ? lang === 'ar' ? 'تغيير الصوت' : 'Change Audio'
+                                : lang === 'ar' ? 'إضافة صوت استماع' : 'Add Listening Audio'}
+                          </span>
                           <input
                             type="file"
                             accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.webm,.opus"
@@ -2264,7 +2417,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-1.5">
                             <img
                               src={dq.image_url}
-                              alt="Question attachment"
+                              alt={lang === 'ar' ? 'مرفق السؤال' : 'Question attachment'}
                               onClick={() => onOpenZoom(dq.image_url!)}
                               className="h-14 w-14 cursor-zoom-in rounded object-contain bg-slate-50"
                             />
@@ -2278,7 +2431,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                 }
                                 className="text-[11px] font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
                               >
-                                Remove
+                                {lang === 'ar' ? 'حذف' : 'Remove'}
                               </button>
                             )}
                           </div>
@@ -2298,7 +2451,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                 }
                                 className="text-[11px] font-semibold text-rose-600 hover:underline shrink-0 cursor-pointer"
                               >
-                                Remove
+                                {lang === 'ar' ? 'حذف' : 'Remove'}
                               </button>
                             )}
                           </div>
@@ -2324,7 +2477,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       <div className="space-y-2 rounded-xl border border-indigo-200 bg-white p-3">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-indigo-950">
-                            Choices (select circle for the correct answer)
+                            {lang === 'ar'
+                              ? 'الاختيارات (حدّد الدائرة للإجابة الصحيحة)'
+                              : 'Choices (select circle for the correct answer)'}
                           </span>
                           {canEditQuiz && dq.mcq_options.length < 6 && (
                             <button
@@ -2338,7 +2493,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                               }
                               className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
                             >
-                              <Plus className="h-3 w-3" /> Add Choice
+                              <Plus className="h-3 w-3" /> {lang === 'ar' ? 'إضافة خيار' : 'Add Choice'}
                             </button>
                           )}
                         </div>
@@ -2366,8 +2521,9 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                 </span>
                                 <input
                                   type="text"
+                                  dir="auto"
                                   disabled={!canEditQuiz}
-                                  placeholder={`Choice ${String.fromCharCode(65 + oIdx)}`}
+                                  placeholder={lang === 'ar' ? `الخيار ${String.fromCharCode(65 + oIdx)}` : `Choice ${String.fromCharCode(65 + oIdx)}`}
                                   value={opt}
                                   onChange={(e) =>
                                     setDraftQuestions((prev) =>
@@ -2407,7 +2563,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                                     }
                                     className="text-xs font-semibold text-rose-600 hover:underline px-1 cursor-pointer"
                                   >
-                                    Remove
+                                    {lang === 'ar' ? 'حذف' : 'Remove'}
                                   </button>
                                 )}
                               </div>
@@ -2418,12 +2574,15 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     ) : dq.answer_mode === 'explanation' ? (
                       <div className="space-y-1.5 rounded-xl border border-teal-200 bg-white p-3">
                         <label className="block text-xs font-semibold text-teal-950">
-                          Model Explanation / Key Meaning (AI grades by meaning)
+                          {lang === 'ar'
+                            ? 'الشرح النموذجي / المعنى الأساسي (يصحح الذكاء الاصطناعي حسب المعنى)'
+                            : 'Model Explanation / Key Meaning (AI grades by meaning)'}
                         </label>
                         <textarea
                           rows={2}
+                          dir="auto"
                           disabled={!canEditQuiz}
-                          placeholder="e.g. Plants convert sunlight, water, and carbon dioxide into sugar and oxygen."
+                          placeholder={lang === 'ar' ? 'مثال: تحوّل النباتات ضوء الشمس والماء وثاني أكسيد الكربون إلى سكر وأكسجين.' : 'e.g. Plants convert sunlight, water, and carbon dioxide into sugar and oxygen.'}
                           value={dq.correct_answer}
                           onChange={(e) =>
                             setDraftQuestions((prev) =>
@@ -2438,12 +2597,15 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     ) : (
                       <div className="space-y-1 rounded-xl border border-blue-200 bg-white p-3">
                         <label className="block text-xs font-semibold text-blue-950">
-                          Accepted Answer(s) (comma-separated aliases, e.g. 9, nine)
+                          {lang === 'ar'
+                            ? 'الإجابات المقبولة (مفصولة بفاصلة مثل: 9, تسعة)'
+                            : 'Accepted Answer(s) (comma-separated aliases, e.g. 9, nine)'}
                         </label>
                         <input
                           type="text"
+                          dir="auto"
                           disabled={!canEditQuiz}
-                          placeholder="e.g. 60, 60°, sixty"
+                          placeholder={lang === 'ar' ? 'مثال: 60, 60°, ستون' : 'e.g. 60, 60°, sixty'}
                           value={dq.correct_answer}
                           onChange={(e) =>
                             setDraftQuestions((prev) =>
@@ -2473,10 +2635,13 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
 
                     <div className="pt-1">
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                        Standards (Optional — 1 or more, comma-separated, e.g. 5.NF.A.1, RL.5.2)
+                        {lang === 'ar'
+                          ? 'المعايير (اختياري — معيار أو أكثر مفصولاً بفاصلة مثل 5.NF.A.1, RL.5.2)'
+                          : 'Standards (Optional — 1 or more, comma-separated, e.g. 5.NF.A.1, RL.5.2)'}
                       </label>
                       <input
                         type="text"
+                        dir="ltr"
                         disabled={!canEditQuiz}
                         placeholder="e.g. 5.NF.A.1, MP.2"
                         value={dq.standardsText}
@@ -2503,7 +2668,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-100 cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Add MCQ Question
+                      {lang === 'ar' ? 'إضافة سؤال اختيار من متعدد' : 'Add MCQ Question'}
                     </button>
                     <button
                       type="button"
@@ -2511,7 +2676,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-100 cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Add Short Answer
+                      {lang === 'ar' ? 'إضافة إجابة قصيرة' : 'Add Short Answer'}
                     </button>
                     <button
                       type="button"
@@ -2519,7 +2684,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-100 cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Add Match Question
+                      {lang === 'ar' ? 'إضافة سؤال توصيل' : 'Add Match Question'}
                     </button>
                     <button
                       type="button"
@@ -2529,7 +2694,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100 cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Add Explanation (AI)
+                      {lang === 'ar' ? 'إضافة سؤال شرح (ذكاء اصطناعي)' : 'Add Explanation (AI)'}
                     </button>
                     {bankQuestions.length > 0 && (
                       <button
@@ -2538,7 +2703,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                         className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
                       >
                         <Layers className="h-3.5 w-3.5 text-slate-600" />
-                        Add from Question Bank
+                        {lang === 'ar' ? 'إضافة من بنك الأسئلة' : 'Add from Question Bank'}
                       </button>
                     )}
                   </div>
@@ -2548,7 +2713,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <input
                           type="search"
-                          placeholder="Search question bank…"
+                          placeholder={lang === 'ar' ? 'ابحث في بنك الأسئلة…' : 'Search question bank…'}
                           value={bankSearch}
                           onChange={(e) => setBankSearch(e.target.value)}
                           className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
@@ -2558,7 +2723,7 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                           onClick={() => setBankPickerOpen(false)}
                           className="text-xs font-semibold text-slate-600 hover:underline cursor-pointer"
                         >
-                          Close
+                          {lang === 'ar' ? 'إغلاق' : 'Close'}
                         </button>
                       </div>
                       <div className="max-h-48 space-y-1.5 overflow-y-auto">
@@ -2567,18 +2732,18 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                             key={bq.id}
                             type="button"
                             onClick={() => handleImportFromBank(bq)}
-                            className="w-full flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs hover:border-teal-400 cursor-pointer"
+                            className="w-full flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-start text-xs hover:border-teal-400 cursor-pointer"
                           >
-                            <span className="truncate font-semibold text-slate-900">{bq.title}</span>
+                            <span dir="auto" className="truncate font-semibold text-slate-900">{bq.title}</span>
                             <span className="shrink-0 text-[11px] font-semibold text-teal-700">
                               {bq.answer_mode === 'match'
-                                ? 'Match'
+                                ? lang === 'ar' ? 'توصيل' : 'Match'
                                 : bq.answer_mode === 'mcq'
-                                  ? 'MCQ'
+                                  ? lang === 'ar' ? 'اختيار' : 'MCQ'
                                   : bq.answer_mode === 'explanation'
-                                    ? 'Explanation'
-                                    : 'Short'}{' '}
-                              · +{bq.points} pts
+                                    ? lang === 'ar' ? 'شرح' : 'Explanation'
+                                    : lang === 'ar' ? 'قصير' : 'Short'}{' '}
+                              · +{bq.points} {lang === 'ar' ? 'نقطة' : 'pts'}
                             </span>
                           </button>
                         ))}
@@ -2594,12 +2759,12 @@ export const QuizMakerView: React.FC<QuizMakerViewProps> = ({
                     >
                       <Save className="h-4 w-4" />
                       {savingQuiz
-                        ? 'Saving Quiz…'
+                        ? lang === 'ar' ? 'جاري حفظ الاختبار…' : 'Saving Quiz…'
                         : selectedQuiz
-                          ? 'Save Quiz Changes'
+                          ? lang === 'ar' ? 'حفظ تعديلات الاختبار' : 'Save Quiz Changes'
                           : qPublished
-                            ? 'Create & Publish Quiz'
-                            : 'Save Quiz Draft'}
+                            ? lang === 'ar' ? 'إنشاء ونشر الاختبار' : 'Create & Publish Quiz'
+                            : lang === 'ar' ? 'حفظ مسودة الاختبار' : 'Save Quiz Draft'}
                     </button>
                   </div>
                 </div>

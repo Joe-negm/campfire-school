@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { UserAvatar } from './UserAvatar';
 import type {
   ArcadeChallenge,
@@ -37,10 +38,10 @@ interface GamesGalleryViewProps {
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
-function formatDurationMs(ms?: number | null): string {
+function formatDurationMs(ms?: number | null, ar = false): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
   const totalSec = Math.max(0, ms / 1000);
-  if (totalSec < 60) return `${totalSec.toFixed(1)}s`;
+  if (totalSec < 60) return `${totalSec.toFixed(1)}${ar ? ' ث' : 's'}`;
   const mins = Math.floor(totalSec / 60);
   const rem = (totalSec % 60).toFixed(1).padStart(4, '0');
   return `${mins}:${rem}`;
@@ -54,6 +55,8 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
   onScoreUpdate,
   onNotify,
 }) => {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
   const [games, setGames] = useState<DeployedGame[]>([]);
   const [runs, setRuns] = useState<ArcadeRun[]>([]);
   const [challenges, setChallenges] = useState<ArcadeChallenge[]>([]);
@@ -113,11 +116,11 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
         prev && list.some((g) => g.id === prev) ? prev : list[0]?.id || '',
       );
     } catch (err: any) {
-      onNotify(err.message || 'Could not load Game Arcade.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تحميل صالة الألعاب.' : 'Could not load Game Arcade.'), 'error');
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, [ar, onNotify]);
 
   useEffect(() => {
     loadArcade();
@@ -212,21 +215,28 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
           onScoreUpdate(res.new_score);
         }
         if (res.won && !res.already_finished) {
-          onNotify(`You finished ${res.challenge.game_title} first and WON (+25 pts)!`, 'success');
+          onNotify(
+            ar
+              ? `أنهيت ${res.challenge.game_title} أولاً وفزت (+25 نقطة)!`
+              : `You finished ${res.challenge.game_title} first and WON (+25 pts)!`,
+            'success',
+          );
         } else if (!res.won) {
           onNotify(
-            `${res.challenge.winner_name || 'Your opponent'} finished first and won this round!`,
+            ar
+              ? `أنهى ${res.challenge.winner_name || 'منافسك'} أولاً وفاز بهذه الجولة!`
+              : `${res.challenge.winner_name || 'Your opponent'} finished first and won this round!`,
             'info',
           );
         }
         await loadArcade();
       } catch (err: any) {
-        onNotify(err.message || 'Could not record finish.', 'error');
+        onNotify(err.message || (ar ? 'تعذر تسجيل الإنهاء.' : 'Could not record finish.'), 'error');
       } finally {
         setSubmittingFinish(false);
       }
     },
-    [activeChallenge, submittingFinish, onScoreUpdate, onNotify, loadArcade],
+    [activeChallenge, ar, submittingFinish, onScoreUpdate, onNotify, loadArcade],
   );
 
   const handleRecordSoloRun = useCallback(
@@ -249,19 +259,23 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
         }
         onNotify(
           won
-            ? `Recorded your win in ${activeGame.title}!${isStudent ? ' (+10 pts)' : ''}`
-            : `Recorded your session in ${activeGame.title}.`,
+            ? (ar
+                ? `تم تسجيل فوزك في ${activeGame.title}!${isStudent ? ' (+10 نقاط)' : ''}`
+                : `Recorded your win in ${activeGame.title}!${isStudent ? ' (+10 pts)' : ''}`)
+            : (ar
+                ? `تم تسجيل جلستك في ${activeGame.title}.`
+                : `Recorded your session in ${activeGame.title}.`),
           'success',
         );
         setSoloStartedAtMs(Date.now());
         await loadArcade();
       } catch (err: any) {
-        onNotify(err.message || 'Could not save game result.', 'error');
+        onNotify(err.message || (ar ? 'تعذر حفظ نتيجة اللعبة.' : 'Could not save game result.'), 'error');
       } finally {
         setSubmittingFinish(false);
       }
     },
-    [activeGame, readOnly, submittingFinish, soloStartedAtMs, onScoreUpdate, isStudent, onNotify, loadArcade],
+    [activeGame, ar, readOnly, submittingFinish, soloStartedAtMs, onScoreUpdate, isStudent, onNotify, loadArcade],
   );
 
   // Listen for postMessage events from HTML games inside the sandboxed iframe
@@ -293,7 +307,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
 
   const handleSendChallenge = async (opponent: OnlinePresenceUser) => {
     if (!selectedChallengeGameId) {
-      onNotify('Select an Arcade game first.', 'error');
+      onNotify(ar ? 'اختر لعبة من الصالة أولاً.' : 'Select an Arcade game first.', 'error');
       return;
     }
     setSendingChallengeId(opponent.id);
@@ -306,12 +320,14 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
         }),
       });
       onNotify(
-        `Sent Arcade challenge to ${opponent.full_name} for "${res.challenge.game_title}"!`,
+        ar
+          ? `تم إرسال تحدي الصالة إلى ${opponent.full_name} في «${res.challenge.game_title}»!`
+          : `Sent Arcade challenge to ${opponent.full_name} for "${res.challenge.game_title}"!`,
         'success',
       );
       await loadArcade();
     } catch (err: any) {
-      onNotify(err.message || 'Could not send challenge.', 'error');
+      onNotify(err.message || (ar ? 'تعذر إرسال التحدي.' : 'Could not send challenge.'), 'error');
     } finally {
       setSendingChallengeId(null);
     }
@@ -330,9 +346,14 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
         setActiveChallengeId(res.challenge.id);
         setActiveGame(g);
       }
-      onNotify(`Race started! First to finish "${res.challenge.game_title}" wins!`, 'success');
+      onNotify(
+        ar
+          ? `بدأ السباق! أول من ينهي «${res.challenge.game_title}» يفوز!`
+          : `Race started! First to finish "${res.challenge.game_title}" wins!`,
+        'success',
+      );
     } catch (err: any) {
-      onNotify(err.message || 'Could not accept challenge.', 'error');
+      onNotify(err.message || (ar ? 'تعذر قبول التحدي.' : 'Could not accept challenge.'), 'error');
     } finally {
       setActingChallengeId(null);
     }
@@ -343,12 +364,14 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
     try {
       await apiRequest(`/api/arcade/challenges/${ch.id}/decline`, { method: 'POST' });
       onNotify(
-        ch.challenger_id === currentUser.id ? 'Challenge cancelled.' : 'Challenge declined.',
+        ch.challenger_id === currentUser.id
+          ? (ar ? 'تم إلغاء التحدي.' : 'Challenge cancelled.')
+          : (ar ? 'تم رفض التحدي.' : 'Challenge declined.'),
         'info',
       );
       await loadArcade();
     } catch (err: any) {
-      onNotify(err.message || 'Could not update challenge.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تحديث التحدي.' : 'Could not update challenge.'), 'error');
     } finally {
       setActingChallengeId(null);
     }
@@ -357,15 +380,15 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
   const handleDeploy = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      onNotify('Enter a game title.', 'error');
+      onNotify(ar ? 'أدخل عنوان اللعبة.' : 'Enter a game title.', 'error');
       return;
     }
     if (inputMode === 'file' && !htmlFile) {
-      onNotify('Choose an .html or .htm file to deploy.', 'error');
+      onNotify(ar ? 'اختر ملف .html أو .htm لنشره.' : 'Choose an .html or .htm file to deploy.', 'error');
       return;
     }
     if (inputMode === 'code' && !htmlCode.trim()) {
-      onNotify('Paste your HTML game code to deploy.', 'error');
+      onNotify(ar ? 'الصق كود لعبة HTML لنشرها.' : 'Paste your HTML game code to deploy.', 'error');
       return;
     }
 
@@ -391,10 +414,15 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
       setHtmlFile(null);
       setHtmlCode('');
       setCoverFile(null);
-      onNotify(`Deployed "${res.game.title}" to the Student Game Arcade!`, 'success');
+      onNotify(
+        ar
+          ? `تم نشر «${res.game.title}» في صالة ألعاب الطلاب!`
+          : `Deployed "${res.game.title}" to the Student Game Arcade!`,
+        'success',
+      );
       await loadArcade();
     } catch (err: any) {
-      onNotify(err.message || 'Failed to deploy HTML game.', 'error');
+      onNotify(err.message || (ar ? 'فشل نشر لعبة HTML.' : 'Failed to deploy HTML game.'), 'error');
     } finally {
       setDeploying(false);
     }
@@ -407,10 +435,10 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
         setActiveGame(null);
         setActiveChallengeId(null);
       }
-      onNotify(`Removed "${game.title}".`, 'info');
+      onNotify(ar ? `تمت إزالة «${game.title}».` : `Removed "${game.title}".`, 'info');
       await loadArcade();
     } catch (err: any) {
-      onNotify(err.message || 'Could not remove game.', 'error');
+      onNotify(err.message || (ar ? 'تعذر إزالة اللعبة.' : 'Could not remove game.'), 'error');
     }
   };
 
@@ -553,22 +581,24 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
               onClick={closeActiveGame}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Arcade
+              <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
+              {ar ? 'العودة إلى الصالة' : 'Back to Arcade'}
             </button>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+              <h2 dir="auto" className="text-sm sm:text-base font-bold text-slate-900 truncate">
                 {activeGame.title}
                 {inRace && activeChallenge && (
-                  <span className="ml-2 text-xs font-semibold text-amber-700">
-                    · 1v1 Race: {activeChallenge.challenger_name} vs {activeChallenge.opponent_name}
+                  <span className="ms-2 text-xs font-semibold text-amber-700">
+                    {ar
+                      ? `· سباق ثنائي: ${activeChallenge.challenger_name} ضد ${activeChallenge.opponent_name}`
+                      : `· 1v1 Race: ${activeChallenge.challenger_name} vs ${activeChallenge.opponent_name}`}
                   </span>
                 )}
               </h2>
-              <p className="text-xs text-slate-500 truncate">
+              <p dir="auto" className="text-xs text-slate-500 truncate">
                 {inRace
-                  ? 'First student to finish the game wins (+25 pts)!'
-                  : activeGame.description || 'Deployed interactive HTML game'}
+                  ? (ar ? 'أول طالب ينهي اللعبة يفوز (+25 نقطة)!' : 'First student to finish the game wins (+25 pts)!')
+                  : activeGame.description || (ar ? 'لعبة HTML تفاعلية منشورة' : 'Deployed interactive HTML game')}
               </p>
             </div>
           </div>
@@ -576,7 +606,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold tabular-nums text-slate-800">
               <Timer className="h-3.5 w-3.5 text-teal-600" />
-              {formatDurationMs(raceClockMs)}
+              {formatDurationMs(raceClockMs, ar)}
             </span>
 
             {!readOnly && inRace && !raceCompleted && (
@@ -587,7 +617,9 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
               >
                 <Flag className="h-3.5 w-3.5" />
-                {submittingFinish ? 'Submitting…' : 'Finished! Claim Win'}
+                {submittingFinish
+                  ? (ar ? 'جارٍ الإرسال…' : 'Submitting…')
+                  : (ar ? 'أنهيت! تأكيد الفوز' : 'Finished! Claim Win')}
               </button>
             )}
 
@@ -600,7 +632,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                 >
                   <Trophy className="h-3.5 w-3.5" />
-                  Record Win
+                  {ar ? 'تسجيل فوز' : 'Record Win'}
                 </button>
                 <button
                   type="button"
@@ -609,7 +641,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5 text-teal-600" />
-                  Save Play
+                  {ar ? 'حفظ اللعب' : 'Save Play'}
                 </button>
               </>
             )}
@@ -620,7 +652,11 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer whitespace-nowrap shrink-0"
             >
               {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
+              <span className="hidden sm:inline">
+                {isFullscreen
+                  ? (ar ? 'إنهاء ملء الشاشة' : 'Exit Fullscreen')
+                  : (ar ? 'ملء الشاشة' : 'Fullscreen')}
+              </span>
             </button>
           </div>
         </div>
@@ -638,15 +674,18 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
               <div>
                 <p className="text-sm font-bold">
                   {iWonRace
-                    ? 'You finished first and WON the Arcade Challenge! (+25 pts)'
-                    : `${activeChallenge.winner_name || 'Your opponent'} finished first and won the Arcade Challenge!`}
+                    ? (ar ? 'أنهيت أولاً وفزت بتحدي الصالة! (+25 نقطة)' : 'You finished first and WON the Arcade Challenge! (+25 pts)')
+                    : (ar
+                        ? `أنهى ${activeChallenge.winner_name || 'منافسك'} أولاً وفاز بتحدي الصالة!`
+                        : `${activeChallenge.winner_name || 'Your opponent'} finished first and won the Arcade Challenge!`)}
                 </p>
                 <p className="text-xs opacity-80">
-                  Finished in{' '}
+                  {ar ? 'انتهى خلال ' : 'Finished in '}
                   {formatDurationMs(
                     activeChallenge.winner_id === activeChallenge.challenger_id
                       ? activeChallenge.challenger_elapsed_ms
                       : activeChallenge.opponent_elapsed_ms,
+                    ar,
                   )}
                 </p>
               </div>
@@ -656,7 +695,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
               onClick={closeActiveGame}
               className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
             >
-              Return to Arcade
+              {ar ? 'العودة إلى الصالة' : 'Return to Arcade'}
             </button>
           </div>
         )}
@@ -684,11 +723,11 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
             <button
               type="button"
               onClick={() => void handleFullscreen()}
-              className="absolute bottom-4 right-5 z-20 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-900/85 px-3 py-1.5 text-xs font-semibold text-white shadow-md backdrop-blur-xs hover:bg-slate-900 cursor-pointer whitespace-nowrap shrink-0"
-              aria-label="Exit Fullscreen"
+              className="absolute bottom-4 end-5 z-20 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-900/85 px-3 py-1.5 text-xs font-semibold text-white shadow-md backdrop-blur-xs hover:bg-slate-900 cursor-pointer whitespace-nowrap shrink-0"
+              aria-label={ar ? 'إنهاء ملء الشاشة' : 'Exit Fullscreen'}
             >
               <Minimize2 className="h-3.5 w-3.5" />
-              <span>Exit Fullscreen</span>
+              <span>{ar ? 'إنهاء ملء الشاشة' : 'Exit Fullscreen'}</span>
             </button>
           )}
         </div>
@@ -698,16 +737,18 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-['Outfit']">
-          {isOwner ? 'Deploy HTML Games & Student Arcade' : 'Campfire Game Arcade'}
-        </h2>
-        <p className="mt-0.5 text-sm text-slate-600">
+      <div className="min-w-0">
+        <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-['Outfit'] break-words">
           {isOwner
-            ? 'Deploy standalone HTML games, monitor who played & won across your schools, and watch live student 1v1 Arcade races.'
+            ? (ar ? 'نشر ألعاب HTML وصالة الطلاب' : 'Deploy HTML Games & Student Arcade')
+            : (ar ? 'صالة ألعاب كامبفاير' : 'Campfire Game Arcade')}
+        </h2>
+        <p className="mt-0.5 text-sm text-slate-600 break-words">
+          {isOwner
+            ? (ar ? 'انشر ألعاب HTML مستقلة، وتابع من لعب وفاز في مدارسك، وشاهد سباقات الطلاب الثنائية المباشرة.' : 'Deploy standalone HTML games, monitor who played & won across your schools, and watch live student 1v1 Arcade races.')
             : isStudent
-              ? 'Play educational Arcade games, challenge classmates who are online right now (first to finish wins!), and climb the Arcade winners board.'
-              : 'Track which students played Arcade games, who won head-to-head races, and view top Arcade performers.'}
+              ? (ar ? 'العب الألعاب التعليمية وتحدَّ زملاءك المتصلين الآن (الأسرع إنهاءً يفوز!) وتصدر لوحة الفائزين.' : 'Play educational Arcade games, challenge classmates who are online right now (first to finish wins!), and climb the Arcade winners board.')
+              : (ar ? 'تابع الطلاب الذين لعبوا في صالة الألعاب والفائزين في السباقات الثنائية وأفضل اللاعبين.' : 'Track which students played Arcade games, who won head-to-head races, and view top Arcade performers.')}
         </p>
       </div>
 
@@ -715,22 +756,22 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
       {isStudent && !readOnly && (
         <div className="rounded-2xl border border-teal-200 bg-white p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-teal-600 text-white shrink-0">
                 <Swords className="h-4 w-4" />
               </div>
-              <div>
-                <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                  Live 1v1 Arcade Challenge (First to Finish Wins!)
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 break-words">
+                  {ar ? 'تحدي الصالة المباشر 1 ضد 1 (الأسرع إنهاءً يفوز!)' : 'Live 1v1 Arcade Challenge (First to Finish Wins!)'}
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Challenge any classmate who is online right now. Once accepted, whoever finishes the game first wins +25 points.
+                <p className="text-xs text-slate-500 break-words">
+                  {ar ? 'تحدَّ أي زميل متصل الآن. عند القبول، من ينهي اللعبة أولاً يفوز بـ +25 نقطة.' : 'Challenge any classmate who is online right now. Once accepted, whoever finishes the game first wins +25 points.'}
                 </p>
               </div>
             </div>
             {games.length > 0 && (
               <div className="flex items-center gap-2 w-full sm:w-auto">
-                <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">Game:</label>
+                <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">{ar ? 'اللعبة:' : 'Game:'}</label>
                 <select
                   value={selectedChallengeGameId}
                   onChange={(e) => setSelectedChallengeGameId(e.target.value)}
@@ -755,11 +796,15 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                   className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs sm:text-sm font-bold text-emerald-950">
-                      {ch.challenger_name} challenged you to &ldquo;{ch.game_title}&rdquo;!
+                    <p className="text-xs sm:text-sm font-bold text-emerald-950 break-words">
+                      {ar
+                        ? `تحدّاك ${ch.challenger_name} في «${ch.game_title}»!`
+                        : `${ch.challenger_name} challenged you to “${ch.game_title}”!`}
                     </p>
                     <p className="text-[11px] text-emerald-800">
-                      Accept to start the race immediately — first student to finish wins!
+                      {ar
+                        ? 'اقبل لبدء السباق فوراً — أول طالب ينهي اللعبة يفوز!'
+                        : 'Accept to start the race immediately — first student to finish wins!'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -769,7 +814,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                       onClick={() => void handleAcceptChallenge(ch)}
                       className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                     >
-                      {actingChallengeId === ch.id ? 'Starting…' : 'Accept & Race'}
+                      {actingChallengeId === ch.id ? (ar ? 'جارٍ البدء…' : 'Starting…') : (ar ? 'قبول وبدء السباق' : 'Accept & Race')}
                     </button>
                     <button
                       type="button"
@@ -777,7 +822,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                       onClick={() => void handleDeclineChallenge(ch)}
                       className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                     >
-                      Decline
+                      {ar ? 'رفض' : 'Decline'}
                     </button>
                   </div>
                 </div>
@@ -793,8 +838,10 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                   key={ch.id}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs"
                 >
-                  <span className="font-semibold text-amber-950">
-                    Waiting for <strong>{ch.opponent_name}</strong> to accept &ldquo;{ch.game_title}&rdquo;…
+                  <span className="font-semibold text-amber-950 break-words">
+                    {ar
+                      ? <>بانتظار قبول <strong>{ch.opponent_name}</strong> لتحدي «{ch.game_title}»…</>
+                      : <>Waiting for <strong>{ch.opponent_name}</strong> to accept “{ch.game_title}”…</>}
                   </span>
                   <button
                     type="button"
@@ -802,7 +849,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                     onClick={() => void handleDeclineChallenge(ch)}
                     className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
                   >
-                    <X className="h-3 w-3" /> Cancel
+                    <X className="h-3 w-3" /> {ar ? 'إلغاء' : 'Cancel'}
                   </button>
                 </div>
               ))}
@@ -819,8 +866,10 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                     key={ch.id}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-300 bg-teal-50 px-4 py-3"
                   >
-                    <span className="text-xs sm:text-sm font-bold text-teal-950">
-                      Live Race Active: {ch.challenger_name} vs {ch.opponent_name} — {ch.game_title}
+                    <span className="text-xs sm:text-sm font-bold text-teal-950 break-words">
+                      {ar
+                        ? `سباق مباشر جارٍ: ${ch.challenger_name} ضد ${ch.opponent_name} — ${ch.game_title}`
+                        : `Live Race Active: ${ch.challenger_name} vs ${ch.opponent_name} — ${ch.game_title}`}
                     </span>
                     {gameObj && (
                       <button
@@ -831,7 +880,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                         }}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-700 cursor-pointer"
                       >
-                        <Play className="h-3.5 w-3.5" /> Enter Live Race
+                        <Play className="h-3.5 w-3.5" /> {ar ? 'دخول السباق المباشر' : 'Enter Live Race'}
                       </button>
                     )}
                   </div>
@@ -845,16 +894,20 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
             <div className="mb-2 flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700">
                 <Users className="h-3.5 w-3.5 text-emerald-600" />
-                Online Classmates Right Now ({onlineClassmates.length})
+                {ar ? `الزملاء المتصلون الآن (${onlineClassmates.length})` : `Online Classmates Right Now (${onlineClassmates.length})`}
               </span>
             </div>
             {onlineClassmates.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-500">
-                No classmates are online right now. Both students must be online at the same time to send an Arcade challenge.
+                {ar
+                  ? 'لا يوجد زملاء متصلون الآن. يجب أن يكون الطالبان متصلين في الوقت نفسه لإرسال تحدي صالة الألعاب.'
+                  : 'No classmates are online right now. Both students must be online at the same time to send an Arcade challenge.'}
               </p>
             ) : games.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-500">
-                Deploy at least one Arcade game first to challenge online classmates.
+                {ar
+                  ? 'انشر لعبة صالة واحدة على الأقل لتحدي الزملاء المتصلين.'
+                  : 'Deploy at least one Arcade game first to challenge online classmates.'}
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -873,7 +926,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                       <div className="min-w-0">
                         <p className="truncate text-xs font-bold text-slate-900">{peer.full_name}</p>
                         <p className="truncate text-[11px] text-emerald-700 font-semibold">
-                          Online{peer.class_name ? ` · ${peer.class_name}` : peer.year_group ? ` · ${peer.year_group}` : ''}
+                          {ar ? 'متصل' : 'Online'}{peer.class_name ? ` · ${peer.class_name}` : peer.year_group ? ` · ${peer.year_group}` : ''}
                         </p>
                       </div>
                     </div>
@@ -884,7 +937,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                       className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
                     >
                       <Swords className="h-3 w-3" />
-                      {sendingChallengeId === peer.id ? 'Sending…' : 'Challenge'}
+                      {sendingChallengeId === peer.id ? (ar ? 'جارٍ الإرسال…' : 'Sending…') : (ar ? 'تحدٍ' : 'Challenge')}
                     </button>
                   </div>
                 ))}
@@ -901,10 +954,12 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Deploy New HTML Game</h3>
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-slate-900">{ar ? 'نشر لعبة HTML جديدة' : 'Deploy New HTML Game'}</h3>
               <p className="text-xs text-slate-500">
-                Upload a self-contained HTML file (index.html) or paste HTML code with an optional thumbnail image.
+                {ar
+                  ? 'ارفع ملف HTML متكامل (index.html) أو الصق كود HTML مع صورة مصغرة اختيارية.'
+                  : 'Upload a self-contained HTML file (index.html) or paste HTML code with an optional thumbnail image.'}
               </p>
             </div>
             <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
@@ -916,7 +971,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                 }`}
               >
                 <Upload className="h-3.5 w-3.5" />
-                Upload .html File
+                {ar ? 'رفع ملف .html' : 'Upload .html File'}
               </button>
               <button
                 type="button"
@@ -926,18 +981,18 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                 }`}
               >
                 <Code2 className="h-3.5 w-3.5" />
-                Paste HTML
+                {ar ? 'لصق HTML' : 'Paste HTML'}
               </button>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Game Title</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">{ar ? 'عنوان اللعبة' : 'Game Title'}</label>
               <input
                 type="text"
                 required
-                placeholder="e.g. Fraction Dash"
+                placeholder={ar ? 'مثال: سباق الكسور' : 'e.g. Fraction Dash'}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -945,7 +1000,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Cover Image (optional — live index preview used if omitted)
+                {ar ? 'صورة الغلاف (اختياري — تُعرض معاينة حية إذا تُركت فارغة)' : 'Cover Image (optional — live index preview used if omitted)'}
               </label>
               <input
                 type="file"
@@ -957,10 +1012,10 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Short Description</label>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">{ar ? 'وصف قصير' : 'Short Description'}</label>
             <input
               type="text"
-              placeholder="Explain how students play or what topic this game reinforces"
+              placeholder={ar ? 'اشرح للطلاب كيفية اللعب أو الموضوع الذي تعززه اللعبة' : 'Explain how students play or what topic this game reinforces'}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -970,7 +1025,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
           {inputMode === 'file' ? (
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                HTML Game Entry File (.html / .htm)
+                {ar ? 'ملف تشغيل لعبة HTML (.html / .htm)' : 'HTML Game Entry File (.html / .htm)'}
               </label>
               <input
                 type="file"
@@ -982,13 +1037,14 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
           ) : (
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                HTML Document Code (index.html)
+                {ar ? 'كود مستند HTML (index.html)' : 'HTML Document Code (index.html)'}
               </label>
               <textarea
                 rows={6}
                 placeholder="<!doctype html><html>...</html>"
                 value={htmlCode}
                 onChange={(e) => setHtmlCode(e.target.value)}
+                dir="ltr"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
               />
             </div>
@@ -998,10 +1054,10 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
             <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
               <img
                 src={coverPreviewUrl}
-                alt="Cover preview"
+                alt={ar ? 'معاينة الغلاف' : 'Cover preview'}
                 className="h-14 w-24 rounded-lg object-cover border border-slate-200"
               />
-              <span className="text-xs font-medium text-slate-600">Cover thumbnail ready</span>
+              <span className="text-xs font-medium text-slate-600">{ar ? 'الصورة المصغرة جاهزة' : 'Cover thumbnail ready'}</span>
             </div>
           )}
 
@@ -1011,7 +1067,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
             className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            {deploying ? 'Deploying Game…' : 'Deploy HTML Game'}
+            {deploying ? (ar ? 'جارٍ نشر اللعبة…' : 'Deploying Game…') : (ar ? 'نشر لعبة HTML' : 'Deploy HTML Game')}
           </button>
         </form>
       )}
@@ -1019,18 +1075,18 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
       {/* Games Gallery Grid */}
       {loading ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          Loading deployed games…
+          {ar ? 'جارٍ تحميل الألعاب المنشورة…' : 'Loading deployed games…'}
         </div>
       ) : games.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center space-y-2">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-50 text-teal-600">
             <Gamepad2 className="h-6 w-6" />
           </div>
-          <h3 className="text-base font-bold text-slate-900">No HTML games deployed yet</h3>
+          <h3 className="text-base font-bold text-slate-900">{ar ? 'لا توجد ألعاب HTML منشورة بعد' : 'No HTML games deployed yet'}</h3>
           <p className="text-sm text-slate-500">
             {isOwner
-              ? 'Use the form above to upload your first HTML game and publish it to the student arcade.'
-              : 'When the Platform Owner deploys HTML games, they will appear here ready to play.'}
+              ? (ar ? 'استخدم النموذج أعلاه لرفع أول لعبة HTML ونشرها في صالة الطلاب.' : 'Use the form above to upload your first HTML game and publish it to the student arcade.')
+              : (ar ? 'عندما ينشر مالك المنصة ألعاب HTML ستظهر هنا جاهزة للعب.' : 'When the Platform Owner deploys HTML games, they will appear here ready to play.')}
           </p>
         </div>
       ) : (
@@ -1063,13 +1119,13 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
               </div>
 
               <div className="flex flex-1 flex-col justify-between p-4 space-y-3">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 line-clamp-1">{game.title}</h3>
-                  <p className="mt-1 text-xs text-slate-600 line-clamp-2">
-                    {game.description || 'Interactive HTML game deployed on Campfire.'}
+                <div className="min-w-0">
+                  <h3 dir="auto" className="text-base font-bold text-slate-900 line-clamp-1">{game.title}</h3>
+                  <p dir="auto" className="mt-1 text-xs text-slate-600 line-clamp-2">
+                    {game.description || (ar ? 'لعبة HTML تفاعلية منشورة على كامبفاير.' : 'Interactive HTML game deployed on Campfire.')}
                   </p>
                   <p className="mt-2 text-[11px] text-slate-400 tabular-nums">
-                    {game.file_name} · {new Date(game.created_at).toLocaleDateString()}
+                    {game.file_name} · {new Date(game.created_at).toLocaleDateString(ar ? 'ar-EG' : undefined)}
                   </p>
                 </div>
 
@@ -1084,14 +1140,14 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
                   >
                     <Play className="h-3.5 w-3.5" />
-                    Enter &amp; Play
+                    {ar ? 'دخول ولعب' : 'Enter & Play'}
                   </button>
                   {isOwner && !readOnly && (
                     <button
                       type="button"
                       onClick={() => handleDeleteGame(game)}
                       className="inline-flex items-center gap-1 rounded-xl border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
-                      aria-label={`Delete ${game.title}`}
+                      aria-label={ar ? `حذف ${game.title}` : `Delete ${game.title}`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1109,11 +1165,11 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
         <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 min-w-0 lg:col-span-5">
           <div className="flex items-center gap-2">
             <Trophy className="h-4 w-4 text-amber-600 shrink-0" />
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">Arcade Winners Board</h3>
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">{ar ? 'لوحة الفائزين في الصالة' : 'Arcade Winners Board'}</h3>
           </div>
           {playerStandings.length === 0 ? (
             <p className="rounded-xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-500">
-              No Arcade games played yet. Win solo games or 1v1 live races to appear here!
+              {ar ? 'لم تُلعب أي ألعاب صالة بعد. فُز في الألعاب الفردية أو السباقات الثنائية لتظهر هنا!' : 'No Arcade games played yet. Win solo games or 1v1 live races to appear here!'}
             </p>
           ) : (
             <div className="space-y-2 max-h-80 overflow-y-auto">
@@ -1139,13 +1195,13 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                     <div className="min-w-0">
                       <p className="truncate font-bold text-slate-900">{ps.student_name}</p>
                       <p className="truncate text-[11px] text-slate-500">
-                        {ps.plays} play{ps.plays === 1 ? '' : 's'}
-                        {ps.bestScore !== null ? ` · Best score ${ps.bestScore}` : ''}
+                        {ar ? `${ps.plays} مرة لعب` : `${ps.plays} play${ps.plays === 1 ? '' : 's'}`}
+                        {ps.bestScore !== null ? (ar ? ` · أفضل نتيجة ${ps.bestScore}` : ` · Best score ${ps.bestScore}`) : ''}
                       </p>
                     </div>
                   </div>
                   <span className="shrink-0 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 font-bold text-emerald-800 tabular-nums">
-                    {ps.wins} win{ps.wins === 1 ? '' : 's'}
+                    {ar ? `${ps.wins} فوز` : `${ps.wins} win${ps.wins === 1 ? '' : 's'}`}
                   </span>
                 </div>
               ))}
@@ -1154,24 +1210,24 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
         </div>
 
         {/* Full History: Who Played Each Game & Won */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 lg:col-span-7">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 min-w-0 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                Who Played &amp; Won ({filteredRuns.length})
+                {ar ? `من لعب وفاز (${filteredRuns.length})` : `Who Played & Won (${filteredRuns.length})`}
               </h3>
               <p className="text-xs text-slate-500">
-                Live log of solo sessions and 1v1 First-to-Finish Arcade winners.
+                {ar ? 'سجل مباشر للجلسات الفردية والفائزين في سباقات الصالة 1 ضد 1.' : 'Live log of solo sessions and 1v1 First-to-Finish Arcade winners.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={historyGameFilter}
                 onChange={(e) => setHistoryGameFilter(e.target.value)}
-                aria-label="Filter Arcade history by game"
+                aria-label={ar ? 'تصفية سجل الصالة حسب اللعبة' : 'Filter Arcade history by game'}
                 className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold"
               >
-                <option value="all">All Games</option>
+                <option value="all">{ar ? 'كل الألعاب' : 'All Games'}</option>
                 {games.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.title}
@@ -1184,25 +1240,25 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                   checked={winnersOnlyFilter}
                   onChange={(e) => setWinnersOnlyFilter(e.target.checked)}
                 />
-                Winners Only
+                {ar ? 'الفائزون فقط' : 'Winners Only'}
               </label>
             </div>
           </div>
 
           {filteredRuns.length === 0 ? (
             <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
-              No Arcade activity matches this filter yet.
+              {ar ? 'لا يوجد نشاط في صالة الألعاب يطابق هذا الفلتر بعد.' : 'No Arcade activity matches this filter yet.'}
             </p>
           ) : (
             <div className="overflow-x-auto max-h-80 overflow-y-auto">
-              <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+              <table className="w-full min-w-[560px] border-collapse text-start text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                    <th className="px-3 py-2 font-bold whitespace-nowrap">Player / Winner</th>
-                    <th className="px-3 py-2 font-bold whitespace-nowrap">Game</th>
-                    <th className="px-3 py-2 font-bold whitespace-nowrap">Mode</th>
-                    <th className="px-3 py-2 font-bold whitespace-nowrap">Time / Score</th>
-                    <th className="px-3 py-2 font-bold whitespace-nowrap">Result</th>
+                    <th className="px-3 py-2 font-bold whitespace-nowrap">{ar ? 'اللاعب / الفائز' : 'Player / Winner'}</th>
+                    <th className="px-3 py-2 font-bold whitespace-nowrap">{ar ? 'اللعبة' : 'Game'}</th>
+                    <th className="px-3 py-2 font-bold whitespace-nowrap">{ar ? 'الوضع' : 'Mode'}</th>
+                    <th className="px-3 py-2 font-bold whitespace-nowrap">{ar ? 'الوقت / النتيجة' : 'Time / Score'}</th>
+                    <th className="px-3 py-2 font-bold whitespace-nowrap">{ar ? 'النتيجة' : 'Result'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1212,7 +1268,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                         {run.student_name}
                         {run.opponent_name && (
                           <span className="block text-[10px] font-normal text-slate-500">
-                            vs {run.opponent_name}
+                            {ar ? `ضد ${run.opponent_name}` : `vs ${run.opponent_name}`}
                           </span>
                         )}
                       </td>
@@ -1225,20 +1281,20 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
                               : 'bg-slate-100 text-slate-700'
                           }`}
                         >
-                          {run.mode === 'challenge' ? '1v1 Race' : 'Solo'}
+                          {run.mode === 'challenge' ? (ar ? 'سباق 1 ضد 1' : '1v1 Race') : (ar ? 'فردي' : 'Solo')}
                         </span>
                       </td>
                       <td className="px-3 py-2 tabular-nums text-slate-700 whitespace-nowrap">
-                        {formatDurationMs(run.elapsed_ms)}
-                        {typeof run.score === 'number' ? ` · ${run.score} pts` : ''}
+                        {formatDurationMs(run.elapsed_ms, ar)}
+                        {typeof run.score === 'number' ? (ar ? ` · ${run.score} نقطة` : ` · ${run.score} pts`) : ''}
                       </td>
                       <td className="px-3 py-2 whitespace-nowrap">
                         {run.won ? (
                           <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                            <Crown className="h-3 w-3" /> Won
+                            <Crown className="h-3 w-3" /> {ar ? 'فاز' : 'Won'}
                           </span>
                         ) : (
-                          <span className="text-[11px] text-slate-500">Played</span>
+                          <span className="text-[11px] text-slate-500">{ar ? 'لعب' : 'Played'}</span>
                         )}
                       </td>
                     </tr>

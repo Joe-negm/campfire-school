@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeftRight, CheckCircle2, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 import type { MatchPair } from '../types';
 
 export function parseMatchAnswerMap(rawValue: string | undefined | null): Record<string, string> {
@@ -51,6 +52,8 @@ export const MatchPairsEditor: React.FC<MatchPairsEditorProps> = ({
   maxPairs = 10,
   compact = false,
 }) => {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
   const safePairs = pairs.length >= 2 ? pairs : [...pairs, ...Array(Math.max(0, 2 - pairs.length)).fill({ left: '', right: '' })];
 
   const handleUpdate = (idx: number, field: 'left' | 'right', value: string) => {
@@ -71,15 +74,19 @@ export const MatchPairsEditor: React.FC<MatchPairsEditorProps> = ({
   return (
     <div className={`rounded-xl border border-indigo-200 bg-indigo-50/40 ${compact ? 'p-2.5' : 'p-3.5'} space-y-2.5`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="text-xs font-bold text-indigo-950">Matching Pairs (Shuffled automatically for students)</p>
-          <p className="text-[11px] text-indigo-700">
-            Define each left item and its correct right match. Minimum 2 pairs, up to {maxPairs}.
+        <div className="min-w-0">
+          <p className="text-xs font-bold text-indigo-950 break-words">
+            {ar ? 'أزواج التوصيل (تُخلط تلقائياً للطلاب)' : 'Matching Pairs (Shuffled automatically for students)'}
+          </p>
+          <p className="text-[11px] text-indigo-700 break-words">
+            {ar
+              ? `حدّد كل عنصر وإجابته الصحيحة المقابلة. الحد الأدنى زوجان وحتى ${maxPairs} أزواج.`
+              : `Define each left item and its correct right match. Minimum 2 pairs, up to ${maxPairs}.`}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <span className="text-xs font-semibold tabular-nums text-indigo-800">
-            {safePairs.length}/{maxPairs} pairs
+            {safePairs.length}/{maxPairs} {ar ? 'أزواج' : 'pairs'}
           </span>
           {safePairs.length < maxPairs && (
             <button
@@ -88,7 +95,7 @@ export const MatchPairsEditor: React.FC<MatchPairsEditorProps> = ({
               onClick={handleAdd}
               className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5" /> Add Pair
+              <Plus className="h-3.5 w-3.5" /> {ar ? 'إضافة زوج' : 'Add Pair'}
             </button>
           )}
         </div>
@@ -105,10 +112,11 @@ export const MatchPairsEditor: React.FC<MatchPairsEditorProps> = ({
             </span>
             <input
               type="text"
+              dir="auto"
               disabled={disabled}
               value={pair.left}
               onChange={(e) => handleUpdate(idx, 'left', e.target.value)}
-              placeholder={`Left prompt #${idx + 1} (e.g. H₂O)`}
+              placeholder={ar ? `العنصر #${idx + 1} (مثال: H₂O)` : `Left prompt #${idx + 1} (e.g. H₂O)`}
               className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-indigo-600 focus:outline-none disabled:bg-slate-100"
             />
             <span className="hidden items-center justify-center text-indigo-400 sm:inline-flex" aria-hidden="true">
@@ -116,10 +124,11 @@ export const MatchPairsEditor: React.FC<MatchPairsEditorProps> = ({
             </span>
             <input
               type="text"
+              dir="auto"
               disabled={disabled}
               value={pair.right}
               onChange={(e) => handleUpdate(idx, 'right', e.target.value)}
-              placeholder={`Correct match #${idx + 1} (e.g. Water)`}
+              placeholder={ar ? `الإجابة الصحيحة #${idx + 1} (مثال: ماء)` : `Correct match #${idx + 1} (e.g. Water)`}
               className="min-h-[40px] w-full rounded-lg border border-emerald-300 bg-emerald-50/30 px-2.5 py-1.5 text-xs focus:border-emerald-600 focus:outline-none disabled:bg-slate-100"
             />
             {safePairs.length > 2 ? (
@@ -127,7 +136,7 @@ export const MatchPairsEditor: React.FC<MatchPairsEditorProps> = ({
                 type="button"
                 disabled={disabled}
                 onClick={() => handleRemove(idx)}
-                title="Remove pair"
+                title={ar ? 'حذف الزوج' : 'Remove pair'}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -159,6 +168,8 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
   disabled = false,
   accent = 'blue',
 }) => {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
   const [activeLeft, setActiveLeft] = useState<string | null>(null);
   const currentMap = useMemo(() => parseMatchAnswerMap(valueJson), [valueJson]);
 
@@ -191,8 +202,6 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
     if (!right) {
       delete next[left];
     } else {
-      // Remove any other left item currently assigned to the same right option when lengths match 1-to-1
-      // only if rightItems has a single occurrence of `right`
       const occurrences = rightItems.filter((r) => r === right).length;
       if (occurrences === 1) {
         for (const key of Object.keys(next)) {
@@ -210,7 +219,6 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
     if (disabled) return;
     if (activeLeft) {
       setPair(activeLeft, right);
-      // Automatically advance selection to the next unmatched left item for fast flow
       const nextUnmatched = leftItems.find((l) => l !== activeLeft && !currentMap[l]);
       setActiveLeft(nextUnmatched || null);
       return;
@@ -233,8 +241,10 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-semibold text-slate-700">
-          Match each numbered item on the left to a lettered option on the right ({matchedCount}/{leftItems.length} paired).
+        <p className="text-xs font-semibold text-slate-700 break-words">
+          {ar
+            ? `طابق كل عنصر مرقم بالخيار المناسب بالحروف (${matchedCount}/${leftItems.length} تم توصيله).`
+            : `Match each numbered item on the left to a lettered option on the right (${matchedCount}/${leftItems.length} paired).`}
         </p>
         {!disabled && matchedCount > 0 && (
           <button
@@ -242,15 +252,17 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
             onClick={handleReset}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
           >
-            <RotateCcw className="h-3 w-3" /> Clear All
+            <RotateCcw className="h-3 w-3" /> {ar ? 'مسح الكل' : 'Clear All'}
           </button>
         )}
       </div>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        {/* Left column: Prompts + inline select */}
-        <div className="space-y-2">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Prompts</div>
+        {/* Prompts + inline select */}
+        <div className="space-y-2 min-w-0">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            {ar ? 'العناصر' : 'Prompts'}
+          </div>
           {leftItems.map((left, idx) => {
             const pairedRight = currentMap[left] || '';
             const pairedLetter = pairedRight ? rightLetterMap.get(pairedRight) || '?' : '';
@@ -271,7 +283,7 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
                     type="button"
                     disabled={disabled}
                     onClick={() => setActiveLeft(isSelected ? null : left)}
-                    className="flex min-h-[36px] flex-1 items-center gap-2 text-left cursor-pointer disabled:cursor-not-allowed"
+                    className="flex min-h-[36px] min-w-0 flex-1 items-center gap-2 text-start cursor-pointer disabled:cursor-not-allowed"
                   >
                     <span
                       className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold tabular-nums ${
@@ -284,7 +296,7 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
                     >
                       {idx + 1}
                     </span>
-                    <span className="text-sm font-medium text-slate-900">{left}</span>
+                    <span className="text-sm font-medium text-slate-900 break-words" dir="auto">{left}</span>
                   </button>
 
                   {pairedRight && (
@@ -297,7 +309,7 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
                         <button
                           type="button"
                           onClick={() => setPair(left, '')}
-                          title="Clear pair"
+                          title={ar ? 'مسح التوصيل' : 'Clear pair'}
                           className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -309,7 +321,7 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
 
                 <div className="mt-2">
                   <select
-                    aria-label={`Match for ${left}`}
+                    aria-label={ar ? `المطابقة لـ ${left}` : `Match for ${left}`}
                     disabled={disabled}
                     value={pairedRight}
                     onChange={(e) => {
@@ -319,7 +331,9 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
                     className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                   >
                     <option value="">
-                      {isSelected ? 'Tap an option on the right or select here…' : 'Select match…'}
+                      {isSelected
+                        ? ar ? 'اضغط خياراً من القائمة أو اختر هنا…' : 'Tap an option on the right or select here…'
+                        : ar ? 'اختر المطابقة…' : 'Select match…'}
                     </option>
                     {rightItems.map((rightOpt, rIdx) => (
                       <option key={`${rightOpt}-${rIdx}`} value={rightOpt}>
@@ -333,10 +347,10 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
           })}
         </div>
 
-        {/* Right column: Clickable options */}
-        <div className="space-y-2">
+        {/* Clickable options */}
+        <div className="space-y-2 min-w-0">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Options {activeLeft ? '— Tap one to pair' : ''}
+            {ar ? `الخيارات${activeLeft ? ' — اضغط على أحدها للتوصيل' : ''}` : `Options ${activeLeft ? '— Tap one to pair' : ''}`}
           </div>
           {rightItems.map((right, rIdx) => {
             const letter = String.fromCharCode(65 + rIdx);
@@ -348,7 +362,7 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
                 type="button"
                 disabled={disabled}
                 onClick={() => handleRightClick(right)}
-                className={`flex min-h-[52px] w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                className={`flex min-h-[52px] w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-start transition-colors cursor-pointer disabled:cursor-not-allowed ${
                   activeLeft
                     ? 'border-blue-300 bg-blue-50/40 hover:border-blue-600 hover:bg-blue-50'
                     : isLinked
@@ -366,7 +380,7 @@ export const MatchQuestionPlayer: React.FC<MatchQuestionPlayerProps> = ({
                   >
                     {letter}
                   </span>
-                  <span className="text-sm font-medium text-slate-900 break-words">{right}</span>
+                  <span className="text-sm font-medium text-slate-900 break-words" dir="auto">{right}</span>
                 </div>
                 {isLinked && (
                   <span className="shrink-0 rounded-md border border-emerald-300 bg-white px-2 py-0.5 text-[11px] font-bold tabular-nums text-emerald-800">

@@ -508,16 +508,17 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                       <div>
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                           <span>
-                            {q.stage} · {q.points} pts{q.slot_count > 1 ? ` · ${q.slot_count} answers` : ''}
+                            {q.stage} · {q.points} {lang === 'ar' ? 'نقطة' : 'pts'}
+                            {q.slot_count > 1 ? (lang === 'ar' ? ` · ${q.slot_count} إجابات` : ` · ${q.slot_count} answers`) : ''}
                           </span>
                           {solved && (
                             <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                              <CheckCircle2 className="h-3.5 w-3.5" /> Solved
+                              <CheckCircle2 className="h-3.5 w-3.5" /> {lang === 'ar' ? 'تم الحل' : 'Solved'}
                             </span>
                           )}
                         </div>
 
-                        <h4 dir="auto" className="mt-1.5 text-base font-bold text-slate-900">
+                        <h4 dir="auto" className="mt-1.5 text-base font-bold text-slate-900 break-words">
                           <MathFormattedText text={q.title} />
                         </h4>
 

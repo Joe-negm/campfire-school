@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RotateCcw, RotateCw, Ruler, TriangleRight, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 
 interface MeasuringToolsModalProps {
   imageUrl: string;
@@ -30,6 +31,8 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
   widthInCm,
   onClose,
 }) => {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
 
@@ -237,7 +240,7 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
       className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#0F2942]/90 p-4 backdrop-blur-sm anti-cheat-protected"
       role="dialog"
       aria-modal="true"
-      aria-label="Measuring tools"
+      aria-label={ar ? 'أدوات القياس' : 'Measuring tools'}
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="flex flex-wrap items-center justify-center gap-2">
@@ -254,7 +257,7 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
           }`}
         >
           <TriangleRight className="h-4 w-4" />
-          Protractor
+          {ar ? 'منقلة' : 'Protractor'}
         </button>
 
         <button
@@ -270,7 +273,7 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
           }`}
         >
           <Ruler className="h-4 w-4" />
-          Ruler
+          {ar ? 'مسطرة' : 'Ruler'}
         </button>
 
         <button
@@ -282,7 +285,7 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
           className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/20 disabled:opacity-40"
         >
           <ZoomOut className="h-4 w-4" />
-          Smaller
+          {ar ? 'تصغير' : 'Smaller'}
         </button>
 
         <button
@@ -294,7 +297,7 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
           className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/20 disabled:opacity-40"
         >
           <ZoomIn className="h-4 w-4" />
-          Bigger
+          {ar ? 'تكبير' : 'Bigger'}
         </button>
 
         <button
@@ -306,7 +309,7 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
           className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/20"
         >
           <RotateCw className="h-4 w-4" />
-          Turn 90°
+          {ar ? 'تدوير 90°' : 'Turn 90°'}
         </button>
 
         <button
@@ -315,7 +318,7 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
           className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/20"
         >
           <RotateCcw className="h-4 w-4" />
-          Reset
+          {ar ? 'إعادة ضبط' : 'Reset'}
         </button>
 
         <button
@@ -324,7 +327,7 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
           className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3.5 py-2 text-sm font-bold text-white hover:bg-amber-600"
         >
           <X className="h-4 w-4" />
-          Close
+          {ar ? 'إغلاق' : 'Close'}
         </button>
       </div>
 
@@ -336,7 +339,7 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
           <img
             ref={imgRef}
             src={imageUrl}
-            alt="Math question diagram"
+            alt={ar ? 'شكل سؤال الرياضيات' : 'Math question diagram'}
             draggable={false}
             onLoad={placeAll}
             referrerPolicy="no-referrer"
@@ -347,7 +350,9 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
             className="pointer-events-none flex h-[420px] w-[min(680px,90vw)] flex-col items-center justify-center rounded-xl border border-slate-200 math-grid-bg p-6 text-center"
           >
             <p className="rounded-lg bg-white/90 px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-xs border border-slate-200">
-              Angle &amp; Length Workspace — upload a diagram image anytime or measure angles directly here
+              {ar
+                ? 'مساحة قياس الزوايا والأطوال — ارفع صورة شكل هندسي أو قس الزوايا هنا مباشرة'
+                : 'Angle & Length Workspace — upload a diagram image anytime or measure angles directly here'}
             </p>
           </div>
         )}
@@ -427,7 +432,7 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
                 fontSize="12"
                 fontWeight="800"
               >
-                cm
+                {ar ? 'سم' : 'cm'}
               </text>
               <circle cx={0} cy={0} r={4} fill="none" stroke="#DC2626" strokeWidth={1.5} />
               <g
@@ -454,10 +459,17 @@ export const MeasuringToolsModal: React.FC<MeasuringToolsModalProps> = ({
       </div>
 
       <p className="max-w-2xl text-center text-xs leading-relaxed text-blue-100">
-        Drag a tool to move it and drag the yellow ↻ handle to rotate. Keys: Arrow keys nudge, comma/period rotate 1°.{' '}
-        {widthInCm
-          ? `Ruler calibrated to picture width (${widthInCm} cm).`
-          : 'Ruler displays standard screen centimetres as a guide.'}
+        {ar
+          ? `اسحب الأداة لتحريكها واسحب المقبض الأصفر ↻ لتدويرها. الأسهم للتحريك الدقيق، والفاصلة/النقطة للتدوير 1°. ${
+              widthInCm
+                ? `تمت معايرة المسطرة على عرض الصورة (${widthInCm} سم).`
+                : 'تعرض المسطرة السنتيمترات القياسية للشاشة كمرجع.'
+            }`
+          : `Drag a tool to move it and drag the yellow ↻ handle to rotate. Keys: Arrow keys nudge, comma/period rotate 1°. ${
+              widthInCm
+                ? `Ruler calibrated to picture width (${widthInCm} cm).`
+                : 'Ruler displays standard screen centimetres as a guide.'
+            }`}
       </p>
     </div>
   );

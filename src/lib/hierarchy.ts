@@ -35,23 +35,27 @@ export function getHierarchyLabel(
   user: UserProfile,
   departments: Department[],
   subjects: Subject[],
+  lang: 'en' | 'ar' = 'en',
 ): string {
   const rank = getHierarchyRank(user, departments, subjects);
+  const ar = lang === 'ar';
   switch (rank) {
     case 5:
-      return 'Platform Owner';
+      return ar ? 'مالك المنصة' : 'Platform Owner';
     case 4:
-      return 'Principal';
+      return ar ? 'مدير المدرسة' : 'Principal';
     case 3:
-      return user.staff_title || 'Principal / School Admin';
+      return user.staff_title || (ar ? 'مدير / مسؤول المدرسة' : 'Principal / School Admin');
     case 2:
-      return 'Head of Department';
+      return ar ? 'رئيس القسم' : 'Head of Department';
     case 1:
-      return 'Head of Subject';
+      return ar ? 'رئيس المادة' : 'Head of Subject';
     case 0:
-      return user.staff_title || 'Subject Staff';
+      return user.staff_title || (ar ? 'هيئة تدريس المادة' : 'Subject Staff');
     default:
-      return user.role === 'parent' ? 'Parent / Guardian' : 'Student';
+      return user.role === 'parent'
+        ? ar ? 'ولي أمر' : 'Parent / Guardian'
+        : ar ? 'طالب' : 'Student';
   }
 }
 

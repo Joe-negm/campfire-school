@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { getHierarchyLabel, getHierarchyRank, getSupervisedStaffIds } from '../lib/hierarchy';
+import { useI18n } from '../lib/i18n';
 import { UserAvatar } from './UserAvatar';
 import type {
   Department,
@@ -31,17 +32,17 @@ interface TasksViewProps {
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
-const URGENCY_META: Record<TaskUrgency, { label: string; style: string }> = {
-  urgent: { label: 'Urgent', style: 'border-rose-300 bg-rose-50 text-rose-800' },
-  high: { label: 'High Priority', style: 'border-amber-300 bg-amber-50 text-amber-800' },
-  medium: { label: 'Medium', style: 'border-sky-200 bg-sky-50 text-sky-800' },
-  low: { label: 'Low', style: 'border-slate-200 bg-slate-100 text-slate-700' },
+const URGENCY_META: Record<TaskUrgency, { labelEn: string; labelAr: string; style: string }> = {
+  urgent: { labelEn: 'Urgent', labelAr: 'عاجل', style: 'border-rose-300 bg-rose-50 text-rose-800' },
+  high: { labelEn: 'High Priority', labelAr: 'أولوية عالية', style: 'border-amber-300 bg-amber-50 text-amber-800' },
+  medium: { labelEn: 'Medium', labelAr: 'متوسط', style: 'border-sky-200 bg-sky-50 text-sky-800' },
+  low: { labelEn: 'Low', labelAr: 'منخفض', style: 'border-slate-200 bg-slate-100 text-slate-700' },
 };
 
-const STATUS_META: Record<TaskStatus, { label: string; style: string }> = {
-  pending: { label: 'Pending', style: 'text-amber-700' },
-  in_progress: { label: 'In Progress', style: 'text-blue-700' },
-  completed: { label: 'Completed', style: 'text-emerald-700' },
+const STATUS_META: Record<TaskStatus, { labelEn: string; labelAr: string; style: string }> = {
+  pending: { labelEn: 'Pending', labelAr: 'قيد الانتظار', style: 'text-amber-700' },
+  in_progress: { labelEn: 'In Progress', labelAr: 'جارٍ التنفيذ', style: 'text-blue-700' },
+  completed: { labelEn: 'Completed', labelAr: 'مكتمل', style: 'text-emerald-700' },
 };
 
 export const TasksView: React.FC<TasksViewProps> = ({
@@ -55,6 +56,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
+  const { lang } = useI18n();
+  const ar = lang === 'ar';
   const actorRank = getHierarchyRank(currentUser, departments, subjects);
   const canAdd = !readOnly || addOnly;
   const canAssignTasks = actorRank >= 1 && canAdd;
@@ -95,7 +98,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!effectiveAssignee) {
-      onNotify('Select a staff member you supervise first.', 'error');
+      onNotify(ar ? 'اختر أحد أعضاء الطاقم تحت إشرافك أولاً.' : 'Select a staff member you supervise first.', 'error');
       return;
     }
     setCreating(true);
@@ -113,10 +116,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
       setTitle('');
       setDescription('');
       setUrgency('medium');
-      onNotify('Task request sent!', 'success');
+      onNotify(ar ? 'تم إرسال طلب المهمة!' : 'Task request sent!', 'success');
       await onRefresh();
     } catch (err: any) {
-      onNotify(err.message || 'Could not assign task.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تعيين المهمة.' : 'Could not assign task.'), 'error');
     } finally {
       setCreating(false);
     }
@@ -133,10 +136,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
         method: 'PATCH',
         body: JSON.stringify(payload),
       });
-      onNotify('Task updated.', 'success');
+      onNotify(ar ? 'تم تحديث المهمة.' : 'Task updated.', 'success');
       await onRefresh();
     } catch (err: any) {
-      onNotify(err.message || 'Could not update task.', 'error');
+      onNotify(err.message || (ar ? 'تعذر تحديث المهمة.' : 'Could not update task.'), 'error');
     } finally {
       setBusyTaskId(null);
     }
@@ -147,10 +150,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setBusyTaskId(taskId);
     try {
       await apiRequest(`/api/tasks/${taskId}`, { method: 'DELETE' });
-      onNotify('Task deleted.', 'info');
+      onNotify(ar ? 'تم حذف المهمة.' : 'Task deleted.', 'info');
       await onRefresh();
     } catch (err: any) {
-      onNotify(err.message || 'Could not delete task.', 'error');
+      onNotify(err.message || (ar ? 'تعذر حذف المهمة.' : 'Could not delete task.'), 'error');
     } finally {
       setBusyTaskId(null);
     }
@@ -175,25 +178,31 @@ export const TasksView: React.FC<TasksViewProps> = ({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Staff Task Requests &amp; Deadlines</h2>
-          <p className="mt-0.5 text-sm text-slate-600">
+        <div className="min-w-0">
+          <h2 className="text-2xl font-bold text-slate-900">
+            {ar ? 'مهام الطاقم والمواعيد النهائية' : 'Staff Task Requests & Deadlines'}
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-600 break-words">
             {actorRank >= 1
-              ? 'Request tasks from teachers with clear deadlines and urgency levels, and track completion.'
-              : 'Review tasks assigned to you by leadership, update progress, and attach completion notes.'}
+              ? ar
+                ? 'اطلب مهاماً من المعلمين بمواعيد نهائية واضحة ومستويات أولوية، وتابع الإنجاز.'
+                : 'Request tasks from teachers with clear deadlines and urgency levels, and track completion.'
+              : ar
+                ? 'راجع المهام المسندة إليك من القيادة، وحدّث التقدم وأضف ملاحظات الإنجاز.'
+                : 'Review tasks assigned to you by leadership, update progress, and attach completion notes.'}
           </p>
         </div>
         <div className="flex flex-wrap gap-3 text-xs tabular-nums">
           <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2">
-            <span className="text-slate-500">Assigned to Me: </span>
-            <strong className="text-slate-900">{pendingCount} open</strong>
+            <span className="text-slate-500">{ar ? 'مسندة إليّ: ' : 'Assigned to Me: '}</span>
+            <strong className="text-slate-900">{ar ? `${pendingCount} مفتوحة` : `${pendingCount} open`}</strong>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2">
-            <span className="text-slate-500">High / Urgent: </span>
+            <span className="text-slate-500">{ar ? 'عالية / عاجلة: ' : 'High / Urgent: '}</span>
             <strong className="text-rose-700">{urgentCount}</strong>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2">
-            <span className="text-slate-500">Completed: </span>
+            <span className="text-slate-500">{ar ? 'مكتملة: ' : 'Completed: '}</span>
             <strong className="text-emerald-700">{completedCount}</strong>
           </div>
         </div>
@@ -207,12 +216,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
           >
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
               <ClipboardList className="h-4 w-4 text-teal-600" />
-              Request a Task
+              {ar ? 'طلب مهمة جديدة' : 'Request a Task'}
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Assign to Teacher / Staff
+                {ar ? 'تعيين إلى معلم / عضو طاقم' : 'Assign to Teacher / Staff'}
               </label>
               <select
                 value={effectiveAssignee}
@@ -221,11 +230,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
                 {assignableStaff.length === 0 ? (
-                  <option value="">No supervised staff members found</option>
+                  <option value="">{ar ? 'لا يوجد موظفون تحت إشرافك' : 'No supervised staff members found'}</option>
                 ) : (
                   assignableStaff.map((u) => (
                     <option key={u.id} value={u.id}>
-                      {u.full_name} — {getHierarchyLabel(u, departments, subjects)}
+                      {u.full_name} — {getHierarchyLabel(u, departments, subjects, lang)}
                     </option>
                   ))
                 )}
@@ -233,11 +242,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Task Title</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                {ar ? 'عنوان المهمة' : 'Task Title'}
+              </label>
               <input
                 type="text"
+                dir="auto"
                 required
-                placeholder="e.g. Submit Term 2 Exam Blueprint"
+                placeholder={ar ? 'مثال: تسليم خطة اختبار الفصل الثاني' : 'e.g. Submit Term 2 Exam Blueprint'}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
@@ -246,11 +258,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Instructions / Details
+                {ar ? 'التعليمات / التفاصيل' : 'Instructions / Details'}
               </label>
               <textarea
                 rows={3}
-                placeholder="Outline deliverables, classes, or standards to cover…"
+                dir="auto"
+                placeholder={ar ? 'وضّح المطلوب تسليمه، الفصول، أو المعايير…' : 'Outline deliverables, classes, or standards to cover…'}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
@@ -259,7 +272,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Deadline</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {ar ? 'الموعد النهائي' : 'Deadline'}
+                </label>
                 <input
                   type="date"
                   required
@@ -269,16 +284,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Urgency</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {ar ? 'الأولوية' : 'Urgency'}
+                </label>
                 <select
                   value={urgency}
                   onChange={(e) => setUrgency(e.target.value as TaskUrgency)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High Priority</option>
-                  <option value="urgent">Urgent</option>
+                  <option value="low">{ar ? 'منخفضة' : 'Low'}</option>
+                  <option value="medium">{ar ? 'متوسطة' : 'Medium'}</option>
+                  <option value="high">{ar ? 'أولوية عالية' : 'High Priority'}</option>
+                  <option value="urgent">{ar ? 'عاجلة' : 'Urgent'}</option>
                 </select>
               </div>
             </div>
@@ -289,21 +306,21 @@ export const TasksView: React.FC<TasksViewProps> = ({
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
             >
               <Plus className="h-4 w-4" />
-              {creating ? 'Sending Request…' : 'Send Task Request'}
+              {creating ? (ar ? 'جارٍ الإرسال…' : 'Sending Request…') : ar ? 'إرسال طلب المهمة' : 'Send Task Request'}
             </button>
           </form>
         )}
 
-        <div className={`space-y-4 ${canAssignTasks ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
+        <div className={`space-y-4 min-w-0 ${canAssignTasks ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
           {/* Filters */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5">
             <div className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
               {(
                 [
-                  { id: 'all', label: 'All Statuses' },
-                  { id: 'pending', label: 'Pending' },
-                  { id: 'in_progress', label: 'In Progress' },
-                  { id: 'completed', label: 'Completed' },
+                  { id: 'all', label: ar ? 'كل الحالات' : 'All Statuses' },
+                  { id: 'pending', label: ar ? 'قيد الانتظار' : 'Pending' },
+                  { id: 'in_progress', label: ar ? 'جارٍ التنفيذ' : 'In Progress' },
+                  { id: 'completed', label: ar ? 'مكتمل' : 'Completed' },
                 ] as const
               ).map((s) => (
                 <button
@@ -327,11 +344,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 onChange={(e) => setUrgencyFilter(e.target.value as 'all' | TaskUrgency)}
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
               >
-                <option value="all">All Urgencies</option>
-                <option value="urgent">Urgent Only</option>
-                <option value="high">High Priority</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
+                <option value="all">{ar ? 'كل الأولويات' : 'All Urgencies'}</option>
+                <option value="urgent">{ar ? 'العاجلة فقط' : 'Urgent Only'}</option>
+                <option value="high">{ar ? 'أولوية عالية' : 'High Priority'}</option>
+                <option value="medium">{ar ? 'متوسطة' : 'Medium'}</option>
+                <option value="low">{ar ? 'منخفضة' : 'Low'}</option>
               </select>
               {actorRank >= 1 && (
                 <select
@@ -339,9 +356,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   onChange={(e) => setScopeFilter(e.target.value as 'all' | 'mine' | 'assigned_by_me')}
                   className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
                 >
-                  <option value="all">All Visible Tasks</option>
-                  <option value="mine">Assigned to Me</option>
-                  <option value="assigned_by_me">Requested by Me</option>
+                  <option value="all">{ar ? 'كل المهام المرئية' : 'All Visible Tasks'}</option>
+                  <option value="mine">{ar ? 'المسندة إليّ' : 'Assigned to Me'}</option>
+                  <option value="assigned_by_me">{ar ? 'المرسلة مني' : 'Requested by Me'}</option>
                 </select>
               )}
             </div>
@@ -349,7 +366,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
           {visibleTasks.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
-              No tasks match the current filter.
+              {ar ? 'لا توجد مهام تطابق التصفية الحالية.' : 'No tasks match the current filter.'}
             </div>
           ) : (
             <div className="space-y-3">
@@ -384,10 +401,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           <span
                             className={`rounded-md border px-2 py-0.5 font-semibold ${urgencyInfo.style}`}
                           >
-                            {urgencyInfo.label}
+                            {ar ? urgencyInfo.labelAr : urgencyInfo.labelEn}
                           </span>
                           <span className={`font-bold ${statusInfo.style}`}>
-                            · {statusInfo.label}
+                            · {ar ? statusInfo.labelAr : statusInfo.labelEn}
                           </span>
                           <span
                             className={`inline-flex items-center gap-1 tabular-nums font-semibold ${
@@ -399,14 +416,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
                             ) : (
                               <Clock className="h-3.5 w-3.5" />
                             )}
-                            Due {t.due_date}
-                            {isOverdue ? ' (Overdue)' : ''}
+                            {ar ? `الموعد: ${t.due_date}` : `Due ${t.due_date}`}
+                            {isOverdue ? (ar ? ' (متأخر)' : ' (Overdue)') : ''}
                           </span>
                         </div>
 
-                        <h3 className="text-base font-bold text-slate-900">{t.title}</h3>
+                        <h3 className="text-base font-bold text-slate-900 break-words" dir="auto">{t.title}</h3>
                         {t.description && (
-                          <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-600">
+                          <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-600 break-words" dir="auto">
                             {t.description}
                           </p>
                         )}
@@ -417,8 +434,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           type="button"
                           disabled={busyTaskId === t.id}
                           onClick={() => void handleDeleteTask(t.id)}
-                          aria-label="Delete task"
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                          aria-label={ar ? 'حذف المهمة' : 'Delete task'}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer shrink-0"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -426,15 +443,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs text-slate-600">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
                         <UserAvatar
-                          name={t.assigned_to_name || assigneeUser?.full_name || 'Teacher'}
+                          name={t.assigned_to_name || assigneeUser?.full_name || (ar ? 'معلم' : 'Teacher')}
                           avatarUrl={assigneeUser?.avatar_url}
                           size="xs"
                         />
-                        <span>
-                          Assigned to <strong className="text-slate-900">{t.assigned_to_name || assigneeUser?.full_name}</strong>
-                          {' · '}Requested by <strong className="text-slate-800">{t.created_by_name}</strong>
+                        <span className="break-words">
+                          {ar ? 'مسندة إلى ' : 'Assigned to '}
+                          <strong className="text-slate-900">{t.assigned_to_name || assigneeUser?.full_name}</strong>
+                          {' · '}
+                          {ar ? 'بطلب من ' : 'Requested by '}
+                          <strong className="text-slate-800">{t.created_by_name}</strong>
                           {creatorRoleText ? ` (${creatorRoleText})` : ''}
                         </span>
                       </div>
@@ -443,9 +463,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                         <div className="flex flex-wrap items-center gap-1.5">
                           {(
                             [
-                              { id: 'pending', label: 'Pending' },
-                              { id: 'in_progress', label: 'In Progress' },
-                              { id: 'completed', label: 'Complete' },
+                              { id: 'pending', label: ar ? 'قيد الانتظار' : 'Pending' },
+                              { id: 'in_progress', label: ar ? 'جارٍ التنفيذ' : 'In Progress' },
+                              { id: 'completed', label: ar ? 'إتمام' : 'Complete' },
                             ] as const
                           ).map((st) => (
                             <button
@@ -473,8 +493,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <input
                           type="text"
+                          dir="auto"
                           disabled={readOnly}
-                          placeholder="Add teacher progress note or handover remark…"
+                          placeholder={ar ? 'أضف ملاحظة المعلم أو ملخص التقدم…' : 'Add teacher progress note or handover remark…'}
                           value={draftNote}
                           onChange={(e) =>
                             setNoteDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))
@@ -490,7 +511,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                             }
                             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
                           >
-                            Save Note
+                            {ar ? 'حفظ الملاحظة' : 'Save Note'}
                           </button>
                         )}
                       </div>
