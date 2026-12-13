@@ -76,17 +76,13 @@ import {
   type UserRole,
   type VirtualPlatform,
 } from './server/store.ts';
-import {
-  findParentsForStudent,
-  getEnvWhatsAppSummary,
-  getWhatsAppProviderStatus,
-  normalizeWhatsAppPhone,
-  normalizeWhatsAppPreferences,
-  toPublicWhatsAppGatewayConfig,
-  triggerParentWhatsAppNotifications,
-  triggerParentWhatsAppNotificationsAndWait,
-  validateWhatsAppGatewayInput,
-} from './server/whatsapp.ts';
+
+function findParentsForStudent(studentId: string): StoredUser[] {
+  const db = getDb();
+  return db.users.filter(
+    (u) => u.role === 'parent' && Array.isArray(u.child_ids) && u.child_ids.includes(studentId),
+  );
+}
 
 interface AuthedRequest extends Request {
   authUser?: StoredUser;
@@ -3939,7 +3935,6 @@ async function startServer(): Promise<void> {
       id: `sch-${crypto.randomUUID()}`,
       name,
       district: district || undefined,
-      whatsapp_enabled: true,
       logo_url: null,
       created_by: actor.id,
       created_by_name: actor.full_name,
@@ -3997,7 +3992,6 @@ async function startServer(): Promise<void> {
       id: `sch-${crypto.randomUUID()}`,
       name: reqItem.name,
       district: reqItem.district,
-      whatsapp_enabled: true,
       logo_url: null,
       created_by: reqItem.requested_by,
       created_by_name: reqItem.requested_by_name,
@@ -4182,7 +4176,6 @@ async function startServer(): Promise<void> {
         id: school.id,
         name: school.name,
         district: school.district || undefined,
-        whatsapp_enabled: school.whatsapp_enabled !== false,
         logo_url: school.logo_url || null,
         logo_updated_at: school.logo_updated_at || null,
         background_url: school.background_url || null,
@@ -4224,7 +4217,7 @@ async function startServer(): Promise<void> {
       display: 'standalone',
       orientation: 'any',
       start_url: startUrl,
-      scope: '/',
+      scope: startUrl,
       icons: [
         {
           src: `/api/schools/${school.id}/pwa-icon/192.png?v=${ver}`,
@@ -4387,115 +4380,9 @@ async function startServer(): Promise<void> {
     res.json({ school });
   });
 
-  app.patch('/api/schools/:id/whatsapp', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const school = db.schools.find((s) => s.id === req.params.id);
-    if (!school) {
-      res.status(404).json({ error: 'School not found.' });
-      return;
-    }
-    if (typeof req.body?.whatsapp_enabled !== 'boolean') {
-      res.status(400).json({ error: 'whatsapp_enabled boolean is required.' });
-      return;
-    }
-    school.whatsapp_enabled = req.body.whatsapp_enabled;
-    school.updated_at = new Date().toISOString();
-    saveDb();
-    broadcastEvent('schools:updated', { school });
-    res.json({ school });
-  });
-
-  function buildOwnerWhatsAppOverview(db: StoredDatabase) {
-    const schoolConfigs = db.school_whatsapp_configs || {};
-    return {
-      platform_config: toPublicWhatsAppGatewayConfig(db.platform_whatsapp_config || null),
-      env_summary: getEnvWhatsAppSummary(),
-      effective_platform_status: getWhatsAppProviderStatus(null),
-      schools: db.schools.map((s) => ({
-        id: s.id,
-        name: s.name,
-        whatsapp_enabled: s.whatsapp_enabled !== false,
-        custom_config: toPublicWhatsAppGatewayConfig(schoolConfigs[s.id] || null),
-        effective_status: getWhatsAppProviderStatus(s.id),
-      })),
-    };
-  }
-
-  app.get('/api/owner/whatsapp-config', requireAuth, requireRole('owner'), (_req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    res.json(buildOwnerWhatsAppOverview(db));
-  });
-
-  app.put('/api/owner/whatsapp-config', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const validated = validateWhatsAppGatewayInput((req.body || {}) as Record<string, unknown>, {
-      existing: db.platform_whatsapp_config || null,
-    });
-    if (validated.ok === false) {
-      res.status(400).json({ error: validated.error });
-      return;
-    }
-    db.platform_whatsapp_config = validated.config;
-    saveDb();
-    broadcastEvent('schools:updated', { owner_whatsapp_updated: true });
-    res.json(buildOwnerWhatsAppOverview(db));
-  });
-
-  app.delete('/api/owner/whatsapp-config', requireAuth, requireRole('owner'), (_req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    db.platform_whatsapp_config = null;
-    saveDb();
-    broadcastEvent('schools:updated', { owner_whatsapp_updated: true });
-    res.json(buildOwnerWhatsAppOverview(db));
-  });
-
-  app.put('/api/owner/schools/:id/whatsapp-config', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const school = db.schools.find((s) => s.id === req.params.id);
-    if (!school) {
-      res.status(404).json({ error: 'School not found.' });
-      return;
-    }
-    if (!db.school_whatsapp_configs || typeof db.school_whatsapp_configs !== 'object') {
-      db.school_whatsapp_configs = {};
-    }
-    const validated = validateWhatsAppGatewayInput((req.body || {}) as Record<string, unknown>, {
-      existing: db.school_whatsapp_configs[school.id] || null,
-      platformFallback: db.platform_whatsapp_config || null,
-    });
-    if (validated.ok === false) {
-      res.status(400).json({ error: validated.error });
-      return;
-    }
-    db.school_whatsapp_configs[school.id] = validated.config;
-    school.updated_at = new Date().toISOString();
-    saveDb();
-    broadcastEvent('schools:updated', { school });
-    res.json(buildOwnerWhatsAppOverview(db));
-  });
-
-  app.delete('/api/owner/schools/:id/whatsapp-config', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const school = db.schools.find((s) => s.id === req.params.id);
-    if (!school) {
-      res.status(404).json({ error: 'School not found.' });
-      return;
-    }
-    if (db.school_whatsapp_configs && db.school_whatsapp_configs[school.id]) {
-      delete db.school_whatsapp_configs[school.id];
-    }
-    school.updated_at = new Date().toISOString();
-    saveDb();
-    broadcastEvent('schools:updated', { school });
-    res.json(buildOwnerWhatsAppOverview(db));
-  });
-
   app.delete('/api/schools/:id', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
     db.schools = db.schools.filter((s) => s.id !== req.params.id);
-    if (db.school_whatsapp_configs && db.school_whatsapp_configs[req.params.id]) {
-      delete db.school_whatsapp_configs[req.params.id];
-    }
     clearSchoolIconCache(String(req.params.id || ''));
     for (const u of db.users) {
       if (u.school_id === req.params.id) {
@@ -6241,159 +6128,6 @@ async function startServer(): Promise<void> {
     }
     saveDb();
     res.json({ user: toPublicUser(target) });
-  });
-
-  // --- PARENT WHATSAPP LINKING, PREFERENCES, TEST & LIVE NOTIFICATION FEED ---
-  function isWhatsAppEnabledForParent(db: ReturnType<typeof getDb>, actor: StoredUser): boolean {
-    if (actor.school_id) {
-      const school = db.schools.find((s) => s.id === actor.school_id);
-      if (school) return school.whatsapp_enabled !== false;
-    }
-    if (Array.isArray(actor.child_ids) && actor.child_ids.length > 0) {
-      const childSchoolIds = db.users
-        .filter((u) => actor.child_ids!.includes(u.id) && u.school_id)
-        .map((u) => u.school_id as string);
-      if (childSchoolIds.length > 0) {
-        return childSchoolIds.some((sid) => {
-          const s = db.schools.find((item) => item.id === sid);
-          return !s || s.whatsapp_enabled !== false;
-        });
-      }
-    }
-    return true;
-  }
-
-  function resolveParentSchoolId(db: ReturnType<typeof getDb>, actor: StoredUser): string | null {
-    if (actor.school_id) return actor.school_id;
-    if (Array.isArray(actor.child_ids) && actor.child_ids.length > 0) {
-      const childWithSchool = db.users.find(
-        (u) => actor.child_ids!.includes(u.id) && Boolean(u.school_id),
-      );
-      if (childWithSchool?.school_id) return childWithSchool.school_id;
-    }
-    return null;
-  }
-
-  app.get('/api/parent/whatsapp', requireAuth, requireRole('parent'), (req: AuthedRequest, res: Response) => {
-    const db = getDb();
-    const actor = req.authUser!;
-    const targetSchoolId = resolveParentSchoolId(db, actor);
-    const notifications = (db.whatsapp_notifications || [])
-      .filter((n) => n.parent_id === actor.id)
-      .slice(0, 50);
-    res.json({
-      school_whatsapp_enabled: isWhatsAppEnabledForParent(db, actor),
-      whatsapp_phone: actor.whatsapp_phone ?? null,
-      whatsapp_enabled: actor.whatsapp_enabled !== false,
-      whatsapp_linked_at: actor.whatsapp_linked_at ?? null,
-      whatsapp_preferences: normalizeWhatsAppPreferences(actor.whatsapp_preferences),
-      provider_status: getWhatsAppProviderStatus(targetSchoolId),
-      notifications,
-    });
-  });
-
-  app.put('/api/parent/whatsapp', requireAuth, requireRole('parent'), (req: AuthedRequest, res: Response) => {
-    if (req.isAddOnlyStaffView) {
-      res.status(403).json({ error: 'Read-only staff view cannot modify parent WhatsApp settings.' });
-      return;
-    }
-    const db = getDb();
-    const actor = req.authUser!;
-    if (!isWhatsAppEnabledForParent(db, actor)) {
-      res.status(403).json({
-        error: 'WhatsApp notifications have been disabled for this school by the Platform Owner.',
-      });
-      return;
-    }
-    const rawPhone = req.body?.whatsapp_phone ?? req.body?.phone;
-    const normalizedPhone = normalizeWhatsAppPhone(rawPhone);
-    if (!normalizedPhone) {
-      res.status(400).json({
-        error:
-          'Enter a valid WhatsApp phone number including country code (e.g. +201012345678 or +966501234567).',
-      });
-      return;
-    }
-
-    const rawEnabled = req.body?.whatsapp_enabled ?? req.body?.enabled;
-    const rawPrefs = req.body?.whatsapp_preferences ?? req.body?.preferences;
-    actor.whatsapp_phone = normalizedPhone;
-    actor.whatsapp_enabled = rawEnabled !== false;
-    actor.whatsapp_linked_at = actor.whatsapp_linked_at || new Date().toISOString();
-    actor.whatsapp_preferences = normalizeWhatsAppPreferences(rawPrefs);
-    saveDb();
-
-    const targetSchoolId = resolveParentSchoolId(db, actor);
-    res.json({
-      user: toPublicUser(actor),
-      whatsapp_phone: actor.whatsapp_phone,
-      whatsapp_enabled: actor.whatsapp_enabled,
-      whatsapp_linked_at: actor.whatsapp_linked_at,
-      whatsapp_preferences: actor.whatsapp_preferences,
-      provider_status: getWhatsAppProviderStatus(targetSchoolId),
-    });
-  });
-
-  app.delete('/api/parent/whatsapp', requireAuth, requireRole('parent'), (req: AuthedRequest, res: Response) => {
-    if (req.isAddOnlyStaffView) {
-      res.status(403).json({ error: 'Read-only staff view cannot unlink parent WhatsApp.' });
-      return;
-    }
-    const db = getDb();
-    const actor = req.authUser!;
-    actor.whatsapp_phone = null;
-    actor.whatsapp_enabled = false;
-    actor.whatsapp_linked_at = null;
-    saveDb();
-    const targetSchoolId = resolveParentSchoolId(db, actor);
-    res.json({
-      user: toPublicUser(actor),
-      provider_status: getWhatsAppProviderStatus(targetSchoolId),
-    });
-  });
-
-  app.post('/api/parent/whatsapp/test', requireAuth, requireRole('parent'), async (req: AuthedRequest, res: Response) => {
-    if (req.isAddOnlyStaffView) {
-      res.status(403).json({ error: 'Read-only staff view cannot send WhatsApp tests.' });
-      return;
-    }
-    const db = getDb();
-    const actor = req.authUser!;
-    if (!isWhatsAppEnabledForParent(db, actor)) {
-      res.status(403).json({
-        error: 'WhatsApp notifications have been disabled for this school by the Platform Owner.',
-      });
-      return;
-    }
-    if (!actor.whatsapp_phone) {
-      res.status(400).json({ error: 'Link and save your WhatsApp phone number first.' });
-      return;
-    }
-    const isAr =
-      req.body?.language === 'ar' ||
-      String(req.headers['accept-language'] || '').toLowerCase().startsWith('ar');
-    const targetSchoolId = resolveParentSchoolId(db, actor);
-    const school = targetSchoolId ? db.schools.find((s) => s.id === targetSchoolId) : null;
-    const childNames = db.users
-      .filter((u) => u.role === 'student' && actor.child_ids?.includes(u.id))
-      .map((u) => u.full_name)
-      .join(', ');
-
-    const created = await triggerParentWhatsAppNotificationsAndWait({
-      parents: [actor],
-      schoolId: targetSchoolId,
-      schoolName: school?.name || actor.school_name || 'Campfire',
-      category: 'test',
-      title: isAr ? 'تأكيد ربط واتساب' : 'WhatsApp Link Verified',
-      message: isAr
-        ? `مرحباً ${actor.full_name}، تم تفعيل إشعارات واتساب التلقائية لحسابك${childNames ? ` (${childNames})` : ''}. ستصلك تحديثات الحضور والواجبات والدرجات والرسائل تلقائياً.`
-        : `Hello ${actor.full_name}, automatic WhatsApp updates are active for your parent portal${childNames ? ` (${childNames})` : ''}. You will receive attendance, homework, marks, and school alerts here automatically.`,
-      onEvent: broadcastEvent,
-    });
-    res.json({
-      notification: created[0] || null,
-      provider_status: getWhatsAppProviderStatus(targetSchoolId),
-    });
   });
 
   app.delete('/api/users/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
@@ -8846,17 +8580,6 @@ async function startServer(): Promise<void> {
         tag: `att-${student.id}-${rec.date}`,
         dir: isArAtt ? 'rtl' : 'ltr',
       });
-      if (parents.length === 0) continue;
-      triggerParentWhatsAppNotifications({
-        parents,
-        student,
-        schoolId: rec.school_id ?? student.school_id ?? null,
-        schoolName: sch?.name || student.school_name || 'Campfire',
-        category: 'attendance',
-        title: attTitle,
-        message: attBody,
-        onEvent: broadcastEvent,
-      });
     }
 
     res.json({ updated });
@@ -8988,19 +8711,6 @@ async function startServer(): Promise<void> {
       matPushTargets.add(st.id);
       const parents = findParentsForStudent(st.id);
       parents.forEach((p) => matPushTargets.add(p.id));
-      if (parents.length === 0) continue;
-      triggerParentWhatsAppNotifications({
-        parents,
-        student: st,
-        schoolId: material.school_id ?? st.school_id ?? null,
-        schoolName: matSchool?.name || st.school_name || 'Campfire',
-        category: 'lessons',
-        title: isArMat ? 'محتوى تعليمي جديد' : 'New Course Material',
-        message: isArMat
-          ? `تمت إضافة "${title}"${matSub ? ` في مادة ${matSub.name}` : ''} للطالب/ة ${st.full_name} بواسطة ${actor.full_name}.`
-          : `New ${type.toUpperCase()} material "${title}"${matSub ? ` (${matSub.name})` : ''} was posted for ${st.full_name} by ${actor.full_name}.`,
-        onEvent: broadcastEvent,
-      });
     }
     if (matPushTargets.size > 0) {
       void sendDevicePushToUsers(Array.from(matPushTargets), {
@@ -9157,19 +8867,6 @@ async function startServer(): Promise<void> {
       lesPushTargets.add(st.id);
       const parents = findParentsForStudent(st.id);
       parents.forEach((p) => lesPushTargets.add(p.id));
-      if (parents.length === 0) continue;
-      triggerParentWhatsAppNotifications({
-        parents,
-        student: st,
-        schoolId: lesson.school_id ?? st.school_id ?? null,
-        schoolName: lesSchool?.name || st.school_name || 'Campfire',
-        category: 'lessons',
-        title: isArLes ? 'حصة مباشرة جديدة' : 'New Virtual Lesson Scheduled',
-        message: isArLes
-          ? `تمت جدولة حصة "${title}"${lesSub ? ` (${lesSub.name})` : ''} للطالب/ة ${st.full_name} بتاريخ ${lesson.scheduled_at.replace('T', ' ').slice(0, 16)}.`
-          : `Live lesson "${title}"${lesSub ? ` (${lesSub.name})` : ''} scheduled for ${st.full_name} at ${lesson.scheduled_at.replace('T', ' ').slice(0, 16)}.`,
-        onEvent: broadcastEvent,
-      });
     }
     if (lesPushTargets.size > 0) {
       void sendDevicePushToUsers(Array.from(lesPushTargets), {
@@ -10125,19 +9822,6 @@ async function startServer(): Promise<void> {
           dir: isArQuiz ? 'rtl' : 'ltr',
         });
       }
-      if (parents.length > 0) {
-        const sch = db.schools.find((s) => s.id === (quiz.school_id ?? actor.school_id));
-        triggerParentWhatsAppNotifications({
-          parents,
-          student: actor,
-          schoolId: actor.school_id ?? quiz.school_id ?? null,
-          schoolName: sch?.name || actor.school_name || 'Campfire',
-          category: 'marks',
-          title: qTitle,
-          message: qBody,
-          onEvent: broadcastEvent,
-        });
-      }
     }
     res.json({
       submission: {
@@ -10324,17 +10008,6 @@ async function startServer(): Promise<void> {
         body: markBody,
         tag: `quiz-mark-${quiz.id}-${st.id}`,
         dir: isArMark ? 'rtl' : 'ltr',
-      });
-      if (parents.length === 0) continue;
-      triggerParentWhatsAppNotifications({
-        parents,
-        student: st,
-        schoolId: st.school_id ?? getQuizSchoolId(quiz) ?? null,
-        schoolName: quizSchool?.name || st.school_name || 'Campfire',
-        category: 'marks',
-        title: markTitle,
-        message: markBody,
-        onEvent: broadcastEvent,
       });
     }
 
@@ -11473,37 +11146,9 @@ async function startServer(): Promise<void> {
     const msgPreview = body ? body.slice(0, 260) : (isArMsg ? 'مرفق جديد' : 'New attachment');
     const directPushTitle = isArMsg ? `رسالة من ${actor.full_name}` : `Message from ${actor.full_name}`;
     const directPushRecipients = [recipientId];
-    if (recipient.role === 'parent') {
-      const sch = db.schools.find((s) => s.id === (recipient.school_id ?? actor.school_id));
-      triggerParentWhatsAppNotifications({
-        parents: [recipient],
-        schoolId: recipient.school_id ?? actor.school_id ?? null,
-        schoolName: sch?.name || recipient.school_name || 'Campfire',
-        category: 'messages',
-        title: directPushTitle,
-        message: msgPreview,
-        onEvent: broadcastEvent,
-      });
-    } else if (recipient.role === 'student' && actor.role !== 'student') {
+    if (recipient.role === 'student' && actor.role !== 'student') {
       const parents = findParentsForStudent(recipient.id);
       parents.forEach((p) => directPushRecipients.push(p.id));
-      if (parents.length > 0) {
-        const sch = db.schools.find((s) => s.id === (recipient.school_id ?? actor.school_id));
-        triggerParentWhatsAppNotifications({
-          parents,
-          student: recipient,
-          schoolId: recipient.school_id ?? actor.school_id ?? null,
-          schoolName: sch?.name || recipient.school_name || 'Campfire',
-          category: 'messages',
-          title: isArMsg
-            ? `رسالة مدرسية للطالب/ة ${recipient.full_name}`
-            : `School Message for ${recipient.full_name}`,
-          message: isArMsg
-            ? `من ${actor.full_name}: ${msgPreview}`
-            : `From ${actor.full_name}: ${msgPreview}`,
-          onEvent: broadcastEvent,
-        });
-      }
     }
     void sendDevicePushToUsers(directPushRecipients, {
       title: directPushTitle,
@@ -11633,35 +11278,9 @@ async function startServer(): Promise<void> {
     const bcastPushTargets = new Set<string>(Array.from(recipientSet));
     for (const rec of recipients) {
       if (rec.id === actor.id) continue;
-      if (rec.role === 'parent') {
-        const sch = db.schools.find((s) => s.id === (rec.school_id ?? actor.school_id));
-        triggerParentWhatsAppNotifications({
-          parents: [rec],
-          schoolId: rec.school_id ?? actor.school_id ?? null,
-          schoolName: sch?.name || rec.school_name || 'Campfire',
-          category: 'messages',
-          title: `${broadcastLabel} — ${actor.full_name}`,
-          message: bcastPreview,
-          onEvent: broadcastEvent,
-        });
-      } else if (rec.role === 'student') {
+      if (rec.role === 'student') {
         const parents = findParentsForStudent(rec.id);
         parents.forEach((p) => bcastPushTargets.add(p.id));
-        if (parents.length > 0) {
-          const sch = db.schools.find((s) => s.id === (rec.school_id ?? actor.school_id));
-          triggerParentWhatsAppNotifications({
-            parents,
-            student: rec,
-            schoolId: rec.school_id ?? actor.school_id ?? null,
-            schoolName: sch?.name || rec.school_name || 'Campfire',
-            category: 'messages',
-            title: `${broadcastLabel} (${rec.full_name})`,
-            message: isArBcast
-              ? `إعلان من ${actor.full_name}: ${bcastPreview}`
-              : `Announcement from ${actor.full_name}: ${bcastPreview}`,
-            onEvent: broadcastEvent,
-          });
-        }
       }
     }
     if (bcastPushTargets.size > 0) {
@@ -12518,18 +12137,6 @@ async function startServer(): Promise<void> {
             tag: `cert-weekly-${st.id}-${weekStart}`,
             dir: isArCert ? 'rtl' : 'ltr',
           });
-          if (parents.length > 0) {
-            triggerParentWhatsAppNotifications({
-              parents,
-              student: st,
-              schoolId: st.school_id ?? bucket.schoolId ?? null,
-              schoolName: sch?.name || st.school_name || 'Campfire',
-              category: 'certificates',
-              title: certTitle,
-              message: certBody,
-              onEvent: broadcastEvent,
-            });
-          }
         }
       }
     }
@@ -12623,18 +12230,6 @@ async function startServer(): Promise<void> {
         tag: `cert-issue-${cert.id}`,
         dir: isArCert ? 'rtl' : 'ltr',
       });
-      if (parents.length > 0) {
-        triggerParentWhatsAppNotifications({
-          parents,
-          student,
-          schoolId: student.school_id ?? actor.school_id ?? null,
-          schoolName: studentSchool?.name || student.school_name || 'Campfire',
-          category: 'certificates',
-          title: certTitle,
-          message: certBody,
-          onEvent: broadcastEvent,
-        });
-      }
     }
 
     saveDb();
@@ -13483,7 +13078,6 @@ async function startServer(): Promise<void> {
 
     if (plan.share_with_parents) {
       const planSub = plan.subject_id ? db.subjects.find((s) => s.id === plan.subject_id) : null;
-      const planSchool = db.schools.find((s) => s.id === plan.school_id);
       const isArPlan =
         req.body?.language === 'ar' ||
         containsArabicText(plan.title) ||
@@ -13491,20 +13085,19 @@ async function startServer(): Promise<void> {
       const matchingStudents = db.users.filter(
         (u) => u.role === 'student' && doesPlanTargetStudent(u, plan),
       );
+      const planPushTargets = new Set<string>();
       for (const st of matchingStudents) {
-        const parents = findParentsForStudent(st.id);
-        if (parents.length === 0) continue;
-        triggerParentWhatsAppNotifications({
-          parents,
-          student: st,
-          schoolId: plan.school_id ?? st.school_id ?? null,
-          schoolName: planSchool?.name || st.school_name || 'Campfire',
-          category: 'weekly_plans',
+        planPushTargets.add(st.id);
+        findParentsForStudent(st.id).forEach((p) => planPushTargets.add(p.id));
+      }
+      if (planPushTargets.size > 0) {
+        void sendDevicePushToUsers(Array.from(planPushTargets), {
           title: isArPlan ? 'خطة أسبوعية جديدة' : 'New Weekly Learning Plan',
-          message: isArPlan
-            ? `تمت مشاركة خطة "${plan.title}"${planSub ? ` (${planSub.name})` : ''} للأسبوع (${plan.week_start} – ${plan.week_end}) للطالب/ة ${st.full_name}.`
-            : `Weekly plan "${plan.title}"${planSub ? ` (${planSub.name})` : ''} for ${plan.week_start} – ${plan.week_end} was shared for ${st.full_name}.`,
-          onEvent: broadcastEvent,
+          body: isArPlan
+            ? `تمت مشاركة خطة "${plan.title}"${planSub ? ` (${planSub.name})` : ''} للأسبوع (${plan.week_start} – ${plan.week_end}).`
+            : `Weekly plan "${plan.title}"${planSub ? ` (${planSub.name})` : ''} (${plan.week_start} – ${plan.week_end}) is now available.`,
+          tag: `plan-${plan.id}`,
+          dir: isArPlan ? 'rtl' : 'ltr',
         });
       }
     }
@@ -13627,7 +13220,6 @@ async function startServer(): Promise<void> {
 
     if (plan.share_with_parents && !wasSharedWithParents) {
       const planSub = plan.subject_id ? db.subjects.find((s) => s.id === plan.subject_id) : null;
-      const planSchool = db.schools.find((s) => s.id === (plan.school_id ?? creator?.school_id));
       const isArPlan =
         req.body?.language === 'ar' ||
         containsArabicText(plan.title) ||
@@ -13635,20 +13227,19 @@ async function startServer(): Promise<void> {
       const matchingStudents = db.users.filter(
         (u) => u.role === 'student' && doesPlanTargetStudent(u, plan),
       );
+      const planPushTargets = new Set<string>();
       for (const st of matchingStudents) {
-        const parents = findParentsForStudent(st.id);
-        if (parents.length === 0) continue;
-        triggerParentWhatsAppNotifications({
-          parents,
-          student: st,
-          schoolId: plan.school_id ?? st.school_id ?? null,
-          schoolName: planSchool?.name || st.school_name || 'Campfire',
-          category: 'weekly_plans',
+        planPushTargets.add(st.id);
+        findParentsForStudent(st.id).forEach((p) => planPushTargets.add(p.id));
+      }
+      if (planPushTargets.size > 0) {
+        void sendDevicePushToUsers(Array.from(planPushTargets), {
           title: isArPlan ? 'تمت مشاركة الخطة الأسبوعية' : 'Weekly Learning Plan Shared',
-          message: isArPlan
-            ? `أصبحت خطة "${plan.title}"${planSub ? ` (${planSub.name})` : ''} للأسبوع (${plan.week_start} – ${plan.week_end}) متاحة لمتابعة ${st.full_name}.`
-            : `Weekly plan "${plan.title}"${planSub ? ` (${planSub.name})` : ''} (${plan.week_start} – ${plan.week_end}) is now available for ${st.full_name}.`,
-          onEvent: broadcastEvent,
+          body: isArPlan
+            ? `أصبحت خطة "${plan.title}"${planSub ? ` (${planSub.name})` : ''} للأسبوع (${plan.week_start} – ${plan.week_end}) متاحة الآن.`
+            : `Weekly plan "${plan.title}"${planSub ? ` (${planSub.name})` : ''} (${plan.week_start} – ${plan.week_end}) is now available.`,
+          tag: `plan-${plan.id}`,
+          dir: isArPlan ? 'rtl' : 'ltr',
         });
       }
     }
@@ -13855,19 +13446,6 @@ async function startServer(): Promise<void> {
       hwPushTargets.add(st.id);
       const parents = findParentsForStudent(st.id);
       parents.forEach((p) => hwPushTargets.add(p.id));
-      if (parents.length === 0) continue;
-      triggerParentWhatsAppNotifications({
-        parents,
-        student: st,
-        schoolId: hw.school_id ?? st.school_id ?? null,
-        schoolName: hwSchool?.name || st.school_name || 'Campfire',
-        category: 'homework',
-        title: isArHw ? 'واجب منزلي جديد' : 'New Homework Assigned',
-        message: isArHw
-          ? `تم إسناد واجب "${hw.title}"${hwSubName ? ` (${hwSubName})` : ''}${hw.assigned_pages ? ` — الصفحات: ${hw.assigned_pages}` : ''} للطالب/ة ${st.full_name}. موعد التسليم: ${hw.due_date}.`
-          : `New homework "${hw.title}"${hwSubName ? ` (${hwSubName})` : ''}${hw.assigned_pages ? ` — Pages: ${hw.assigned_pages}` : ''} assigned to ${st.full_name}. Due: ${hw.due_date}.`,
-        onEvent: broadcastEvent,
-      });
     }
     if (hwPushTargets.size > 0) {
       void sendDevicePushToUsers(Array.from(hwPushTargets), {
@@ -14095,18 +13673,6 @@ async function startServer(): Promise<void> {
           record.notified_parent_ids = notifiedIds;
           record.last_notified_at = now;
           record.last_notified_signature = signature;
-
-          const hwSchool = db.schools.find((s) => s.id === (hw.school_id ?? student.school_id));
-          triggerParentWhatsAppNotifications({
-            parents: linkedParents,
-            student,
-            schoolId: hw.school_id ?? student.school_id ?? null,
-            schoolName: hwSchool?.name || student.school_name || 'Campfire',
-            category: 'homework',
-            title: isArNotice ? 'تنبيه الواجب المنزلي' : 'Homework Alert',
-            message: msgBody,
-            onEvent: broadcastEvent,
-          });
         }
       } else if (status === 'completed') {
         const linkedParents = db.users.filter(
@@ -14126,19 +13692,6 @@ async function startServer(): Promise<void> {
           tag: `hw-done-${hw.id}-${student.id}`,
           dir: isArDone ? 'rtl' : 'ltr',
         });
-        if (linkedParents.length > 0) {
-          const hwSchool = db.schools.find((s) => s.id === (hw.school_id ?? student.school_id));
-          triggerParentWhatsAppNotifications({
-            parents: linkedParents,
-            student,
-            schoolId: hw.school_id ?? student.school_id ?? null,
-            schoolName: hwSchool?.name || student.school_name || 'Campfire',
-            category: 'homework',
-            title: doneTitle,
-            message: doneBody,
-            onEvent: broadcastEvent,
-          });
-        }
       }
 
       const notifiedNames = (record.notified_parent_ids || [])
@@ -14185,6 +13738,23 @@ async function startServer(): Promise<void> {
     return getDb().schools.find((s) => s.id === schoolId) || null;
   }
 
+  function resolveAuthenticatedSchoolRedirectPath(req: Request): string | null {
+    if (req.method !== 'GET' || req.path !== '/') return null;
+    if (typeof req.query?.school === 'string' && req.query.school.trim()) return null;
+    const cookies = parseCookies(req);
+    const cookieToken = cookies[SESSION_COOKIE_NAME]?.trim();
+    if (!cookieToken) return null;
+    const verified = verifyPersistentSessionToken(cookieToken);
+    if (!verified) return null;
+    const db = getDb();
+    const user = db.users.find((u) => u.id === verified.uid);
+    if (!user || (user.session_version ?? 1) !== (verified.sv ?? 1)) return null;
+    if (user.role === 'owner' || !user.school_id) return null;
+    const school = db.schools.find((s) => s.id === user.school_id);
+    if (!school) return null;
+    return `/s/${school.id}`;
+  }
+
   function applySchoolPwaMetaToHtml(
     html: string,
     school: StoredDatabase['schools'][number],
@@ -14192,6 +13762,7 @@ async function startServer(): Promise<void> {
     const safeId = escapeHtmlAttr(school.id);
     const safeTitle = escapeHtmlAttr(school.name);
     const safeShort = escapeHtmlAttr(makeSchoolShortName(school.name));
+    const safeDesc = escapeHtmlAttr(`${school.name} — Dedicated School & Classroom Application`);
     const ver = encodeURIComponent(school.updated_at || school.logo_updated_at || school.logo_url || '1');
     const manifestHref = `/api/schools/${safeId}/manifest.webmanifest?v=${ver}`;
     const touchHref = `/api/schools/${safeId}/pwa-icon/180.png?v=${ver}`;
@@ -14205,6 +13776,10 @@ async function startServer(): Promise<void> {
     let out = html
       .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
       .replace(
+        /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+        `<meta name="description" content="${safeDesc}" />`,
+      )
+      .replace(
         /<meta\s+name="theme-color"\s+content="[^"]*"\s*\/?>/i,
         `<meta name="theme-color" content="${themeColor}" />`,
       )
@@ -14217,6 +13792,10 @@ async function startServer(): Promise<void> {
         `<meta property="og:title" content="${safeTitle}" />`,
       )
       .replace(
+        /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+        `<meta property="og:description" content="${safeDesc}" />`,
+      )
+      .replace(
         /<link\s+rel="apple-touch-icon"[^>]*\/?>/i,
         `<link rel="apple-touch-icon" sizes="180x180" href="${touchHref}" />`,
       )
@@ -14225,19 +13804,13 @@ async function startServer(): Promise<void> {
         `<link rel="icon" type="image/png" sizes="192x192" href="${icon192Href}" />`,
       )
       .replace(/<link\s+rel="icon"\s+type="image\/svg\+xml"[^>]*\/?>\s*/i, '')
-      .replace(/<link\s+rel="alternate icon"[^>]*\/?>\s*/i, '');
+      .replace(/<link\s+rel="alternate icon"[^>]*\/?>\s*/i, '')
+      .replace(/<link\s+rel="manifest"[^>]*\/?>\s*/gi, '');
 
-    if (/<link\s+rel="manifest"[^>]*\/?>/i.test(out)) {
-      out = out.replace(
-        /<link\s+rel="manifest"[^>]*\/?>/i,
-        `<link rel="manifest" href="${manifestHref}" />`,
-      );
-    } else {
-      out = out.replace(
-        /<\/head>/i,
-        `    <link rel="manifest" href="${manifestHref}" />\n  </head>`,
-      );
-    }
+    out = out.replace(
+      /<\/head>/i,
+      `    <link rel="manifest" href="${manifestHref}" />\n  </head>`,
+    );
     return out;
   }
 
@@ -14252,6 +13825,11 @@ async function startServer(): Promise<void> {
       appType: 'spa',
     });
     app.use(async (req, res, next) => {
+      const redirectTo = resolveAuthenticatedSchoolRedirectPath(req);
+      if (redirectTo) {
+        res.redirect(302, redirectTo);
+        return;
+      }
       const school = resolveRequestedSchoolForHtml(req);
       if (!school) {
         next();
@@ -14270,8 +13848,13 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(distDir, { index: false }));
     app.get('*', (req, res) => {
+      const redirectTo = resolveAuthenticatedSchoolRedirectPath(req);
+      if (redirectTo) {
+        res.redirect(302, redirectTo);
+        return;
+      }
       const indexPath = path.join(distDir, 'index.html');
       const school = resolveRequestedSchoolForHtml(req);
       if (!school || !fs.existsSync(indexPath)) {

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   CheckCheck,
   ExternalLink,
@@ -12,6 +13,7 @@ import {
   Paperclip,
   Plus,
   Presentation,
+  Search,
   Send,
   Trash2,
   Users,
@@ -103,6 +105,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
   // Direct Messages state
   const [contacts, setContacts] = useState<ContactItem[]>([]);
+  const [contactSearch, setContactSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(initialContactId);
   const [messages, setMessages] = useState<DirectMessage[]>([]);
 
@@ -135,6 +138,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const messageInputRef = useRef<HTMLInputElement>(null);
 
   const yearGroupOptions = useMemo(() => {
     const names = new Set<string>();
@@ -176,13 +180,24 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         return a.full_name.localeCompare(b.full_name);
       });
       setContacts(sorted);
-      if (!selectedId && sorted.length) {
-        setSelectedId(initialContactId || sorted[0].id);
+      if (initialContactId && sorted.some((c) => c.id === initialContactId)) {
+        setSelectedId((prev) => prev || initialContactId);
+      } else {
+        setSelectedId((prev) => (prev && sorted.some((c) => c.id === prev) ? prev : null));
       }
     } catch (err: any) {
       onNotify(err.message, 'error');
     }
-  }, [initialContactId, onNotify, selectedId]);
+  }, [initialContactId, onNotify]);
+
+  const filteredContacts = useMemo(() => {
+    const q = contactSearch.trim().toLowerCase();
+    if (!q) return contacts;
+    return contacts.filter((c) => {
+      const haystack = `${c.full_name} ${c.role} ${c.school_name || ''} ${c.year_group || ''}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [contactSearch, contacts]);
 
   const loadThread = useCallback(
     async (otherId: string) => {
@@ -207,15 +222,11 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         (a, b) => (Date.parse(b.last_message_at || '') || 0) - (Date.parse(a.last_message_at || '') || 0),
       );
       setGroups(list);
-      if (!selectedGroupId && list.length > 0) {
-        setSelectedGroupId(list[0].id);
-      } else if (selectedGroupId && !list.some((g) => g.id === selectedGroupId)) {
-        setSelectedGroupId(list[0]?.id || null);
-      }
+      setSelectedGroupId((prev) => (prev && list.some((g) => g.id === prev) ? prev : null));
     } catch {
       setGroups([]);
     }
-  }, [selectedGroupId]);
+  }, []);
 
   const loadGroupMessages = useCallback(
     async (groupId: string) => {
@@ -240,14 +251,27 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
   useEffect(() => {
     if (mode === 'direct' && selectedId) {
       loadThread(selectedId);
+    } else if (!selectedId) {
+      setMessages([]);
     }
   }, [loadThread, mode, selectedId, realtimeTick]);
 
   useEffect(() => {
     if (mode === 'groups' && selectedGroupId) {
       loadGroupMessages(selectedGroupId);
+    } else if (!selectedGroupId) {
+      setGroupMessages([]);
     }
   }, [loadGroupMessages, mode, selectedGroupId, realtimeTick]);
+
+  useEffect(() => {
+    if ((mode === 'direct' && selectedId) || (mode === 'groups' && selectedGroupId)) {
+      const id = window.setTimeout(() => {
+        messageInputRef.current?.focus();
+      }, 60);
+      return () => window.clearTimeout(id);
+    }
+  }, [mode, selectedGroupId, selectedId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -576,6 +600,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
           <span className="hidden sm:inline">{lang === 'ar' ? 'رابط' : 'Link'}</span>
         </button>
         <input
+          ref={messageInputRef}
           type="text"
           dir="auto"
           disabled={disabledSend}
@@ -677,228 +702,278 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
         {/* MODE 1: DIRECT MESSAGES */}
         {mode === 'direct' && (
-          <div className="grid grid-cols-1 flex-1 min-h-0 overflow-hidden sm:grid-cols-12">
-            <div className="max-h-44 sm:max-h-none overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-e">
-              {contacts.length === 0 ? (
-                <p className="p-3 text-xs text-slate-500">
-                  {lang === 'ar' ? 'لا توجد جهات اتصال متاحة بعد.' : 'No contacts available yet.'}
-                </p>
-              ) : (
-                <div className="space-y-1.5">
-                  {contacts.map((c) => {
-                    const active = c.id === selectedId;
-                    const presence = onlineUsers.find((u) => u.id === c.id);
-                    const isOnline = Boolean(presence?.online);
-                    const statusLabel = presence
-                      ? isOnline
-                        ? lang === 'ar' ? 'متصل الآن' : 'Online now'
-                        : formatOfflineDuration(presence.last_seen_at, presence.offline_duration_sec)
-                      : c.last_seen_at
-                        ? formatOfflineDuration(c.last_seen_at)
-                        : null;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setSelectedId(c.id)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-start transition-colors cursor-pointer ${
-                          active ? 'bg-teal-600 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'
-                        }`}
-                      >
-                        <div className="flex flex-1 items-center gap-2.5 min-w-0">
-                          <UserAvatar
-                            name={c.full_name}
-                            avatarUrl={c.avatar_url}
-                            size="sm"
-                            online={isOnline}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-1.5">
-                              <p className="truncate text-xs font-bold">{c.full_name}</p>
-                              {c.last_message_at && (
-                                <span
-                                  className={`shrink-0 text-[10px] tabular-nums ${
-                                    active ? 'text-teal-100' : 'text-slate-400'
-                                  }`}
-                                >
-                                  {new Date(c.last_message_at).toLocaleTimeString([], {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  })}
-                                </span>
-                              )}
-                            </div>
-                            <p
-                              className={`truncate text-[11px] capitalize ${
-                                active ? 'text-teal-100' : 'text-slate-500'
-                              }`}
-                            >
-                              {c.role === 'owner'
-                                ? t('role_owner', 'Platform Owner')
-                                : c.role === 'admin'
-                                  ? t('role_admin', 'School Admin')
-                                  : c.role === 'teacher'
-                                    ? t('role_teacher', 'Teacher')
-                                    : c.role === 'parent'
-                                      ? t('role_parent', 'Parent')
-                                      : c.role === 'student'
-                                        ? t('role_student', 'Student')
-                                        : c.role}
-                              {c.year_group
-                                ? ` · ${c.year_group}`
-                                : c.role !== 'owner' && c.school_name
-                                  ? ` · ${c.school_name}`
-                                  : ''}
-                            </p>
-                            {c.last_message_preview ? (
-                              <p
-                                dir="auto"
-                                className={`truncate text-[10px] ${
-                                  active ? 'text-teal-50' : 'text-slate-500'
-                                }`}
-                              >
-                                {c.last_message_sender_id === currentUser.id ? (lang === 'ar' ? 'أنت: ' : 'You: ') : ''}
-                                {c.last_message_preview}
-                              </p>
-                            ) : (
-                              statusLabel && (
-                                <p
-                                  className={`truncate text-[10px] font-semibold ${
-                                    active
-                                      ? 'text-teal-50'
-                                      : isOnline
-                                        ? 'text-emerald-700'
-                                        : 'text-slate-400'
-                                  }`}
-                                >
-                                  {statusLabel}
-                                </p>
-                              )
-                            )}
-                          </div>
-                        </div>
-                        {Boolean(c.unread_count && c.unread_count > 0 && !active) && (
-                          <span className="ms-2 tabular-nums text-xs font-bold text-rose-600">
-                            {c.unread_count}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-col overflow-hidden sm:col-span-8">
-              {selectedId && (() => {
-                const selectedContact = contacts.find((c) => c.id === selectedId);
-                if (!selectedContact) return null;
-                const presence = onlineUsers.find((u) => u.id === selectedContact.id);
-                const isOnline = Boolean(presence?.online);
-                const statusText = presence
-                  ? isOnline
-                    ? lang === 'ar' ? 'متصل الآن' : 'Online now'
-                    : formatOfflineDuration(presence.last_seen_at, presence.offline_duration_sec)
-                  : formatOfflineDuration(selectedContact.last_seen_at);
-                return (
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <UserAvatar
-                        name={selectedContact.full_name}
-                        avatarUrl={selectedContact.avatar_url}
-                        size="xs"
-                        online={isOnline}
-                      />
-                      <span className="truncate text-xs font-bold text-slate-900">
-                        {selectedContact.full_name}
-                      </span>
-                    </div>
-                    <span
-                      className={`shrink-0 text-[11px] font-semibold ${
-                        isOnline ? 'text-emerald-700' : 'text-slate-500'
-                      }`}
-                    >
-                      {statusText}
-                    </span>
-                  </div>
-                );
-              })()}
-              <div className="flex-1 space-y-3 overflow-y-auto bg-white p-4">
-                {!selectedId ? (
-                  <p className="py-12 text-center text-sm text-slate-500">
-                    {lang === 'ar' ? 'اختر جهة اتصال لبدء المحادثة.' : 'Select a contact to start messaging.'}
+          <div className="flex flex-1 min-h-0 overflow-hidden sm:grid sm:grid-cols-12">
+            <div
+              className={`${
+                selectedId ? 'hidden sm:flex sm:col-span-4 sm:border-e' : 'flex w-full sm:col-span-12'
+              } min-h-0 flex-col overflow-hidden border-slate-200 bg-slate-50`}
+            >
+              <div className="border-b border-slate-200 bg-white/80 p-3 space-y-2">
+                {!selectedId && (
+                  <p className="text-xs font-semibold text-slate-600">
+                    {lang === 'ar'
+                      ? 'اختر شخصاً من القائمة لفتح منطقة المراسلة.'
+                      : 'Select someone below to open the messaging area.'}
                   </p>
-                ) : messages.length === 0 ? (
-                  <p className="py-12 text-center text-sm text-slate-500">
-                    {lang === 'ar' ? 'لا توجد رسائل بعد. ابدأ التحية أو أرفق ملفاً!' : 'No messages yet. Say hello or attach a file!'}
-                  </p>
-                ) : (
-                  messages.map((m) => {
-                    const isMe = m.sender_id === currentUser.id;
-                    const atts = m.attachments || [];
-                    return (
-                      <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
-                        <div
-                          className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm space-y-2 ${
-                            isMe ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-900'
-                          }`}
-                        >
-                          {m.broadcast_label && (
-                            <p
-                              className={`text-[10px] font-bold uppercase tracking-wide ${
-                                isMe ? 'text-teal-100' : 'text-amber-700'
-                              }`}
-                            >
-                              {t('msg_broadcast', 'Broadcast')} · {m.broadcast_label}
-                            </p>
-                          )}
-                          {m.body && <p dir="auto" className="whitespace-pre-wrap">{m.body}</p>}
-                          {renderAttachments(atts, isMe)}
-                          <div className={`flex items-center justify-between gap-2 text-[10px] ${isMe ? 'text-teal-100' : 'text-slate-400'}`}>
-                            <span>
-                              {new Date(m.created_at).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </span>
-                            {isMe && (
-                              m.read ? (
-                                <span className="inline-flex items-center gap-0.5 font-semibold text-white">
-                                  <CheckCheck className="h-3 w-3" />
-                                  {lang === 'ar' ? 'تمت القراءة' : 'Seen'}
-                                  {m.read_at ? ` · ${new Date(m.read_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-0.5 opacity-80">
-                                  <Check className="h-3 w-3" />
-                                  {lang === 'ar' ? 'تم الإرسال' : 'Sent'}
-                                </span>
-                              )
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
                 )}
-                <div ref={bottomRef} />
+                <div className="relative">
+                  <Search className="pointer-events-none absolute start-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    dir="auto"
+                    value={contactSearch}
+                    onChange={(e) => setContactSearch(e.target.value)}
+                    placeholder={lang === 'ar' ? 'ابحث بالاسم أو الدور…' : 'Search people by name or role…'}
+                    className="w-full rounded-lg border border-slate-300 bg-white py-1.5 ps-8 pe-3 text-xs focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
               </div>
 
-              {readOnly ? (
-                <div className="border-t border-slate-200 bg-amber-50 px-4 py-2.5 text-center text-xs font-semibold text-amber-800">
-                  {lang === 'ar'
-                    ? 'عرض للقراءة فقط: يمكنك استعراض المحادثات دون إرسال رسائل.'
-                    : 'Read-Only View: You can read conversations on this staff account, but cannot send messages.'}
-                </div>
-              ) : (
-                renderAttachmentBar(
-                  handleSendDirect,
-                  !selectedId,
-                  t('msg_placeholder', 'Type a message…'),
-                  t('msg_send', 'Send'),
-                )
-              )}
+              <div className="flex-1 min-h-0 overflow-y-auto p-3">
+                {filteredContacts.length === 0 ? (
+                  <p className="p-3 text-xs text-slate-500">
+                    {contacts.length === 0
+                      ? lang === 'ar'
+                        ? 'لا توجد جهات اتصال متاحة بعد.'
+                        : 'No contacts available yet.'
+                      : lang === 'ar'
+                        ? 'لا توجد نتائج مطابقة للبحث.'
+                        : 'No matching contacts found.'}
+                  </p>
+                ) : (
+                  <div className={selectedId ? 'space-y-1.5' : 'grid grid-cols-1 gap-2 sm:grid-cols-2'}>
+                    {filteredContacts.map((c) => {
+                      const active = c.id === selectedId;
+                      const presence = onlineUsers.find((u) => u.id === c.id);
+                      const isOnline = Boolean(presence?.online);
+                      const statusLabel = presence
+                        ? isOnline
+                          ? lang === 'ar' ? 'متصل الآن' : 'Online now'
+                          : formatOfflineDuration(presence.last_seen_at, presence.offline_duration_sec)
+                        : c.last_seen_at
+                          ? formatOfflineDuration(c.last_seen_at)
+                          : null;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setSelectedId(c.id)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-start transition-colors cursor-pointer ${
+                            active
+                              ? 'border-teal-600 bg-teal-600 text-white'
+                              : 'border-slate-200/80 bg-white text-slate-800 hover:border-teal-300 hover:bg-teal-50/40'
+                          }`}
+                        >
+                          <div className="flex flex-1 items-center gap-2.5 min-w-0">
+                            <UserAvatar
+                              name={c.full_name}
+                              avatarUrl={c.avatar_url}
+                              size="sm"
+                              online={isOnline}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <p className="truncate text-xs font-bold">{c.full_name}</p>
+                                {c.last_message_at && (
+                                  <span
+                                    className={`shrink-0 text-[10px] tabular-nums ${
+                                      active ? 'text-teal-100' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {new Date(c.last_message_at).toLocaleTimeString([], {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </span>
+                                )}
+                              </div>
+                              <p
+                                className={`truncate text-[11px] capitalize ${
+                                  active ? 'text-teal-100' : 'text-slate-500'
+                                }`}
+                              >
+                                {c.role === 'owner'
+                                  ? t('role_owner', 'Platform Owner')
+                                  : c.role === 'admin'
+                                    ? t('role_admin', 'School Admin')
+                                    : c.role === 'teacher'
+                                      ? t('role_teacher', 'Teacher')
+                                      : c.role === 'parent'
+                                        ? t('role_parent', 'Parent')
+                                        : c.role === 'student'
+                                          ? t('role_student', 'Student')
+                                          : c.role}
+                                {c.year_group
+                                  ? ` · ${c.year_group}`
+                                  : c.role !== 'owner' && c.school_name
+                                    ? ` · ${c.school_name}`
+                                    : ''}
+                              </p>
+                              {c.last_message_preview ? (
+                                <p
+                                  dir="auto"
+                                  className={`truncate text-[10px] ${
+                                    active ? 'text-teal-50' : 'text-slate-500'
+                                  }`}
+                                >
+                                  {c.last_message_sender_id === currentUser.id ? (lang === 'ar' ? 'أنت: ' : 'You: ') : ''}
+                                  {c.last_message_preview}
+                                </p>
+                              ) : (
+                                statusLabel && (
+                                  <p
+                                    className={`truncate text-[10px] font-semibold ${
+                                      active
+                                        ? 'text-teal-50'
+                                        : isOnline
+                                          ? 'text-emerald-700'
+                                          : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {statusLabel}
+                                  </p>
+                                )
+                              )}
+                            </div>
+                          </div>
+                          {Boolean(c.unread_count && c.unread_count > 0 && !active) && (
+                            <span className="ms-2 tabular-nums text-xs font-bold text-rose-600">
+                              {c.unread_count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
+
+            {selectedId && (
+              <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-white sm:col-span-8">
+                {(() => {
+                  const selectedContact = contacts.find((c) => c.id === selectedId);
+                  if (!selectedContact) return null;
+                  const presence = onlineUsers.find((u) => u.id === selectedContact.id);
+                  const isOnline = Boolean(presence?.online);
+                  const statusText = presence
+                    ? isOnline
+                      ? lang === 'ar' ? 'متصل الآن' : 'Online now'
+                      : formatOfflineDuration(presence.last_seen_at, presence.offline_duration_sec)
+                    : formatOfflineDuration(selectedContact.last_seen_at);
+                  return (
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-3 sm:px-4 py-2.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(null)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                          title={lang === 'ar' ? 'العودة إلى جهات الاتصال' : 'Back to contacts'}
+                        >
+                          <ArrowLeft className={`h-3.5 w-3.5 ${dir === 'rtl' ? 'rotate-180' : ''}`} />
+                          <span className="sm:hidden">{lang === 'ar' ? 'القائمة' : 'Contacts'}</span>
+                        </button>
+                        <UserAvatar
+                          name={selectedContact.full_name}
+                          avatarUrl={selectedContact.avatar_url}
+                          size="xs"
+                          online={isOnline}
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-bold text-slate-900">
+                            {selectedContact.full_name}
+                          </p>
+                          <p className={`text-[10px] font-semibold ${isOnline ? 'text-emerald-700' : 'text-slate-500'}`}>
+                            {statusText}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(null)}
+                        className="hidden sm:inline-flex items-center rounded-lg p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 cursor-pointer shrink-0"
+                        aria-label={lang === 'ar' ? 'إغلاق المحادثة' : 'Close conversation'}
+                        title={lang === 'ar' ? 'إغلاق المحادثة' : 'Close conversation'}
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                <div className="flex-1 min-h-0 space-y-3 overflow-y-auto bg-white p-4">
+                  {messages.length === 0 ? (
+                    <p className="py-12 text-center text-sm text-slate-500">
+                      {lang === 'ar' ? 'لا توجد رسائل بعد. ابدأ التحية أو أرفق ملفاً!' : 'No messages yet. Say hello or attach a file!'}
+                    </p>
+                  ) : (
+                    messages.map((m) => {
+                      const isMe = m.sender_id === currentUser.id;
+                      const atts = m.attachments || [];
+                      return (
+                        <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                          <div
+                            className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm space-y-2 ${
+                              isMe ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-900'
+                            }`}
+                          >
+                            {m.broadcast_label && (
+                              <p
+                                className={`text-[10px] font-bold uppercase tracking-wide ${
+                                  isMe ? 'text-teal-100' : 'text-amber-700'
+                                }`}
+                              >
+                                {t('msg_broadcast', 'Broadcast')} · {m.broadcast_label}
+                              </p>
+                            )}
+                            {m.body && <p dir="auto" className="whitespace-pre-wrap">{m.body}</p>}
+                            {renderAttachments(atts, isMe)}
+                            <div className={`flex items-center justify-between gap-2 text-[10px] ${isMe ? 'text-teal-100' : 'text-slate-400'}`}>
+                              <span>
+                                {new Date(m.created_at).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                              {isMe && (
+                                m.read ? (
+                                  <span className="inline-flex items-center gap-0.5 font-semibold text-white">
+                                    <CheckCheck className="h-3 w-3" />
+                                    {lang === 'ar' ? 'تمت القراءة' : 'Seen'}
+                                    {m.read_at ? ` · ${new Date(m.read_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-0.5 opacity-80">
+                                    <Check className="h-3 w-3" />
+                                    {lang === 'ar' ? 'تم الإرسال' : 'Sent'}
+                                  </span>
+                                )
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                  <div ref={bottomRef} />
+                </div>
+
+                {readOnly ? (
+                  <div className="border-t border-slate-200 bg-amber-50 px-4 py-2.5 text-center text-xs font-semibold text-amber-800">
+                    {lang === 'ar'
+                      ? 'عرض للقراءة فقط: يمكنك استعراض المحادثات دون إرسال رسائل.'
+                      : 'Read-Only View: You can read conversations on this staff account, but cannot send messages.'}
+                  </div>
+                ) : (
+                  renderAttachmentBar(
+                    handleSendDirect,
+                    !selectedId,
+                    t('msg_placeholder', 'Type a message…'),
+                    t('msg_send', 'Send'),
+                  )
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -1114,8 +1189,19 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
         {/* MODE 3: PRIVATE SUBJECT CHAT GROUPS (UNMONITORED EXCEPT BY OWNER) */}
         {mode === 'groups' && (
-          <div className="grid grid-cols-1 flex-1 min-h-0 overflow-hidden sm:grid-cols-12">
-            <div className="max-h-44 sm:max-h-none flex flex-col overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 sm:col-span-4 sm:border-b-0 sm:border-e space-y-3">
+          <div className="flex flex-1 min-h-0 overflow-hidden sm:grid sm:grid-cols-12">
+            <div
+              className={`${
+                selectedGroup ? 'hidden sm:flex sm:col-span-4 sm:border-e' : 'flex w-full sm:col-span-12'
+              } min-h-0 flex-col overflow-y-auto border-slate-200 bg-slate-50 p-3 space-y-3`}
+            >
+              {!selectedGroup && groups.length > 0 && (
+                <p className="text-xs font-semibold text-slate-600">
+                  {lang === 'ar'
+                    ? 'اختر مجموعة أدناه لفتح المحادثة.'
+                    : 'Select a group below to open the conversation.'}
+                </p>
+              )}
               {canCreatePrivateGroup && (
                 <button
                   type="button"
@@ -1200,7 +1286,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                       : 'You are not in any private subject groups.'}
                 </p>
               ) : (
-                <div className="space-y-1.5">
+                <div className={selectedGroup ? 'space-y-1.5' : 'grid grid-cols-1 gap-2 sm:grid-cols-2'}>
                   {groups.map((g) => {
                     const active = g.id === selectedGroupId;
                     return (
@@ -1208,8 +1294,10 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                         key={g.id}
                         type="button"
                         onClick={() => setSelectedGroupId(g.id)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-start transition cursor-pointer ${
-                          active ? 'bg-indigo-600 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-start transition cursor-pointer ${
+                          active
+                            ? 'border-indigo-600 bg-indigo-600 text-white'
+                            : 'border-slate-200/80 bg-white text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/40'
                         }`}
                       >
                         <div className="min-w-0">
@@ -1229,101 +1317,119 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
               )}
             </div>
 
-            <div className="flex flex-col overflow-hidden sm:col-span-8">
-              {selectedGroup && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-indigo-50/40 px-4 py-2.5">
-                  <div className="min-w-0">
-                    <p dir="auto" className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                      <Users className="h-3.5 w-3.5 text-indigo-600" />
-                      {selectedGroup.name}
-                      {selectedGroup.subject_name ? ` · ${selectedGroup.subject_name}` : ''}
-                    </p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {lang === 'ar'
-                        ? 'خاصة بأعضاء المجموعة فقط · بإشراف المالك'
-                        : 'Private to group members · Unmonitored outside the group (Owner oversight only)'}
-                    </p>
-                  </div>
-                  {!readOnly && (currentUser.role === 'owner' || selectedGroup.created_by === currentUser.id) && (
+            {selectedGroup && (
+              <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-white sm:col-span-8">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-indigo-50/40 px-3 sm:px-4 py-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
                     <button
                       type="button"
-                      onClick={async () => {
-                        await apiRequest(`/api/chat-groups/${selectedGroup.id}`, { method: 'DELETE' });
-                        onNotify(lang === 'ar' ? 'تم حذف مجموعة المحادثة.' : 'Chat group deleted.', 'info');
-                        await loadGroups();
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      onClick={() => setSelectedGroupId(null)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                      title={lang === 'ar' ? 'العودة إلى المجموعات' : 'Back to groups'}
                     >
-                      <Trash2 className="h-3 w-3" /> {t('delete', 'Delete Group')}
+                      <ArrowLeft className={`h-3.5 w-3.5 ${dir === 'rtl' ? 'rotate-180' : ''}`} />
+                      <span className="sm:hidden">{lang === 'ar' ? 'المجموعات' : 'Groups'}</span>
                     </button>
-                  )}
+                    <div className="min-w-0">
+                      <p dir="auto" className="flex items-center gap-1.5 text-xs font-bold text-slate-900 truncate">
+                        <Users className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                        <span className="truncate">
+                          {selectedGroup.name}
+                          {selectedGroup.subject_name ? ` · ${selectedGroup.subject_name}` : ''}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {lang === 'ar'
+                          ? 'خاصة بأعضاء المجموعة فقط · بإشراف المالك'
+                          : 'Private to group members · Unmonitored outside the group (Owner oversight only)'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!readOnly && (currentUser.role === 'owner' || selectedGroup.created_by === currentUser.id) && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiRequest(`/api/chat-groups/${selectedGroup.id}`, { method: 'DELETE' });
+                          onNotify(lang === 'ar' ? 'تم حذف مجموعة المحادثة.' : 'Chat group deleted.', 'info');
+                          setSelectedGroupId(null);
+                          await loadGroups();
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" /> {t('delete', 'Delete Group')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGroupId(null)}
+                      className="hidden sm:inline-flex items-center rounded-lg p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 cursor-pointer"
+                      aria-label={lang === 'ar' ? 'إغلاق المجموعة' : 'Close group chat'}
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
-              )}
 
-              <div className="flex-1 space-y-3 overflow-y-auto bg-white p-4">
-                {!selectedGroup ? (
-                  <p className="py-12 text-center text-sm text-slate-500">
-                    {lang === 'ar'
-                      ? 'اختر أو أنشئ مجموعة مادة خاصة للبدء.'
-                      : 'Select or create a private subject group to begin.'}
-                  </p>
-                ) : groupMessages.length === 0 ? (
-                  <p className="py-12 text-center text-sm text-slate-500">
-                    {lang === 'ar' ? 'لا توجد رسائل في هذه المجموعة بعد.' : 'No messages in this private group yet.'}
-                  </p>
-                ) : (
-                  groupMessages.map((m) => {
-                    const isMe = m.sender_id === currentUser.id;
-                    return (
-                      <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
-                        <div className={`flex max-w-[82%] items-end gap-2 ${isMe ? 'flex-row-reverse' : ''}`}>
-                          {!isMe && (
-                            <UserAvatar
-                              name={m.sender_name || 'Member'}
-                              avatarUrl={m.sender_avatar_url}
-                              size="xs"
-                            />
-                          )}
-                          <div
-                            className={`rounded-2xl px-4 py-2.5 text-sm space-y-1.5 ${
-                              isMe ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-900'
-                            }`}
-                          >
+                <div className="flex-1 min-h-0 space-y-3 overflow-y-auto bg-white p-4">
+                  {groupMessages.length === 0 ? (
+                    <p className="py-12 text-center text-sm text-slate-500">
+                      {lang === 'ar' ? 'لا توجد رسائل في هذه المجموعة بعد.' : 'No messages in this private group yet.'}
+                    </p>
+                  ) : (
+                    groupMessages.map((m) => {
+                      const isMe = m.sender_id === currentUser.id;
+                      return (
+                        <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                          <div className={`flex max-w-[82%] items-end gap-2 ${isMe ? 'flex-row-reverse' : ''}`}>
                             {!isMe && (
-                              <p className="text-[11px] font-bold text-slate-700">{m.sender_name || 'Member'}</p>
+                              <UserAvatar
+                                name={m.sender_name || 'Member'}
+                                avatarUrl={m.sender_avatar_url}
+                                size="xs"
+                              />
                             )}
-                            {m.body && <p dir="auto" className="whitespace-pre-wrap">{m.body}</p>}
-                            {renderAttachments(m.attachments || [], isMe)}
-                            <p className={`text-[10px] ${isMe ? 'text-indigo-100' : 'text-slate-400'}`}>
-                              {new Date(m.created_at).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </p>
+                            <div
+                              className={`rounded-2xl px-4 py-2.5 text-sm space-y-1.5 ${
+                                isMe ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-900'
+                              }`}
+                            >
+                              {!isMe && (
+                                <p className="text-[11px] font-bold text-slate-700">{m.sender_name || 'Member'}</p>
+                              )}
+                              {m.body && <p dir="auto" className="whitespace-pre-wrap">{m.body}</p>}
+                              {renderAttachments(m.attachments || [], isMe)}
+                              <p className={`text-[10px] ${isMe ? 'text-indigo-100' : 'text-slate-400'}`}>
+                                {new Date(m.created_at).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </p>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })
-                )}
-                <div ref={bottomRef} />
-              </div>
-
-              {readOnly ? (
-                <div className="border-t border-slate-200 bg-amber-50 px-4 py-2.5 text-center text-xs font-semibold text-amber-800">
-                  {lang === 'ar'
-                    ? 'عرض للقراءة فقط: الرد على المجموعات معطّل.'
-                    : 'Read-Only View: Group replies are disabled while inspecting another staff account.'}
+                      );
+                    })
+                  )}
+                  <div ref={bottomRef} />
                 </div>
-              ) : (
-                renderAttachmentBar(
-                  handleSendGroupMessage,
-                  !selectedGroupId,
-                  t('msg_placeholder', 'Message private group…'),
-                  t('msg_send', 'Send'),
-                )
-              )}
-            </div>
+
+                {readOnly ? (
+                  <div className="border-t border-slate-200 bg-amber-50 px-4 py-2.5 text-center text-xs font-semibold text-amber-800">
+                    {lang === 'ar'
+                      ? 'عرض للقراءة فقط: الرد على المجموعات معطّل.'
+                      : 'Read-Only View: Group replies are disabled while inspecting another staff account.'}
+                  </div>
+                ) : (
+                  renderAttachmentBar(
+                    handleSendGroupMessage,
+                    !selectedGroupId,
+                    t('msg_placeholder', 'Message private group…'),
+                    t('msg_send', 'Send'),
+                  )
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

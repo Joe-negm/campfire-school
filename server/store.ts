@@ -13,59 +13,6 @@ export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
 export type HomeworkStatus = 'completed' | 'missing_pages' | 'not_done';
 export type MaterialType = 'pdf' | 'ppt' | 'interactive' | 'audio';
 export type VirtualPlatform = 'zoom' | 'teams' | 'google_classroom';
-export type WhatsAppNotificationCategory =
-  | 'attendance'
-  | 'homework'
-  | 'marks'
-  | 'messages'
-  | 'weekly_plans'
-  | 'certificates'
-  | 'lessons'
-  | 'test';
-
-export interface WhatsAppNotificationPreferences {
-  attendance?: boolean;
-  homework?: boolean;
-  marks?: boolean;
-  messages?: boolean;
-  weekly_plans?: boolean;
-  certificates?: boolean;
-  lessons?: boolean;
-}
-
-export interface WhatsAppNotificationRecord {
-  id: string;
-  parent_id: string;
-  parent_name: string;
-  student_id?: string | null;
-  student_name?: string | null;
-  school_id?: string | null;
-  phone: string;
-  category: WhatsAppNotificationCategory;
-  title: string;
-  message: string;
-  status: 'sending' | 'sent' | 'queued_no_provider' | 'failed';
-  provider: 'meta_cloud' | 'twilio' | 'webhook' | 'none';
-  provider_message_id?: string | null;
-  error_detail?: string | null;
-  created_at: string;
-}
-
-export type WhatsAppGatewayProvider = 'meta_cloud' | 'twilio' | 'webhook';
-
-export interface StoredWhatsAppGatewayConfig {
-  provider: WhatsAppGatewayProvider;
-  display_phone?: string | null;
-  cloud_phone_number_id?: string | null;
-  cloud_access_token?: string | null;
-  cloud_api_version?: string | null;
-  twilio_account_sid?: string | null;
-  twilio_auth_token?: string | null;
-  twilio_whatsapp_from?: string | null;
-  webhook_url?: string | null;
-  webhook_secret?: string | null;
-  updated_at: string;
-}
 
 export interface StoredUser {
   id: string;
@@ -96,10 +43,6 @@ export interface StoredUser {
   redeemed_promo_code?: string | null;
   avatar_url?: string | null;
   last_seen_at?: string | null;
-  whatsapp_phone?: string | null;
-  whatsapp_enabled?: boolean;
-  whatsapp_linked_at?: string | null;
-  whatsapp_preferences?: WhatsAppNotificationPreferences;
   created_by?: string | null;
   created_by_name?: string | null;
   created_by_role?: string | null;
@@ -135,10 +78,6 @@ export interface PublicUser {
   redeemed_promo_code?: string | null;
   avatar_url?: string | null;
   last_seen_at?: string | null;
-  whatsapp_phone?: string | null;
-  whatsapp_enabled?: boolean;
-  whatsapp_linked_at?: string | null;
-  whatsapp_preferences?: WhatsAppNotificationPreferences;
   created_by?: string | null;
   created_by_name?: string | null;
   created_by_role?: string | null;
@@ -309,7 +248,6 @@ export interface StoredDatabase {
     id: string;
     name: string;
     district?: string;
-    whatsapp_enabled?: boolean;
     logo_url?: string | null;
     logo_updated_at?: string | null;
     background_url?: string | null;
@@ -830,9 +768,6 @@ export interface StoredDatabase {
     marked_by: string;
     updated_at: string;
   }>;
-  whatsapp_notifications: WhatsAppNotificationRecord[];
-  platform_whatsapp_config?: StoredWhatsAppGatewayConfig | null;
-  school_whatsapp_configs?: Record<string, StoredWhatsAppGatewayConfig>;
   school_creation_requests?: SchoolCreationRequest[];
   restricted_accounts?: RestrictedAccountRecord[];
   push_subscriptions?: PushSubscriptionRecord[];
@@ -1423,9 +1358,6 @@ function createInitialSeed(): StoredDatabase {
     content_views: [],
     homework_assignments: [],
     homework_checks: [],
-    whatsapp_notifications: [],
-    platform_whatsapp_config: null,
-    school_whatsapp_configs: {},
     school_creation_requests: [],
     restricted_accounts: [],
     push_subscriptions: [],
@@ -1676,21 +1608,12 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
     db.homework_checks = [];
     dirty = true;
   }
-  if (!Array.isArray(db.whatsapp_notifications)) {
-    db.whatsapp_notifications = [];
-    dirty = true;
-  }
-  if (db.platform_whatsapp_config === undefined) {
-    db.platform_whatsapp_config = null;
-    dirty = true;
-  }
-  if (
-    !db.school_whatsapp_configs ||
-    typeof db.school_whatsapp_configs !== 'object' ||
-    Array.isArray(db.school_whatsapp_configs)
-  ) {
-    db.school_whatsapp_configs = {};
-    dirty = true;
+  const legacyDb = db as unknown as Record<string, unknown>;
+  for (const legacyKey of ['whatsapp_notifications', 'platform_whatsapp_config', 'school_whatsapp_configs']) {
+    if (legacyKey in legacyDb) {
+      delete legacyDb[legacyKey];
+      dirty = true;
+    }
   }
   if (!Array.isArray(db.school_creation_requests)) {
     db.school_creation_requests = [];

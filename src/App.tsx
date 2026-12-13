@@ -58,7 +58,6 @@ import { MeasuringToolsModal } from './components/MeasuringToolsModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ProtectedWatermarkOverlay } from './components/AntiCheatShield';
 import { MessagesModal } from './components/MessagesModal';
-import { ParentWhatsAppCard } from './components/ParentWhatsAppCard';
 import { QuizMakerView } from './components/QuizMakerView';
 import { QuizMarksAndReportsView } from './components/QuizMarksAndReportsView';
 import { ScheduleView } from './components/ScheduleView';
@@ -71,6 +70,7 @@ import { WeeklyPlansView } from './components/WeeklyPlansView';
 import {
   applyDocumentSchoolBranding,
   getRequestedSchoolIdFromLocation,
+  getSchoolPortalPath,
   getSchoolPwaIconUrl,
   resolveSafeUploadImageUrl,
   resolveSchoolTheme,
@@ -581,6 +581,23 @@ export default function App() {
     [effectiveUser, lang, notify],
   );
 
+  const redirectToDedicatedSchoolPortalIfCookieReady = useCallback(async (user: UserProfile): Promise<boolean> => {
+    if (typeof window === 'undefined') return false;
+    if (user.role === 'owner' || !user.school_id) return false;
+    if (getRequestedSchoolIdFromLocation() === user.school_id) return false;
+    try {
+      const checkRes = await fetch('/api/auth/me', {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (!checkRes.ok) return false;
+      window.location.replace(getSchoolPortalPath(user.school_id));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   const handleAuthenticated = useCallback(
     async (user: UserProfile) => {
       setSessionActive(true);
@@ -593,17 +610,22 @@ export default function App() {
       setNeedsOwnerSetup(false);
       const roleTabs = getTabsForRole(user, departments, subjects, t);
       setActiveTab(roleTabs[0].id);
+      if (await redirectToDedicatedSchoolPortalIfCookieReady(user)) {
+        return;
+      }
       await loadWorkspaceData(user);
     },
-    [departments, loadWorkspaceData, subjects, t],
+    [departments, loadWorkspaceData, redirectToDedicatedSchoolPortalIfCookieReady, subjects, t],
   );
 
   // Restore active persistent session on initial load / page reload until user explicitly signs out
-  const bootInitializedRef = useRef(false);
   useEffect(() => {
-    if (bootInitializedRef.current) return;
-    bootInitializedRef.current = true;
     let cancelled = false;
+    const safetyTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setBooting(false);
+      }
+    }, 10_000);
     (async () => {
       try {
         const [statusRes, meRes] = await Promise.all([
@@ -621,11 +643,15 @@ export default function App() {
           setNeedsOwnerSetup(false);
           const roleTabs = getTabsForRole(meRes.user, [], [], t);
           setActiveTab(roleTabs[0].id);
+          if (await redirectToDedicatedSchoolPortalIfCookieReady(meRes.user)) {
+            return;
+          }
           await loadWorkspaceData(meRes.user);
         } else {
           setSessionActive(false);
         }
       } finally {
+        window.clearTimeout(safetyTimer);
         if (!cancelled) {
           setBooting(false);
         }
@@ -633,8 +659,10 @@ export default function App() {
     })();
     return () => {
       cancelled = true;
+      window.clearTimeout(safetyTimer);
     };
-  }, [loadWorkspaceData, t]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const enterSchoolView = useCallback(
     async (school: School) => {
@@ -1011,15 +1039,6 @@ export default function App() {
         if (currentUser.role === 'student' || currentUser.role === 'parent') {
           notify(
             lang === 'ar' ? 'تم تحديث الخطط الأسبوعية بواسطة المعلم.' : 'Weekly plans updated by a teacher.',
-            'info',
-          );
-        }
-      } else if (ev.type === 'whatsapp:notification') {
-        if (currentUser.role === 'parent' && ev.payload?.notification?.title) {
-          notify(
-            lang === 'ar'
-              ? `تنبيه واتساب: ${ev.payload.notification.title}`
-              : `WhatsApp Alert: ${ev.payload.notification.title}`,
             'info',
           );
         }
@@ -1435,13 +1454,31 @@ export default function App() {
   };
 
   if (booting) {
+    const bootSchoolIcon = urlPortalSchool ? getSchoolPwaIconUrl(urlPortalSchool, '192') : null;
+    const bootLabel = urlPortalSchool
+      ? lang === 'ar'
+        ? `جارٍ فتح ${urlPortalSchool.name}...`
+        : `Opening ${urlPortalSchool.name}...`
+      : urlSchoolId
+        ? lang === 'ar'
+          ? 'جارٍ التحميل...'
+          : 'Loading...'
+        : t('loading_workspace', 'Loading...');
     return (
       <div className="min-h-screen math-grid-bg flex items-center justify-center p-6" dir={dir}>
         <div className="bg-white border border-slate-200 rounded-2xl px-8 py-6 shadow-sm text-center">
-          <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white mb-3">
-            <GraduationCap className="h-5 w-5" />
-          </div>
-          <p className="text-sm font-semibold text-slate-900">{t('loading_workspace', 'Loading Campfire...')}</p>
+          {bootSchoolIcon ? (
+            <img
+              src={bootSchoolIcon}
+              alt={urlPortalSchool?.name || ''}
+              className="mx-auto mb-3 h-12 w-12 rounded-xl border border-slate-200 bg-white object-contain p-1"
+            />
+          ) : (
+            <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white mb-3">
+              <GraduationCap className="h-5 w-5" />
+            </div>
+          )}
+          <p className="text-sm font-semibold text-slate-900">{bootLabel}</p>
         </div>
       </div>
     );
@@ -1814,50 +1851,6 @@ export default function App() {
                       )}
                   </div>
                 </CollapsibleSection>
-
-                {(() => {
-                  const parentSchool =
-                    activeOwnerSchool ||
-                    activeSchool ||
-                    (effectiveUser.school_id
-                      ? schools.find((s) => s.id === effectiveUser.school_id) || null
-                      : null) ||
-                    (() => {
-                      if (!effectiveUser.child_ids?.length) return null;
-                      const linkedChild = users.find(
-                        (u) => effectiveUser.child_ids!.includes(u.id) && u.school_id,
-                      );
-                      return linkedChild?.school_id
-                        ? schools.find((s) => s.id === linkedChild.school_id) || null
-                        : null;
-                    })();
-                  if (parentSchool && parentSchool.whatsapp_enabled === false) {
-                    return null;
-                  }
-                  return (
-                    <CollapsibleSection
-                      title={lang === 'ar' ? 'تنبيهات واتساب لولي الأمر' : 'WhatsApp Parent Alerts'}
-                      subtitle={
-                        lang === 'ar'
-                          ? 'فعّل أو عدّل إشعارات واتساب للحضور والواجبات والدرجات.'
-                          : 'Configure automatic WhatsApp alerts for attendance, homework, and marks.'
-                      }
-                      icon={<MessageSquare className="h-4 w-4" />}
-                      tone="emerald"
-                      compact
-                      defaultOpen={false}
-                      bodyClassName="p-0 sm:p-0 border-t-0"
-                    >
-                      <ParentWhatsAppCard
-                        currentUser={effectiveUser}
-                        realtimeTick={realtimeTick}
-                        readOnly={isReadOnlyStaffView}
-                        onUserUpdated={(updated) => setCurrentUser(updated)}
-                        onNotify={notify}
-                      />
-                    </CollapsibleSection>
-                  );
-                })()}
               </div>
             )}
             <QuizMarksAndReportsView

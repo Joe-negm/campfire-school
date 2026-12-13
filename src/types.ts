@@ -28,10 +28,6 @@ export interface UserProfile {
   redeemed_promo_code?: string | null;
   avatar_url?: string | null;
   last_seen_at?: string | null;
-  whatsapp_phone?: string | null;
-  whatsapp_enabled?: boolean;
-  whatsapp_linked_at?: string | null;
-  whatsapp_preferences?: WhatsAppNotificationPreferences;
   created_by?: string | null;
   created_by_name?: string | null;
   created_by_role?: string | null;
@@ -55,7 +51,6 @@ export interface School {
   id: string;
   name: string;
   district?: string;
-  whatsapp_enabled?: boolean;
   logo_url?: string | null;
   logo_updated_at?: string | null;
   background_url?: string | null;
@@ -1001,88 +996,6 @@ export interface HomeworkCheckRecord {
   last_notified_at?: string | null;
   marked_by: string;
   updated_at: string;
-}
-
-export type WhatsAppNotificationCategory =
-  | 'attendance'
-  | 'homework'
-  | 'marks'
-  | 'messages'
-  | 'weekly_plans'
-  | 'certificates'
-  | 'lessons'
-  | 'test';
-
-export type WhatsAppPreferenceCategory = Exclude<WhatsAppNotificationCategory, 'test'>;
-export type WhatsAppNotificationPreferences = Record<WhatsAppPreferenceCategory, boolean>;
-
-export interface WhatsAppNotificationRecord {
-  id: string;
-  parent_id: string;
-  parent_name?: string;
-  student_id?: string | null;
-  student_name?: string | null;
-  school_id?: string | null;
-  category: WhatsAppNotificationCategory;
-  title: string;
-  message: string;
-  phone: string;
-  provider: 'meta_cloud' | 'twilio' | 'webhook' | 'none';
-  status: 'sending' | 'sent' | 'queued_no_provider' | 'failed';
-  error_detail?: string | null;
-  provider_message_id?: string | null;
-  created_at: string;
-}
-
-export interface WhatsAppProviderStatus {
-  configured: boolean;
-  provider: 'meta_cloud' | 'twilio' | 'webhook' | 'none';
-  label: string;
-  provider_label?: string;
-  source?: 'school' | 'platform' | 'env' | 'none';
-  display_phone?: string | null;
-}
-
-export interface PublicWhatsAppGatewayConfig {
-  provider: 'meta_cloud' | 'twilio' | 'webhook';
-  display_phone: string | null;
-  cloud_phone_number_id: string | null;
-  has_cloud_access_token: boolean;
-  cloud_access_token_hint: string | null;
-  cloud_api_version: string;
-  twilio_account_sid: string | null;
-  has_twilio_auth_token: boolean;
-  twilio_auth_token_hint: string | null;
-  twilio_whatsapp_from: string | null;
-  webhook_url: string | null;
-  has_webhook_secret: boolean;
-  webhook_secret_hint: string | null;
-  updated_at: string | null;
-}
-
-export interface OwnerWhatsAppConfigOverview {
-  platform_config: PublicWhatsAppGatewayConfig | null;
-  env_summary: {
-    provider: 'meta_cloud' | 'twilio' | 'webhook' | 'none';
-    cloud_phone_number_id: string | null;
-    has_cloud_access_token: boolean;
-    cloud_access_token_hint: string | null;
-    cloud_api_version: string;
-    twilio_account_sid: string | null;
-    has_twilio_auth_token: boolean;
-    twilio_auth_token_hint: string | null;
-    twilio_whatsapp_from: string | null;
-    webhook_url: string | null;
-    has_webhook_secret: boolean;
-  };
-  effective_platform_status: WhatsAppProviderStatus;
-  schools: Array<{
-    id: string;
-    name: string;
-    whatsapp_enabled: boolean;
-    custom_config: PublicWhatsAppGatewayConfig | null;
-    effective_status: WhatsAppProviderStatus;
-  }>;
 }
 
 export interface DemoCredentialGroupItem {

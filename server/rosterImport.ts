@@ -70,11 +70,28 @@ export function transliterateToAsciiSlug(raw: string): string {
   return out.toLowerCase();
 }
 
+const HONORIFIC_PREFIXES = new Set(['dr', 'mr', 'mrs', 'ms', 'miss', 'prof', 'eng', 'ustadh', 'sir']);
+
+export function buildSchoolInitials(schoolName?: string | null): string {
+  const cleaned = transliterateToAsciiSlug(schoolName || '')
+    .replace(/['’]s\b/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return 'cf';
+  if (words.length === 1) {
+    const single = words[0];
+    return single.length <= 4 ? single : single.slice(0, 3);
+  }
+  const initials = words
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 12);
+  return initials || 'cf';
+}
+
 export function buildSchoolEmailDomain(schoolName?: string | null): string {
-  const slug = transliterateToAsciiSlug(schoolName || '')
-    .replace(/[^a-z0-9]/g, '')
-    .slice(0, 42);
-  return `${slug || 'campfire'}.com`;
+  return `${buildSchoolInitials(schoolName)}.com`;
 }
 
 export function sanitizeLoginHandle(raw: string): string {
@@ -93,10 +110,14 @@ export function generateSchoolDomainUsername(
   fallbackPrefix = 'user',
 ): string {
   const domain = buildSchoolEmailDomain(schoolName);
-  const words = transliterateToAsciiSlug(fullName)
+  const rawWords = transliterateToAsciiSlug(fullName)
     .split(/[^a-z0-9]+/)
     .map((w) => w.trim())
     .filter(Boolean);
+  const words =
+    rawWords.length >= 2 && HONORIFIC_PREFIXES.has(rawWords[0])
+      ? rawWords.slice(1)
+      : rawWords;
 
   const first = words[0] || fallbackPrefix;
   const surname = words.length > 1 ? words[words.length - 1] : '';

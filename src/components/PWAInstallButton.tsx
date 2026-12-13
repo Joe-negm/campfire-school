@@ -58,6 +58,19 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const shortAppName = school ? makeShortSchoolTitle(school.name) : isAr ? 'كامب فاير' : 'Campfire';
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!school || needsSchoolRouteSwitch) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('install') === '1') {
+      setShowGuide(true);
+      params.delete('install');
+      const nextSearch = params.toString();
+      const cleanedUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanedUrl);
+    }
+  }, [school, needsSchoolRouteSwitch]);
+
+  useEffect(() => {
     if (!showGuide || !school) return;
     let active = true;
     QRCode.toDataURL(schoolPortalUrl, {
@@ -80,6 +93,10 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   }
 
   const handleClick = async () => {
+    if (school && needsSchoolRouteSwitch && !isInIframe && typeof window !== 'undefined') {
+      window.location.assign(`${schoolPortalPath}?install=1`);
+      return;
+    }
     if (isInstallable && !needsSchoolRouteSwitch && !isInIframe) {
       await install();
       return;
@@ -118,7 +135,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           fullWidth ? 'w-full py-2.5' : ''
         } ${buttonClasses} ${className}`}
       >
-        {school?.logo_url ? (
+        {school ? (
           <img
             src={iconSrc}
             alt=""

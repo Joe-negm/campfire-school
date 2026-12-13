@@ -56,12 +56,13 @@ export default defineConfig(() => {
         workbox: {
           importScripts: ['/sw-push.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//, /^\/s\//, /[?&]school=/],
+          navigateFallbackDenylist: [/^\/$/, /^\/api\//, /^\/uploads\//, /^\/s\//, /[?&]school=/],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
             {
               urlPattern: ({request, url}) =>
-                request.mode === 'navigate' && url.pathname.startsWith('/s/'),
+                request.mode === 'navigate' &&
+                (url.pathname === '/' || url.pathname.startsWith('/s/')),
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'school-portal-pages',
