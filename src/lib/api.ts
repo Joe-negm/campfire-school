@@ -1,15 +1,30 @@
-// In-memory Bearer token and read-only staff view target (never persisted in localStorage or sessionStorage)
+// In-memory Bearer token + HttpOnly cookie session flag (never persisted in localStorage or sessionStorage)
 let authToken: string | null = null;
+let sessionActive = false;
 let viewAsUserId: string | null = null;
 let ownerSchoolId: string | null = null;
 let rateLimitUntilMs = 0;
 
 export function setAuthToken(token: string | null): void {
   authToken = token;
+  if (token) {
+    sessionActive = true;
+  }
 }
 
 export function getAuthToken(): string | null {
   return authToken;
+}
+
+export function setSessionActive(active: boolean): void {
+  sessionActive = active;
+  if (!active) {
+    authToken = null;
+  }
+}
+
+export function hasActiveSession(): boolean {
+  return Boolean(authToken) || sessionActive;
 }
 
 export function setViewAsUserId(userId: string | null): void {
@@ -104,6 +119,9 @@ export async function apiRequest<T = any>(
     if (authToken) {
       headers.set('Authorization', `Bearer ${authToken}`);
     }
+    if (!headers.has('X-Requested-With')) {
+      headers.set('X-Requested-With', 'CampfireClient');
+    }
     if (viewAsUserId) {
       headers.set('X-View-As-User', viewAsUserId);
     }
@@ -129,6 +147,7 @@ export async function apiRequest<T = any>(
     try {
       res = await fetch(path, {
         ...fetchOptions,
+        credentials: fetchOptions.credentials ?? 'include',
         headers,
         signal: fetchOptions.signal ?? controller?.signal,
       });
@@ -224,7 +243,7 @@ export async function uploadFilesBatch(
 export function connectRealtimeSocket(
   onEvent: (event: { type: string; payload: any }) => void,
 ): () => void {
-  if (!authToken) return () => {};
+  if (!hasActiveSession()) return () => {};
   const VISIBLE_POLL_MS = 8000;
   const HIDDEN_POLL_MS = 20000;
   let closedByUser = false;
@@ -234,14 +253,14 @@ export function connectRealtimeSocket(
   let lastPollAt = 0;
 
   const scheduleNext = (delayMs = VISIBLE_POLL_MS) => {
-    if (closedByUser || !authToken) return;
+    if (closedByUser || !hasActiveSession()) return;
     if (timer) clearTimeout(timer);
     const waitMs = Math.max(delayMs, getRateLimitWaitMs());
     timer = setTimeout(poll, waitMs);
   };
 
   const poll = async () => {
-    if (closedByUser || !authToken) return;
+    if (closedByUser || !hasActiveSession()) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
       scheduleNext(HIDDEN_POLL_MS);
       return;
@@ -307,7 +326,7 @@ export function trackContentView(
   contentType: 'material' | 'question' | 'quiz',
   contentId: string,
 ): void {
-  if (!authToken || !contentId) return;
+  if (!hasActiveSession() || !contentId) return;
   void apiRequest('/api/views/track', {
     method: 'POST',
     body: JSON.stringify({ content_type: contentType, content_id: contentId }),
@@ -318,7 +337,7 @@ export function trackContentView(
 export function trackContentViewsBatch(
   items: Array<{ content_type: 'material' | 'question' | 'quiz'; content_id: string }>,
 ): void {
-  if (!authToken || !items || items.length === 0) return;
+  if (!hasActiveSession() || !items || items.length === 0) return;
   void apiRequest('/api/views/track-batch', {
     method: 'POST',
     body: JSON.stringify({ items }),

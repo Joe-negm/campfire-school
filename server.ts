@@ -23,7 +23,12 @@ import {
   isDemoSchoolPresent,
   removeDemoSchool,
 } from './server/demoSeed.ts';
-import { getOrCreateVapidKeys, sendDevicePushToUsers } from './server/push.ts';
+import {
+  buildBrandedPushMessage,
+  getOrCreateVapidKeys,
+  resolveSchoolForPushRecipient,
+  sendDevicePushToUsers,
+} from './server/push.ts';
 import {
   generateSchoolDomainUsername,
   parsePdfRoster,
@@ -36,6 +41,7 @@ import {
   checkAnswerGroups,
   checkMatchAnswer,
   checkMcqAnswer,
+  createPersistentSession,
   evaluateMatchAnswer,
   flushCloudSync,
   formatMatchSubmission,
@@ -47,12 +53,13 @@ import {
   isTeacherActive,
   maskIdentifierHint,
   parseNumericOrWordValue,
+  revokeAllUserSessions,
+  revokePersistentSession,
   saveDb,
   shuffleStrings,
-  signSessionToken,
   toPublicUser,
   verifyPassword,
-  verifySessionToken,
+  verifyPersistentSessionToken,
   type AttendanceStatus,
   type DayOfWeek,
   type HomeworkStatus,
@@ -87,6 +94,8 @@ interface AuthedRequest extends Request {
   isReadOnlyView?: boolean;
   isAddOnlyStaffView?: boolean;
   ownerSchoolId?: string | null;
+  sessionToken?: string;
+  authSource?: 'bearer' | 'cookie';
 }
 
 const ownerSchoolStorage = new AsyncLocalStorage<string | null>();
@@ -338,10 +347,73 @@ function recordUserPresence(userId: string): void {
   }
 }
 
+const SESSION_COOKIE_NAME = 'campfire_session';
+// 400 days (browser maximum); refreshed automatically on every /api/auth/me check so users stay signed in until explicit Sign Out
+const SESSION_COOKIE_MAX_AGE_SEC = 400 * 24 * 60 * 60;
+
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie;
+  if (!header) return {};
+  const out: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const rawVal = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(rawVal);
+    } catch {
+      out[key] = rawVal;
+    }
+  }
+  return out;
+}
+
+function setSessionCookie(res: Response, token: string): void {
+  const cookieVal = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_COOKIE_MAX_AGE_SEC}; HttpOnly; Secure; SameSite=None; Partitioned`;
+  res.append('Set-Cookie', cookieVal);
+}
+
+function clearSessionCookie(res: Response): void {
+  const cookieVal = `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=None; Partitioned`;
+  res.append('Set-Cookie', cookieVal);
+}
+
 function getBearerToken(req: Request): string | null {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) return null;
   return header.slice(7).trim() || null;
+}
+
+function getSessionTokenFromRequest(req: Request): { token: string; source: 'bearer' | 'cookie' } | null {
+  const bearer = getBearerToken(req);
+  if (bearer) return { token: bearer, source: 'bearer' };
+  const cookies = parseCookies(req);
+  const cookieToken = cookies[SESSION_COOKIE_NAME]?.trim();
+  if (cookieToken) return { token: cookieToken, source: 'cookie' };
+  return null;
+}
+
+function passesCookieCsrfCheck(req: Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  const xrw = String(req.headers['x-requested-with'] || '').trim();
+  if (xrw === 'CampfireClient' || xrw === 'XMLHttpRequest') return true;
+  const originHeader = String(req.headers.origin || '').trim();
+  const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (originHeader && expectedHost) {
+    try {
+      const originHost = new URL(originHeader).host.toLowerCase();
+      if (originHost === expectedHost) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 const ADD_ONLY_EXACT_POST_PATHS = new Set<string>([
@@ -387,26 +459,41 @@ function isAddOnlyAllowedMutation(method: string, reqPath: string): boolean {
 }
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const token = getBearerToken(req);
-  if (!token) {
+  const extracted = getSessionTokenFromRequest(req);
+  if (!extracted) {
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
-  const verified = verifySessionToken(token);
+  if (extracted.source === 'cookie' && !passesCookieCsrfCheck(req)) {
+    res.status(403).json({ error: 'Cross-site state-changing request blocked.' });
+    return;
+  }
+  const verified = verifyPersistentSessionToken(extracted.token);
   if (!verified) {
+    if (extracted.source === 'cookie') {
+      clearSessionCookie(res);
+    }
     res.status(401).json({ error: 'Invalid or expired session.' });
     return;
   }
   const db = getDb();
   const user = db.users.find((u) => u.id === verified.uid);
   if (!user) {
+    if (extracted.source === 'cookie') {
+      clearSessionCookie(res);
+    }
     res.status(401).json({ error: 'Account not found.' });
     return;
   }
   if ((user.session_version ?? 1) !== (verified.sv ?? 1)) {
+    if (extracted.source === 'cookie') {
+      clearSessionCookie(res);
+    }
     res.status(401).json({ error: 'Session revoked. Please sign in again.' });
     return;
   }
+  req.sessionToken = extracted.token;
+  req.authSource = extracted.source;
   req.realAuthUser = user;
   req.isReadOnlyView = false;
   req.isAddOnlyStaffView = false;
@@ -1297,9 +1384,10 @@ async function startServer(): Promise<void> {
     broadcastEvent('owner:audit', { alert }, (u) => u.role === 'owner');
     if (ownerIds.length > 0) {
       void sendDevicePushToUsers(ownerIds, {
-        title: 'Campfire Owner Security Alert',
+        title: 'Owner Security Alert',
         body: alert.summary,
         tag: `owner-audit-${alert.event_type}`,
+        schoolId: alert.school_id ?? null,
       });
     }
     return alert;
@@ -3103,7 +3191,8 @@ async function startServer(): Promise<void> {
     saveDb();
     broadcastEvent('billing:updated', { order_id: order.id });
 
-    const token = signSessionToken(subscriber.id, subscriber.role, subscriber.session_version ?? 1);
+    const token = createPersistentSession(subscriber, String(req.headers['user-agent'] || ''));
+    setSessionCookie(res, token);
     res.status(201).json({
       token,
       user: toEnrichedPublicUser(subscriber),
@@ -3464,7 +3553,8 @@ async function startServer(): Promise<void> {
     };
     db.users.push(owner);
     saveDb();
-    const token = signSessionToken(owner.id, owner.role, owner.session_version ?? 1);
+    const token = createPersistentSession(owner, String(req.headers['user-agent'] || ''));
+    setSessionCookie(res, token);
     res.json({ token, user: toPublicUser(owner) });
   });
 
@@ -3558,7 +3648,8 @@ async function startServer(): Promise<void> {
     }
 
     saveDb();
-    const token = signSessionToken(teacher.id, teacher.role, teacher.session_version ?? 1);
+    const token = createPersistentSession(teacher, String(req.headers['user-agent'] || ''));
+    setSessionCookie(res, token);
     res.json({
       token,
       user: toPublicUser(teacher),
@@ -3628,7 +3719,8 @@ async function startServer(): Promise<void> {
     };
     db.users.push(parent);
     saveDb();
-    const token = signSessionToken(parent.id, parent.role, parent.session_version ?? 1);
+    const token = createPersistentSession(parent, String(req.headers['user-agent'] || ''));
+    setSessionCookie(res, token);
     res.json({ token, user: toPublicUser(parent) });
   });
 
@@ -3660,7 +3752,8 @@ async function startServer(): Promise<void> {
         return;
       }
       recordUserPresence(user.id);
-      const token = signSessionToken(user.id, user.role, user.session_version ?? 1);
+      const token = createPersistentSession(user, String(req.headers['user-agent'] || ''));
+      setSessionCookie(res, token);
       res.json({ token, user: toPublicUser(user) });
       return;
     }
@@ -3674,9 +3767,10 @@ async function startServer(): Promise<void> {
       return;
     }
     const envOwnerPass = process.env.OWNER_PASSCODE?.trim();
-    const existingOwner = db.users.find((u) => u.role === 'owner' && u.email?.toLowerCase() === email);
+    const anyExistingOwner = db.users.find((u) => u.role === 'owner');
 
-    if (!existingOwner && envOwnerPass && password === envOwnerPass && email.includes('@')) {
+    // Enforce strictly ONE owner account: only auto-provision when ZERO owners exist on the platform
+    if (!anyExistingOwner && envOwnerPass && password === envOwnerPass && email.includes('@')) {
       const { salt, hash } = hashPassword(password);
       const nowIso = new Date().toISOString();
       const owner: StoredUser = {
@@ -3698,7 +3792,8 @@ async function startServer(): Promise<void> {
       db.users.push(owner);
       saveDb();
       recordUserPresence(owner.id);
-      const token = signSessionToken(owner.id, owner.role, owner.session_version ?? 1);
+      const token = createPersistentSession(owner, String(req.headers['user-agent'] || ''));
+      setSessionCookie(res, token);
       res.json({ token, user: toPublicUser(owner) });
       return;
     }
@@ -3714,20 +3809,40 @@ async function startServer(): Promise<void> {
       return;
     }
     recordUserPresence(user.id);
-    const token = signSessionToken(user.id, user.role, user.session_version ?? 1);
+    const token = createPersistentSession(user, String(req.headers['user-agent'] || ''));
+    setSessionCookie(res, token);
     res.json({ token, user: toPublicUser(user) });
   });
 
-  app.post('/api/auth/logout', requireAuth, (req: AuthedRequest, res: Response) => {
-    const actor = req.realAuthUser || req.authUser!;
-    const offlineTs = Date.now() - ONLINE_WINDOW_MS - 1_000;
-    presenceLastSeen.set(actor.id, offlineTs);
-    actor.last_seen_at = new Date(offlineTs).toISOString();
-    saveDb();
+  app.post('/api/auth/logout', (req: AuthedRequest, res: Response) => {
+    const extracted = getSessionTokenFromRequest(req);
+    if (extracted) {
+      if (extracted.source === 'cookie' && !passesCookieCsrfCheck(req)) {
+        res.status(403).json({ error: 'Cross-site logout request blocked.' });
+        return;
+      }
+      const verified = verifyPersistentSessionToken(extracted.token);
+      if (verified) {
+        const db = getDb();
+        const actor = db.users.find((u) => u.id === verified.uid);
+        if (actor) {
+          const offlineTs = Date.now() - ONLINE_WINDOW_MS - 1_000;
+          presenceLastSeen.set(actor.id, offlineTs);
+          actor.last_seen_at = new Date(offlineTs).toISOString();
+          saveDb();
+        }
+      }
+      revokePersistentSession(extracted.token);
+    }
+    clearSessionCookie(res);
     res.json({ ok: true });
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res: Response) => {
+    // Slide persistent session cookie forward whenever user visits so they stay signed in until explicit Sign Out
+    if (req.authSource === 'cookie' && req.sessionToken) {
+      setSessionCookie(res, req.sessionToken);
+    }
     res.json({
       user: toEnrichedPublicUser(req.authUser!),
       read_only_view: Boolean(req.isReadOnlyView),
@@ -3924,6 +4039,7 @@ async function startServer(): Promise<void> {
       title: 'School Approved',
       body: `Your request to create "${school.name}" has been approved by ${actor.full_name}.`,
       tag: `school-approved-${school.id}`,
+      schoolId: school.id,
     });
     res.json({ school, request: reqItem });
   });
@@ -4156,7 +4272,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `${school.id}:${school.logo_url || 'default'}:${school.logo_updated_at || ''}:${variant}`;
+    const cacheKey = `${school.id}:${school.name}:${school.theme_primary || ''}:${school.theme_secondary || ''}:${school.logo_url || 'default'}:${school.logo_updated_at || ''}:${variant}`;
     let outPng = schoolIconCache.get(cacheKey) || null;
     if (!outPng) {
       const logoBuffer = await readSchoolLogoBuffer(school.logo_url);
@@ -4164,6 +4280,9 @@ async function startServer(): Promise<void> {
         logoBuffer,
         fallbackPublicDir: path.resolve(process.cwd(), 'public'),
         variant,
+        schoolName: school.name,
+        themePrimary: school.theme_primary,
+        themeSecondary: school.theme_secondary,
       });
       if (outPng) {
         if (schoolIconCache.size >= 200) {
@@ -4851,8 +4970,10 @@ async function startServer(): Promise<void> {
         return;
       }
     }
-    if (actor.role === 'admin' && role === 'owner') {
-      res.status(403).json({ error: 'Principals and Admins cannot create Owner accounts.' });
+    if (role === 'owner') {
+      res.status(403).json({
+        error: 'Only one Platform Owner account is allowed on the platform. Additional Owner accounts cannot be created.',
+      });
       return;
     }
 
@@ -5027,7 +5148,6 @@ async function startServer(): Promise<void> {
           : null,
       subscription_waived:
         role === 'admin' ||
-        role === 'owner' ||
         (role === 'teacher' && (actor.role === 'owner' || actor.role === 'admin' || Boolean(actor.subscription_waived))),
       session_version: 1,
       created_by: actor.id,
@@ -6023,6 +6143,10 @@ async function startServer(): Promise<void> {
       }
     }
 
+    if (req.body?.role === 'owner') {
+      res.status(403).json({ error: 'Only one Platform Owner account is allowed on the platform.' });
+      return;
+    }
     const nextRole =
       actor.role !== 'teacher' && req.body?.role && (req.body.role === 'admin' || req.body.role === 'teacher')
         ? (req.body.role as UserRole)
@@ -6356,6 +6480,7 @@ async function startServer(): Promise<void> {
     if (Array.isArray(db.push_subscriptions)) {
       db.push_subscriptions = db.push_subscriptions.filter((s) => s.user_id !== target.id);
     }
+    revokeAllUserSessions(target.id);
     db.users = db.users.filter((u) => u.id !== target.id);
     for (const d of db.departments) {
       if (d.head_user_id === target.id) d.head_user_id = null;
@@ -6561,17 +6686,31 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/notifications/push/test', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const db = getDb();
     const actor = req.realAuthUser || req.authUser!;
     const isAr = req.body?.language === 'ar';
-    const outcome = await sendDevicePushToUsers([actor.id], {
-      title: isAr ? 'اختبار إشعارات كامب فاير' : 'Campfire Device Notification',
+    const requestedSchoolId =
+      typeof req.body?.school_id === 'string' && req.body.school_id.trim()
+        ? req.body.school_id.trim()
+        : req.ownerSchoolId || null;
+    const school = resolveSchoolForPushRecipient(db, actor.id, requestedSchoolId);
+    const basePayload = {
+      title: isAr ? 'اختبار إشعارات الجهاز' : 'Device Notification Test',
       body: isAr
         ? `مرحباً ${actor.full_name}! إشعارات الجهاز تعمل بنجاح.`
         : `Hello ${actor.full_name}! Device push notifications are active.`,
-      tag: 'campfire-test-push',
-      dir: isAr ? 'rtl' : 'ltr',
+      tag: 'test-push',
+      dir: (isAr ? 'rtl' : 'ltr') as 'rtl' | 'ltr',
+      schoolId: school?.id ?? null,
+    };
+    const preview = buildBrandedPushMessage(basePayload, school);
+    const outcome = await sendDevicePushToUsers([actor.id], basePayload);
+    res.json({
+      ...outcome,
+      school_name: school?.name || null,
+      title: preview.title,
+      icon: preview.icon,
     });
-    res.json(outcome);
   });
 
   // --- DEPARTMENTS (HEAD OF DEPARTMENT & STAFF) ---

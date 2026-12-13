@@ -147,14 +147,23 @@ export async function unsubscribeDevicePush(): Promise<void> {
   }
 }
 
-export async function sendTestDevicePush(lang: 'en' | 'ar' = 'en'): Promise<{
+export async function sendTestDevicePush(
+  lang: 'en' | 'ar' = 'en',
+  schoolId?: string | null,
+): Promise<{
+  attempted?: number;
   sent: number;
-  failed: number;
-  subscription_count: number;
+  removed?: number;
+  school_name?: string | null;
+  title?: string;
+  icon?: string;
 }> {
   return apiRequest('/api/notifications/push/test', {
     method: 'POST',
-    body: JSON.stringify({ language: lang }),
+    body: JSON.stringify({
+      language: lang,
+      ...(schoolId ? { school_id: schoolId } : {}),
+    }),
   });
 }
 
@@ -162,26 +171,30 @@ export function showBrowserFallbackNotification(
   title: string,
   body: string,
   dir: 'ltr' | 'rtl' = 'ltr',
+  iconUrl = '/pwa-192x192.png',
+  tag?: string,
 ): void {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
+  const resolvedIcon = iconUrl || '/pwa-192x192.png';
   try {
     if ('serviceWorker' in navigator) {
       void navigator.serviceWorker.getRegistration().then((reg) => {
         if (reg && typeof reg.showNotification === 'function') {
           void reg.showNotification(title, {
             body,
-            icon: '/pwa-192x192.png',
-            badge: '/pwa-192x192.png',
+            icon: resolvedIcon,
+            badge: resolvedIcon,
             dir,
+            ...(tag ? { tag } : {}),
           });
           return;
         }
-        new Notification(title, { body, icon: '/pwa-192x192.png', dir });
+        new Notification(title, { body, icon: resolvedIcon, dir, ...(tag ? { tag } : {}) });
       });
       return;
     }
-    new Notification(title, { body, icon: '/pwa-192x192.png', dir });
+    new Notification(title, { body, icon: resolvedIcon, dir, ...(tag ? { tag } : {}) });
   } catch {
     // Ignore restricted notification context
   }

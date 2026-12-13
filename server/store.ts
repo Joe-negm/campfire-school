@@ -214,6 +214,16 @@ export interface OwnerAuditAlertRecord {
   created_at: string;
 }
 
+export interface StoredSessionRecord {
+  id: string;
+  token_hash: string;
+  user_id: string;
+  session_version: number;
+  user_agent?: string;
+  created_at: string;
+  last_used_at: string;
+}
+
 export type PromoAllowedRole = 'teacher' | 'parent' | 'student';
 
 export interface BillingSettings {
@@ -828,6 +838,7 @@ export interface StoredDatabase {
   push_subscriptions?: PushSubscriptionRecord[];
   vapid_keys?: { publicKey: string; privateKey: string } | null;
   owner_audit_alerts?: OwnerAuditAlertRecord[];
+  sessions?: StoredSessionRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -915,6 +926,91 @@ export function verifySessionToken(token: string): { uid: string; role: UserRole
     };
   } catch {
     return null;
+  }
+}
+
+export function hashPersistentSessionToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+export function createPersistentSession(user: StoredUser, userAgent?: string): string {
+  const db = getDb();
+  if (!Array.isArray(db.sessions)) {
+    db.sessions = [];
+  }
+  const rawToken = `cps_${crypto.randomBytes(32).toString('base64url')}`;
+  const nowIso = new Date().toISOString();
+  db.sessions.push({
+    id: `ses-${crypto.randomUUID()}`,
+    token_hash: hashPersistentSessionToken(rawToken),
+    user_id: user.id,
+    session_version: user.session_version ?? 1,
+    user_agent: (userAgent || '').slice(0, 180) || undefined,
+    created_at: nowIso,
+    last_used_at: nowIso,
+  });
+  // Keep up to 25 active device sessions per user so multiple devices stay signed in indefinitely
+  const userSessions = db.sessions.filter((s) => s.user_id === user.id);
+  if (userSessions.length > 25) {
+    userSessions.sort((a, b) => a.last_used_at.localeCompare(b.last_used_at));
+    const dropIds = new Set(userSessions.slice(0, userSessions.length - 25).map((s) => s.id));
+    db.sessions = db.sessions.filter((s) => !dropIds.has(s.id));
+  }
+  saveDb();
+  return rawToken;
+}
+
+export function verifyPersistentSessionToken(
+  rawToken: string,
+): { uid: string; role: UserRole; sv: number; sessionId?: string } | null {
+  if (!rawToken) return null;
+  if (rawToken.startsWith('cps_')) {
+    const db = getDb();
+    if (!Array.isArray(db.sessions) || db.sessions.length === 0) return null;
+    const tokenHash = hashPersistentSessionToken(rawToken);
+    const session = db.sessions.find((s) => s.token_hash === tokenHash);
+    if (!session) return null;
+    const user = db.users.find((u) => u.id === session.user_id);
+    if (!user) return null;
+    if ((user.session_version ?? 1) !== session.session_version) {
+      return null;
+    }
+    const lastUsedMs = Date.parse(session.last_used_at || '');
+    if (!Number.isFinite(lastUsedMs) || Date.now() - lastUsedMs > 60 * 60 * 1000) {
+      session.last_used_at = new Date().toISOString();
+      saveDb();
+    }
+    return {
+      uid: user.id,
+      role: user.role,
+      sv: session.session_version,
+      sessionId: session.id,
+    };
+  }
+  return verifySessionToken(rawToken);
+}
+
+export function revokePersistentSession(rawToken: string): boolean {
+  if (!rawToken || !rawToken.startsWith('cps_')) return false;
+  const db = getDb();
+  if (!Array.isArray(db.sessions) || db.sessions.length === 0) return false;
+  const tokenHash = hashPersistentSessionToken(rawToken);
+  const before = db.sessions.length;
+  db.sessions = db.sessions.filter((s) => s.token_hash !== tokenHash);
+  if (db.sessions.length !== before) {
+    saveDb();
+    return true;
+  }
+  return false;
+}
+
+export function revokeAllUserSessions(userId: string): void {
+  const db = getDb();
+  if (!Array.isArray(db.sessions) || db.sessions.length === 0) return;
+  const before = db.sessions.length;
+  db.sessions = db.sessions.filter((s) => s.user_id !== userId);
+  if (db.sessions.length !== before) {
+    saveDb();
   }
 }
 
@@ -1335,6 +1431,7 @@ function createInitialSeed(): StoredDatabase {
     push_subscriptions: [],
     vapid_keys: null,
     owner_audit_alerts: [],
+    sessions: [],
   };
 }
 
@@ -1613,6 +1710,48 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.owner_audit_alerts)) {
     db.owner_audit_alerts = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.sessions)) {
+    db.sessions = [];
+    dirty = true;
+  }
+  // Enforce strictly ONE Platform Owner account across the entire platform
+  const ownerUsers = db.users.filter((u) => u.role === 'owner');
+  if (ownerUsers.length > 1) {
+    const preferredEmail = process.env.OWNER_EMAIL?.trim().toLowerCase();
+    const sortedOwners = [...ownerUsers].sort((a, b) => {
+      if (preferredEmail) {
+        const aPref = a.email?.toLowerCase() === preferredEmail ? 0 : 1;
+        const bPref = b.email?.toLowerCase() === preferredEmail ? 0 : 1;
+        if (aPref !== bPref) return aPref - bPref;
+      }
+      return (a.created_at || '').localeCompare(b.created_at || '');
+    });
+    const primaryOwner = sortedOwners[0];
+    const duplicateOwnerIds = new Set(sortedOwners.slice(1).map((u) => u.id));
+    db.users = db.users.filter((u) => !duplicateOwnerIds.has(u.id));
+    db.push_subscriptions = db.push_subscriptions.filter((s) => !duplicateOwnerIds.has(s.user_id));
+    db.sessions = db.sessions.filter((s) => !duplicateOwnerIds.has(s.user_id));
+    for (const q of db.questions) {
+      if (q.created_by && duplicateOwnerIds.has(q.created_by)) q.created_by = primaryOwner.id;
+    }
+    for (const c of db.classes) {
+      if (c.teacher_id && duplicateOwnerIds.has(c.teacher_id)) c.teacher_id = primaryOwner.id;
+      if (Array.isArray(c.teacher_ids)) {
+        c.teacher_ids = Array.from(
+          new Set(c.teacher_ids.map((tid) => (duplicateOwnerIds.has(tid) ? primaryOwner.id : tid))),
+        );
+      }
+    }
+    for (const s of db.schools) {
+      if (s.created_by && duplicateOwnerIds.has(s.created_by)) s.created_by = primaryOwner.id;
+      if (s.approved_by && duplicateOwnerIds.has(s.approved_by)) s.approved_by = primaryOwner.id;
+    }
+    for (const u of db.users) {
+      if (u.created_by && duplicateOwnerIds.has(u.created_by)) u.created_by = primaryOwner.id;
+      if (u.teacher_id && duplicateOwnerIds.has(u.teacher_id)) u.teacher_id = primaryOwner.id;
+    }
     dirty = true;
   }
   for (const c of db.classes) {

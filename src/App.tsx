@@ -71,15 +71,17 @@ import { WeeklyPlansView } from './components/WeeklyPlansView';
 import {
   applyDocumentSchoolBranding,
   getRequestedSchoolIdFromLocation,
+  getSchoolPwaIconUrl,
   resolveSafeUploadImageUrl,
   resolveSchoolTheme,
 } from './lib/schoolPwa';
 import {
   apiRequest,
   connectRealtimeSocket,
-  getAuthToken,
+  hasActiveSession,
   setAuthToken,
   setOwnerSchoolId,
+  setSessionActive,
   setViewAsUserId,
   uploadFile,
 } from './lib/api';
@@ -470,6 +472,8 @@ export default function App() {
     }, 4200);
   }, []);
 
+  const brandedSchoolRef = useRef<School | null>(null);
+
   const loadAuthStatus = useCallback(async () => {
     try {
       const status = await apiRequest<{ needsOwnerSetup: boolean; schools: School[] }>('/api/auth/status');
@@ -477,17 +481,11 @@ export default function App() {
       setSchools(status.schools || []);
     } catch {
       // Ignore transient startup error
-    } finally {
-      setBooting(false);
     }
   }, []);
 
-  useEffect(() => {
-    loadAuthStatus();
-  }, [loadAuthStatus]);
-
   const refreshUnread = useCallback(async () => {
-    if (!getAuthToken()) return;
+    if (!hasActiveSession()) return;
     try {
       const res = await apiRequest<{ count: number }>('/api/messages/unread');
       setUnreadCount(res.count || 0);
@@ -497,7 +495,7 @@ export default function App() {
   }, []);
 
   const loadPresence = useCallback(async () => {
-    if (!getAuthToken()) return;
+    if (!hasActiveSession()) return;
     try {
       const res = await apiRequest<{ users: OnlinePresenceUser[] }>('/api/presence');
       setOnlineUsers(res.users || []);
@@ -511,7 +509,7 @@ export default function App() {
   const loadWorkspaceData = useCallback(
     async (userObj?: UserProfile | null) => {
       const targetUser = userObj || effectiveUser;
-      if (!targetUser || !getAuthToken()) return;
+      if (!targetUser || !hasActiveSession()) return;
       const viewKey = `${targetUser.id}:${userObj ? 'explicit' : 'current'}`;
       if (inFlightWorkspaceRef.current && inFlightWorkspaceRef.current.key === viewKey) {
         return inFlightWorkspaceRef.current.promise;
@@ -585,6 +583,7 @@ export default function App() {
 
   const handleAuthenticated = useCallback(
     async (user: UserProfile) => {
+      setSessionActive(true);
       setViewAsUserId(null);
       setInspectedStaff(null);
       setOwnerSchoolId(null);
@@ -598,6 +597,44 @@ export default function App() {
     },
     [departments, loadWorkspaceData, subjects, t],
   );
+
+  // Restore active persistent session on initial load / page reload until user explicitly signs out
+  const bootInitializedRef = useRef(false);
+  useEffect(() => {
+    if (bootInitializedRef.current) return;
+    bootInitializedRef.current = true;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [statusRes, meRes] = await Promise.all([
+          apiRequest<{ needsOwnerSetup: boolean; schools: School[] }>('/api/auth/status').catch(() => null),
+          apiRequest<{ user: UserProfile }>('/api/auth/me', { skipRateLimitRetry: true }).catch(() => null),
+        ]);
+        if (cancelled) return;
+        if (statusRes) {
+          setNeedsOwnerSetup(Boolean(statusRes.needsOwnerSetup));
+          setSchools(statusRes.schools || []);
+        }
+        if (meRes?.user) {
+          setSessionActive(true);
+          setCurrentUser(meRes.user);
+          setNeedsOwnerSetup(false);
+          const roleTabs = getTabsForRole(meRes.user, [], [], t);
+          setActiveTab(roleTabs[0].id);
+          await loadWorkspaceData(meRes.user);
+        } else {
+          setSessionActive(false);
+        }
+      } finally {
+        if (!cancelled) {
+          setBooting(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadWorkspaceData, t]);
 
   const enterSchoolView = useCallback(
     async (school: School) => {
@@ -722,7 +759,8 @@ export default function App() {
   const handleSendTestPush = async () => {
     setPushBusy(true);
     try {
-      const res = await sendTestDevicePush(lang);
+      const targetSchool = brandedSchoolRef.current;
+      const res = await sendTestDevicePush(lang, targetSchool?.id || null);
       if (res.sent > 0) {
         notify(
           lang === 'ar'
@@ -731,10 +769,20 @@ export default function App() {
           'success',
         );
       } else {
+        const fallbackTitle = targetSchool
+          ? `${targetSchool.name} — ${lang === 'ar' ? 'اختبار الإشعارات' : 'Notification Test'}`
+          : lang === 'ar'
+            ? 'اختبار إشعارات الجهاز'
+            : 'Device Notification Test';
+        const fallbackIcon = targetSchool
+          ? getSchoolPwaIconUrl(targetSchool, '192')
+          : '/pwa-192x192.png';
         showBrowserFallbackNotification(
-          lang === 'ar' ? 'تجربة إشعارات كامب فاير' : 'Campfire Test Notification',
+          res.title || fallbackTitle,
           lang === 'ar' ? 'تم اختبار التنبيهات بنجاح على هذا المتصفح.' : 'Browser notifications verified on this device.',
           dir,
+          res.icon || fallbackIcon,
+          targetSchool ? `school-${targetSchool.id}-test` : 'test-push',
         );
         notify(
           lang === 'ar'
@@ -754,7 +802,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!currentUser || !getAuthToken()) return;
+    if (!currentUser || !hasActiveSession()) return;
     const pingAndRefresh = async () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return;
@@ -776,10 +824,18 @@ export default function App() {
   }, [currentUser]);
 
   useEffect(() => {
-    if (!currentUser || !getAuthToken()) return;
-    const brandTitle = lang === 'ar' ? 'كامب فاير' : 'Campfire';
+    if (!currentUser || !hasActiveSession()) return;
+    const getSchoolAlertMeta = () => {
+      const sch = brandedSchoolRef.current;
+      return {
+        brandTitle: sch ? sch.name : lang === 'ar' ? 'إشعار المدرسة' : 'School Alert',
+        brandIcon: sch ? getSchoolPwaIconUrl(sch, '192') : '/pwa-192x192.png',
+        schoolTagPrefix: sch ? `school-${sch.id}-` : 'school-',
+      };
+    };
     const disconnect = connectRealtimeSocket((ev) => {
       setRealtimeTick((n) => n + 1);
+      const { brandTitle, brandIcon, schoolTagPrefix } = getSchoolAlertMeta();
       if (ev.type === 'questions:updated') {
         loadWorkspaceDataRef.current();
         if (currentUser.role === 'student') {
@@ -794,9 +850,11 @@ export default function App() {
         if (currentUser.role === 'owner' && alertObj?.summary) {
           notify(alertObj.summary, 'info');
           showBrowserFallbackNotification(
-            lang === 'ar' ? 'تنبيه أمني للمالك' : `${brandTitle} Owner Audit`,
+            lang === 'ar' ? 'تنبيه أمني للمالك' : `${brandTitle} — Owner Audit`,
             alertObj.summary,
             dir,
+            brandIcon,
+            `${schoolTagPrefix}owner-audit`,
           );
         }
       } else if (ev.type === 'schools:requests_updated') {
@@ -816,7 +874,7 @@ export default function App() {
                   ? `تم رفض طلب إنشاء مدرسة: ${reqObj.name}`
                   : `School creation declined: ${reqObj.name}`;
           notify(msg, reqObj.status === 'rejected' ? 'error' : 'info');
-          showBrowserFallbackNotification(brandTitle, msg, dir);
+          showBrowserFallbackNotification(brandTitle, msg, dir, brandIcon, `${schoolTagPrefix}school-req`);
         }
       } else if (ev.type === 'schedule:reminder') {
         const entry = ev.payload?.entry;
@@ -843,7 +901,7 @@ export default function App() {
               .join(' · ');
             setActiveReminder({ key, title, detail, minutesUntil: mins });
             notify(`${title} — ${detail}`, 'info');
-            showBrowserFallbackNotification(title, detail, dir);
+            showBrowserFallbackNotification(`${brandTitle} — ${title}`, detail, dir, brandIcon, `${schoolTagPrefix}schedule`);
             try {
               const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
               if (AudioCtx) {
@@ -872,7 +930,7 @@ export default function App() {
               ? `تحديث مهمة: ${ev.payload.task.title}`
               : `Task update: ${ev.payload.task.title}`;
           notify(msg, 'info');
-          showBrowserFallbackNotification(brandTitle, msg, dir);
+          showBrowserFallbackNotification(brandTitle, msg, dir, brandIcon, `${schoolTagPrefix}task`);
         }
       } else if (
         ev.type === 'schools:updated' ||
@@ -881,7 +939,7 @@ export default function App() {
         ev.type === 'billing:updated'
       ) {
         loadWorkspaceDataRef.current();
-        if (ev.type === 'billing:updated' && getAuthToken()) {
+        if (ev.type === 'billing:updated' && hasActiveSession()) {
           void apiRequest<{ user: UserProfile }>('/api/auth/me', { skipRateLimitRetry: true })
             .then((me) => {
               if (me?.user) setCurrentUser(me.user);
@@ -895,7 +953,7 @@ export default function App() {
               ? `رسالة جديدة في مجموعة المادة من ${ev.payload.message.sender_name || 'عضو'}`
               : `New message in private subject group from ${ev.payload.message.sender_name || 'Member'}`;
           notify(msg, 'info');
-          showBrowserFallbackNotification(brandTitle, msg, dir);
+          showBrowserFallbackNotification(brandTitle, msg, dir, brandIcon, `${schoolTagPrefix}group-msg`);
         }
       } else if (ev.type === 'message:new') {
         refreshUnread();
@@ -908,7 +966,7 @@ export default function App() {
               ? `رسالة جديدة من ${ev.payload.sender_name || 'جهة اتصال مدرسية'}`
               : `New message from ${ev.payload.sender_name || 'school contact'}`;
           notify(msg, 'info');
-          showBrowserFallbackNotification(brandTitle, msg, dir);
+          showBrowserFallbackNotification(brandTitle, msg, dir, brandIcon, `${schoolTagPrefix}msg`);
         }
       } else if (ev.type === 'message:read') {
         refreshUnread();
@@ -920,7 +978,7 @@ export default function App() {
         if (currentUser.role === 'parent' || currentUser.role === 'student') {
           const msg = lang === 'ar' ? 'تم تحديث سجل الحضور والغياب مباشرة.' : 'Attendance updated in real time.';
           notify(msg, 'info');
-          showBrowserFallbackNotification(brandTitle, msg, dir);
+          showBrowserFallbackNotification(brandTitle, msg, dir, brandIcon, `${schoolTagPrefix}attendance`);
         }
       } else if (ev.type === 'lesson:created') {
         const msg =
@@ -928,14 +986,14 @@ export default function App() {
             ? `تم جدولة درس مباشر جديد: ${ev.payload?.title || 'درس'}`
             : `New live lesson scheduled: ${ev.payload?.title || 'Lesson'}`;
         notify(msg, 'info');
-        showBrowserFallbackNotification(brandTitle, msg, dir);
+        showBrowserFallbackNotification(brandTitle, msg, dir, brandIcon, `${schoolTagPrefix}lesson`);
       } else if (ev.type === 'material:created') {
         const msg =
           lang === 'ar'
             ? `تمت إضافة مادة تعليمية جديدة: ${ev.payload?.title || 'ملف'}`
             : `New course material added: ${ev.payload?.title || 'Material'}`;
         notify(msg, 'info');
-        showBrowserFallbackNotification(brandTitle, msg, dir);
+        showBrowserFallbackNotification(brandTitle, msg, dir, brandIcon, `${schoolTagPrefix}material`);
       } else if (ev.type === 'games:updated' && ev.payload?.game?.title) {
         notify(
           lang === 'ar'
@@ -947,7 +1005,7 @@ export default function App() {
         if (currentUser.role === 'student') {
           const msg = lang === 'ar' ? 'تم تحديث الاختبارات بواسطة معلمك.' : 'Quizzes updated by your teacher.';
           notify(msg, 'info');
-          showBrowserFallbackNotification(brandTitle, msg, dir);
+          showBrowserFallbackNotification(brandTitle, msg, dir, brandIcon, `${schoolTagPrefix}quiz`);
         }
       } else if (ev.type === 'weekly_plans:updated') {
         if (currentUser.role === 'student' || currentUser.role === 'parent') {
@@ -973,7 +1031,7 @@ export default function App() {
               ? `${ch.challenger_name || 'زميل'} تحداك في سباق ${ch.game_title}!`
               : `${ch.challenger_name || 'A classmate'} challenged you to race in ${ch.game_title}!`;
           notify(msg, 'info');
-          showBrowserFallbackNotification(brandTitle, msg, dir);
+          showBrowserFallbackNotification(brandTitle, msg, dir, brandIcon, `${schoolTagPrefix}arcade`);
         } else if (ch.status === 'active' && ch.challenger_id === currentUser.id) {
           notify(
             lang === 'ar'
@@ -1008,9 +1066,13 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [presenceOpen]);
 
-  const handleSignOut = () => {
-    if (getAuthToken()) {
-      void apiRequest('/api/auth/logout', { method: 'POST', skipRateLimitRetry: true }).catch(() => {});
+  const handleSignOut = async () => {
+    if (hasActiveSession()) {
+      try {
+        await apiRequest('/api/auth/logout', { method: 'POST', skipRateLimitRetry: true });
+      } catch {
+        // Proceed with client sign-out cleanup even if network failed
+      }
     }
     setViewAsUserId(null);
     setInspectedStaff(null);
@@ -1018,6 +1080,7 @@ export default function App() {
     setActiveOwnerSchool(null);
     setSupervisedStaff([]);
     setAuthToken(null);
+    setSessionActive(false);
     setCurrentUser(null);
     setClasses([]);
     setYearGroups([]);
@@ -1044,7 +1107,7 @@ export default function App() {
     setActiveReminder(null);
     setSelectedStudentSubjectId('all');
     shownReminderKeysRef.current.clear();
-    loadAuthStatus();
+    void loadAuthStatus();
   };
 
   useEffect(() => {
@@ -1255,11 +1318,13 @@ export default function App() {
   const activeSchool = useMemo(
     () =>
       activeOwnerSchool ||
-      (effectiveUser?.school_id ? schools.find((s) => s.id === effectiveUser.school_id) : null),
+      (effectiveUser?.school_id ? schools.find((s) => s.id === effectiveUser.school_id) : null) ||
+      (effectiveUser?.role === 'parent' && schools.length === 1 ? schools[0] : null),
     [activeOwnerSchool, effectiveUser, schools],
   );
 
   const brandedPwaSchool = activeSchool || urlPortalSchool || null;
+  brandedSchoolRef.current = brandedPwaSchool;
   const activeSchoolTheme = useMemo(
     () => resolveSchoolTheme(brandedPwaSchool),
     [brandedPwaSchool],

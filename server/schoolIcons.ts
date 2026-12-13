@@ -356,22 +356,134 @@ function compositeLogoIntoCanvas(
   }
 }
 
+function parseHexRgb(hex: string | null | undefined, fallback: [number, number, number]): [number, number, number] {
+  if (!hex) return fallback;
+  const clean = hex.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return fallback;
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+const BITMAP_FONT_5X7: Record<string, string[]> = {
+  A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
+  B: ['11110', '10001', '10001', '11110', '10001', '10001', '11110'],
+  C: ['01111', '10000', '10000', '10000', '10000', '10000', '01111'],
+  D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
+  E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
+  F: ['11111', '10000', '10000', '11110', '10000', '10000', '10000'],
+  G: ['01111', '10000', '10000', '10111', '10001', '10001', '01111'],
+  H: ['10001', '10001', '10001', '11111', '10001', '10001', '10001'],
+  I: ['11111', '00100', '00100', '00100', '00100', '00100', '11111'],
+  J: ['00111', '00010', '00010', '00010', '10010', '10010', '01100'],
+  K: ['10001', '10010', '10100', '11000', '10100', '10010', '10001'],
+  L: ['10000', '10000', '10000', '10000', '10000', '10000', '11111'],
+  M: ['10001', '11011', '10101', '10101', '10001', '10001', '10001'],
+  N: ['10001', '11001', '10101', '10011', '10001', '10001', '10001'],
+  O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
+  P: ['11110', '10001', '10001', '11110', '10000', '10000', '10000'],
+  Q: ['01110', '10001', '10001', '10001', '10101', '10010', '01101'],
+  R: ['11110', '10001', '10001', '11110', '10100', '10010', '10001'],
+  S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
+  T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
+  U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'],
+  V: ['10001', '10001', '10001', '10001', '10001', '01010', '00100'],
+  W: ['10001', '10001', '10001', '10101', '10101', '11011', '10001'],
+  X: ['10001', '10001', '01010', '00100', '01010', '10001', '10001'],
+  Y: ['10001', '10001', '01010', '00100', '00100', '00100', '00100'],
+  Z: ['11111', '00001', '00010', '00100', '01000', '10000', '11111'],
+  '0': ['01110', '10011', '10101', '10101', '11001', '10001', '01110'],
+  '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
+  '2': ['01110', '10001', '00001', '00110', '01000', '10000', '11111'],
+  '3': ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
+  '4': ['00010', '00110', '01010', '10010', '11111', '00010', '00010'],
+  '5': ['11111', '10000', '11110', '00001', '00001', '10001', '01110'],
+  '6': ['01110', '10000', '11110', '10001', '10001', '10001', '01110'],
+  '7': ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
+  '8': ['01110', '10001', '10001', '01110', '10001', '10001', '01110'],
+  '9': ['01110', '10001', '10001', '01111', '00001', '00001', '01110'],
+};
+
+const SCHOOL_CREST_7X7: string[] = [
+  '0001000',
+  '0011100',
+  '0111110',
+  '1111111',
+  '0101010',
+  '0101010',
+  '1111111',
+];
+
+function extractSchoolMonogram(schoolName: string): string {
+  const words = schoolName
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())
+    .filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`;
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 2);
+  }
+  return '';
+}
+
+function drawBitmapGlyph(
+  canvas: Uint8Array,
+  size: number,
+  grid: string[],
+  startX: number,
+  startY: number,
+  cellSize: number,
+  color: [number, number, number],
+): void {
+  for (let row = 0; row < grid.length; row++) {
+    const line = grid[row];
+    for (let col = 0; col < line.length; col++) {
+      if (line[col] !== '1') continue;
+      const px0 = startX + col * cellSize;
+      const py0 = startY + row * cellSize;
+      for (let dy = 0; dy < cellSize; dy++) {
+        const py = py0 + dy;
+        if (py < 0 || py >= size) continue;
+        for (let dx = 0; dx < cellSize; dx++) {
+          const px = px0 + dx;
+          if (px < 0 || px >= size) continue;
+          const idx = (py * size + px) * 4;
+          canvas[idx] = color[0];
+          canvas[idx + 1] = color[1];
+          canvas[idx + 2] = color[2];
+          canvas[idx + 3] = 255;
+        }
+      }
+    }
+  }
+}
+
 export function buildSchoolPwaIconPng(opts: {
   logoBuffer?: Buffer | null;
   fallbackPublicDir?: string;
   variant: SchoolIconVariant;
+  schoolName?: string;
+  themePrimary?: string | null;
+  themeSecondary?: string | null;
 }): Buffer | null {
   const targetSize =
     opts.variant === '180' ? 180 : opts.variant === '192' ? 192 : 512;
   const isMaskable = opts.variant === 'maskable-512';
+  const primaryRgb = parseHexRgb(opts.themePrimary, [15, 41, 66]);
+  const secondaryRgb = parseHexRgb(opts.themeSecondary, [13, 148, 136]);
 
   const decodedLogo = opts.logoBuffer ? decodePngToRgba(opts.logoBuffer) : null;
 
   if (decodedLogo) {
     const canvas = new Uint8Array(targetSize * targetSize * 4);
     if (isMaskable) {
-      // Full-bleed Campfire navy->teal gradient with inner white badge inside 80% safe zone
-      paintGradientBackground(canvas, targetSize, [15, 41, 66], [13, 148, 136]);
+      // Full-bleed school gradient with inner white badge inside 80% safe zone
+      paintGradientBackground(canvas, targetSize, primaryRgb, secondaryRgb);
       const cardInset = Math.round(targetSize * 0.14);
       fillRoundedCard(
         canvas,
@@ -408,7 +520,54 @@ export function buildSchoolPwaIconPng(opts: {
     return encodeRgbaToPng({ width: targetSize, height: targetSize, data: canvas });
   }
 
-  // Fallback to default Campfire PNG assets when school has no logo yet
+  // When a school has no uploaded logo yet, render a custom school-branded monogram/crest badge (never Campfire's logo)
+  if (opts.schoolName && opts.schoolName.trim()) {
+    const canvas = new Uint8Array(targetSize * targetSize * 4);
+    paintGradientBackground(canvas, targetSize, primaryRgb, secondaryRgb);
+    const cardInset = Math.round(targetSize * (isMaskable ? 0.16 : 0.11));
+    fillRoundedCard(
+      canvas,
+      targetSize,
+      cardInset,
+      Math.round(targetSize * 0.16),
+      [255, 255, 255, 248],
+      [226, 232, 240, 255],
+    );
+    const monogram = extractSchoolMonogram(opts.schoolName);
+    const glyphs = monogram
+      .split('')
+      .map((ch) => BITMAP_FONT_5X7[ch])
+      .filter((g): g is string[] => Boolean(g));
+    if (glyphs.length > 0) {
+      const gapCols = glyphs.length > 1 ? 2 : 0;
+      const totalCols = glyphs.length * 5 + gapCols;
+      const cellSize = Math.max(4, Math.floor((targetSize * (isMaskable ? 0.42 : 0.5)) / Math.max(totalCols, 7)));
+      const totalW = totalCols * cellSize;
+      const totalH = 7 * cellSize;
+      const startX = Math.floor((targetSize - totalW) / 2);
+      const startY = Math.floor((targetSize - totalH) / 2);
+      glyphs.forEach((glyph, idx) => {
+        drawBitmapGlyph(
+          canvas,
+          targetSize,
+          glyph,
+          startX + idx * (5 + gapCols) * cellSize,
+          startY,
+          cellSize,
+          primaryRgb,
+        );
+      });
+    } else {
+      const cellSize = Math.max(5, Math.floor((targetSize * (isMaskable ? 0.42 : 0.5)) / 7));
+      const totalW = 7 * cellSize;
+      const startX = Math.floor((targetSize - totalW) / 2);
+      const startY = Math.floor((targetSize - totalW) / 2);
+      drawBitmapGlyph(canvas, targetSize, SCHOOL_CREST_7X7, startX, startY, cellSize, primaryRgb);
+    }
+    return encodeRgbaToPng({ width: targetSize, height: targetSize, data: canvas });
+  }
+
+  // Platform-level fallback when no school context exists
   if (opts.fallbackPublicDir) {
     const fallbackName =
       opts.variant === '180'
@@ -426,6 +585,6 @@ export function buildSchoolPwaIconPng(opts: {
 
   // Last-resort geometric badge
   const canvas = new Uint8Array(targetSize * targetSize * 4);
-  paintGradientBackground(canvas, targetSize, [15, 41, 66], [13, 148, 136]);
+  paintGradientBackground(canvas, targetSize, primaryRgb, secondaryRgb);
   return encodeRgbaToPng({ width: targetSize, height: targetSize, data: canvas });
 }
