@@ -1,4 +1,4 @@
-import type { CurriculumSystemId, YearGroupPresetId } from '../shared/yearGroupPresets';
+import type { CurriculumSystemId, YearGroupPresetId } from './lib/yearGroupPresets';
 
 export type UserRole = 'owner' | 'admin' | 'teacher' | 'student' | 'parent';
 

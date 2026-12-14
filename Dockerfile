@@ -13,7 +13,6 @@ RUN npm install --omit=dev --legacy-peer-deps
 COPY --from=builder /app/dist ./dist
 COPY server.ts tsconfig.json ./
 COPY server ./server
-COPY shared ./shared
 RUN mkdir -p /app/data/uploads /app/data/games
 EXPOSE 3000
 CMD ["node", "server.ts"]

@@ -35,7 +35,7 @@ import {
   mapYearGroupNameForPreset,
   resolveYearGroupPresetId,
   type YearGroupPresetId,
-} from './shared/yearGroupPresets.ts';
+} from './server/yearGroupPresets.ts';
 import {
   generateSchoolDomainUsername,
   parsePdfRoster,

@@ -6,7 +6,7 @@ import {
   type StoredDatabase,
   type StoredUser,
 } from './store.ts';
-import { YEAR_GROUP_PRESETS } from '../shared/yearGroupPresets.ts';
+import { YEAR_GROUP_PRESETS } from './yearGroupPresets.ts';
 
 export const DEMO_SCHOOL_ID = 'sch-demo-academy';
 export const DEMO_SCHOOL_NAME = 'Campfire Demo Academy';

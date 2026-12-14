@@ -56,7 +56,7 @@ import {
   type CurriculumSystemId,
   type NationalSecondaryStyle,
   type YearGroupPresetId,
-} from '../../shared/yearGroupPresets';
+} from '../lib/yearGroupPresets';
 import { generateStudentCardsPdf, type StudentLoginCardItem } from '../lib/studentCardsPdf';
 import { CollapsibleSection } from './CollapsibleSection';
 import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';

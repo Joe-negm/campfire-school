@@ -11,7 +11,7 @@ import {
   YEAR_GROUP_PRESETS,
   type CurriculumSystemId,
   type YearGroupPresetId,
-} from '../shared/yearGroupPresets.ts';
+} from './yearGroupPresets.ts';
 
 export type UserRole = 'owner' | 'admin' | 'teacher' | 'student' | 'parent';
 export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
