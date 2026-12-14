@@ -4421,9 +4421,11 @@ async function startServer(): Promise<void> {
     let outPng = schoolIconCache.get(cacheKey) || null;
     if (!outPng) {
       const logoBuffer = await readSchoolLogoBuffer(school.logo_url);
+      const publicFallbackDir = path.resolve(process.cwd(), 'public');
+      const distFallbackDir = path.resolve(process.cwd(), 'dist');
       outPng = buildSchoolPwaIconPng({
         logoBuffer,
-        fallbackPublicDir: path.resolve(process.cwd(), 'public'),
+        fallbackPublicDir: fs.existsSync(publicFallbackDir) ? publicFallbackDir : distFallbackDir,
         variant,
         schoolName: school.name,
         themePrimary: school.theme_primary,
