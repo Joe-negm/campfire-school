@@ -1,3 +1,5 @@
+import type { CurriculumSystemId, YearGroupPresetId } from '../shared/yearGroupPresets';
+
 export type UserRole = 'owner' | 'admin' | 'teacher' | 'student' | 'parent';
 
 export interface UserProfile {
@@ -57,6 +59,8 @@ export interface School {
   theme_primary?: string | null;
   theme_secondary?: string | null;
   theme_accent?: string | null;
+  curriculum_system?: CurriculumSystemId | 'custom' | null;
+  year_group_preset?: YearGroupPresetId | 'custom' | null;
   created_by?: string | null;
   created_by_name?: string | null;
   created_by_role?: string | null;
@@ -73,6 +77,8 @@ export interface SchoolCreationRequest {
   name: string;
   district?: string;
   notes?: string;
+  curriculum_system?: CurriculumSystemId | null;
+  year_group_preset?: YearGroupPresetId | null;
   requested_by: string;
   requested_by_name: string;
   requested_by_role: UserRole;

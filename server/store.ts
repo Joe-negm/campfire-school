@@ -7,6 +7,11 @@ import {
   isCloudSyncConfigured,
   queueCloudDbUpload,
 } from './cloudSync.ts';
+import {
+  YEAR_GROUP_PRESETS,
+  type CurriculumSystemId,
+  type YearGroupPresetId,
+} from '../shared/yearGroupPresets.ts';
 
 export type UserRole = 'owner' | 'admin' | 'teacher' | 'student' | 'parent';
 export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
@@ -89,6 +94,8 @@ export interface SchoolCreationRequest {
   name: string;
   district?: string;
   notes?: string;
+  curriculum_system?: CurriculumSystemId | null;
+  year_group_preset?: YearGroupPresetId | null;
   requested_by: string;
   requested_by_name: string;
   requested_by_role: UserRole;
@@ -254,6 +261,8 @@ export interface StoredDatabase {
     theme_primary?: string | null;
     theme_secondary?: string | null;
     theme_accent?: string | null;
+    curriculum_system?: CurriculumSystemId | 'custom' | null;
+    year_group_preset?: YearGroupPresetId | 'custom' | null;
     created_by?: string | null;
     created_by_name?: string | null;
     created_by_role?: string | null;
@@ -1241,14 +1250,13 @@ function createInitialSeed(): StoredDatabase {
       { id: 'cls-stage5-alpha', name: 'Stage 5 Alpha', stage: 'Primary Stage 5', year_group: 'Primary Stage 5', teacher_id: 'system', school_id: school1Id, created_at: now },
       { id: 'cls-stage7-beta', name: 'Stage 7 Beta', stage: 'Lower Secondary Stage 7', year_group: 'Lower Secondary Stage 7', teacher_id: 'system', school_id: school1Id, created_at: now },
     ],
-    year_groups: [
-      { id: 'yg-p4', school_id: null, name: 'Primary Stage 4', created_by: 'system', created_at: now },
-      { id: 'yg-p5', school_id: null, name: 'Primary Stage 5', created_by: 'system', created_at: now },
-      { id: 'yg-p6', school_id: null, name: 'Primary Stage 6', created_by: 'system', created_at: now },
-      { id: 'yg-s7', school_id: null, name: 'Lower Secondary Stage 7', created_by: 'system', created_at: now },
-      { id: 'yg-s8', school_id: null, name: 'Lower Secondary Stage 8', created_by: 'system', created_at: now },
-      { id: 'yg-s9', school_id: null, name: 'Lower Secondary Stage 9', created_by: 'system', created_at: now },
-    ],
+    year_groups: YEAR_GROUP_PRESETS.y1_12.names.map((name, idx) => ({
+      id: `yg-year-${idx + 1}`,
+      school_id: null,
+      name,
+      created_by: 'system',
+      created_at: now,
+    })),
     departments: [
       {
         id: 'dept-stem',
@@ -1529,14 +1537,13 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
     dirty = true;
   }
   if (!Array.isArray(db.year_groups) || db.year_groups.length === 0) {
-    db.year_groups = [
-      { id: 'yg-p4', school_id: null, name: 'Primary Stage 4', created_by: 'system', created_at: now },
-      { id: 'yg-p5', school_id: null, name: 'Primary Stage 5', created_by: 'system', created_at: now },
-      { id: 'yg-p6', school_id: null, name: 'Primary Stage 6', created_by: 'system', created_at: now },
-      { id: 'yg-s7', school_id: null, name: 'Lower Secondary Stage 7', created_by: 'system', created_at: now },
-      { id: 'yg-s8', school_id: null, name: 'Lower Secondary Stage 8', created_by: 'system', created_at: now },
-      { id: 'yg-s9', school_id: null, name: 'Lower Secondary Stage 9', created_by: 'system', created_at: now },
-    ];
+    db.year_groups = YEAR_GROUP_PRESETS.y1_12.names.map((name, idx) => ({
+      id: `yg-year-${idx + 1}`,
+      school_id: null,
+      name,
+      created_by: 'system',
+      created_at: now,
+    }));
     dirty = true;
   }
   if (!Array.isArray(db.tasks)) {

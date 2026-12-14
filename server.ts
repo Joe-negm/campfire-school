@@ -30,6 +30,13 @@ import {
   sendDevicePushToUsers,
 } from './server/push.ts';
 import {
+  YEAR_GROUP_PRESETS,
+  inferYearGroupPresetFromNames,
+  mapYearGroupNameForPreset,
+  resolveYearGroupPresetId,
+  type YearGroupPresetId,
+} from './shared/yearGroupPresets.ts';
+import {
   generateSchoolDomainUsername,
   parsePdfRoster,
   parseSpreadsheetRoster,
@@ -1509,12 +1516,131 @@ async function startServer(): Promise<void> {
   function getScopedYearGroups(actor: StoredUser) {
     const db = getDb();
     const activeSchoolId = actor.role === 'owner' ? getActiveOwnerSchoolId() : actor.school_id ?? null;
-    return db.year_groups.filter(
-      (yg) =>
-        (actor.role === 'owner' && !activeSchoolId) ||
-        !yg.school_id ||
-        yg.school_id === activeSchoolId,
-    );
+    if (activeSchoolId) {
+      const schoolScoped = db.year_groups.filter((yg) => yg.school_id === activeSchoolId);
+      if (schoolScoped.length > 0) {
+        return schoolScoped;
+      }
+      return db.year_groups.filter((yg) => !yg.school_id);
+    }
+    const globalDefaults = db.year_groups.filter((yg) => !yg.school_id);
+    return globalDefaults.length > 0 ? globalDefaults : db.year_groups;
+  }
+
+  function applyYearGroupPresetToDb(
+    db: StoredDatabase,
+    targetSchoolId: string | null,
+    presetId: YearGroupPresetId,
+    actorId: string,
+    opts?: { seedOnly?: boolean },
+  ) {
+    const preset = YEAR_GROUP_PRESETS[presetId];
+    const now = new Date().toISOString();
+
+    if (targetSchoolId) {
+      const school = db.schools.find((s) => s.id === targetSchoolId);
+      if (school) {
+        school.curriculum_system = preset.system;
+        school.year_group_preset = preset.id;
+        school.updated_at = now;
+      }
+
+      if (!opts?.seedOnly) {
+        const userSchoolById = (uid?: string | null) =>
+          uid ? db.users.find((u) => u.id === uid)?.school_id ?? null : null;
+        const mapVal = (val?: string | null) => mapYearGroupNameForPreset(val, preset.id);
+
+        for (const u of db.users) {
+          if (u.school_id === targetSchoolId && u.year_group) {
+            const next = mapVal(u.year_group);
+            if (next) u.year_group = next;
+          }
+        }
+        for (const c of db.classes) {
+          if (c.school_id === targetSchoolId) {
+            const nextYg = mapVal(c.year_group);
+            if (nextYg) c.year_group = nextYg;
+            const nextStage = mapVal(c.stage);
+            if (nextStage) c.stage = nextStage;
+          }
+        }
+        for (const q of db.questions) {
+          if (userSchoolById(q.created_by) === targetSchoolId) {
+            const nextYg = mapVal(q.target_year_group);
+            if (nextYg) q.target_year_group = nextYg;
+            const nextStage = mapVal(q.stage);
+            if (nextStage) q.stage = nextStage;
+          }
+        }
+        for (const qz of db.quizzes) {
+          const qzSchool = qz.school_id ?? userSchoolById(qz.teacher_id);
+          if (qzSchool === targetSchoolId && qz.target_year_group) {
+            const next = mapVal(qz.target_year_group);
+            if (next) qz.target_year_group = next;
+          }
+        }
+        for (const m of db.materials) {
+          if (m.school_id === targetSchoolId && m.target_year_group) {
+            const next = mapVal(m.target_year_group);
+            if (next) m.target_year_group = next;
+          }
+        }
+        for (const l of db.lessons) {
+          if (l.school_id === targetSchoolId && l.target_year_group) {
+            const next = mapVal(l.target_year_group);
+            if (next) l.target_year_group = next;
+          }
+        }
+        for (const p of db.posts) {
+          const pSchool = p.school_id ?? userSchoolById(p.author_id);
+          if (pSchool === targetSchoolId && p.target_year_group) {
+            const next = mapVal(p.target_year_group);
+            if (next) p.target_year_group = next;
+          }
+        }
+        for (const wp of db.weekly_plans || []) {
+          if (wp.school_id === targetSchoolId && wp.target_year_group) {
+            const next = mapVal(wp.target_year_group);
+            if (next) wp.target_year_group = next;
+          }
+        }
+        for (const cert of db.certificates || []) {
+          if (cert.school_id === targetSchoolId && cert.year_group) {
+            const next = mapVal(cert.year_group);
+            if (next) cert.year_group = next;
+          }
+        }
+      }
+
+      db.year_groups = (db.year_groups || []).filter((yg) => yg.school_id !== targetSchoolId);
+    } else {
+      db.year_groups = (db.year_groups || []).filter((yg) => Boolean(yg.school_id));
+    }
+
+    const created = preset.names.map((name) => ({
+      id: `yg-${crypto.randomUUID()}`,
+      school_id: targetSchoolId,
+      name,
+      created_by: actorId,
+      created_at: now,
+    }));
+    db.year_groups.push(...created);
+    return created;
+  }
+
+  function syncSchoolCustomPresetTag(db: StoredDatabase, schoolId: string | null) {
+    if (!schoolId) return;
+    const school = db.schools.find((s) => s.id === schoolId);
+    if (!school) return;
+    const names = db.year_groups.filter((yg) => yg.school_id === schoolId).map((yg) => yg.name);
+    const inferred = inferYearGroupPresetFromNames(names);
+    if (inferred) {
+      school.year_group_preset = inferred;
+      school.curriculum_system = YEAR_GROUP_PRESETS[inferred].system;
+    } else {
+      school.year_group_preset = 'custom';
+      school.curriculum_system = 'custom';
+    }
   }
 
   function getScopedClasses(actor: StoredUser) {
@@ -3889,6 +4015,15 @@ async function startServer(): Promise<void> {
     const name = String(req.body?.name || '').trim();
     const district = String(req.body?.district || '').trim();
     const notes = String(req.body?.notes || '').trim();
+    const requestedPresetId =
+      resolveYearGroupPresetId({
+        preset: req.body?.year_group_preset ?? req.body?.preset,
+        system: req.body?.curriculum_system ?? req.body?.system,
+        americanStyle: req.body?.american_style,
+        nationalSecondaryStyle: req.body?.national_secondary_style,
+      }) || 'y1_12';
+    const requestedSystem = YEAR_GROUP_PRESETS[requestedPresetId].system;
+
     if (!name || name.length < 2) {
       res.status(400).json({ error: 'School name is required (min 2 characters).' });
       return;
@@ -3908,6 +4043,8 @@ async function startServer(): Promise<void> {
         name,
         district: district || undefined,
         notes: notes || undefined,
+        curriculum_system: requestedSystem,
+        year_group_preset: requestedPresetId,
         requested_by: actor.id,
         requested_by_name: actor.full_name,
         requested_by_role: actor.role,
@@ -3936,6 +4073,8 @@ async function startServer(): Promise<void> {
       name,
       district: district || undefined,
       logo_url: null,
+      curriculum_system: requestedSystem,
+      year_group_preset: requestedPresetId,
       created_by: actor.id,
       created_by_name: actor.full_name,
       created_by_role: actor.role,
@@ -3945,6 +4084,7 @@ async function startServer(): Promise<void> {
       created_at: now,
     };
     db.schools.push(school);
+    applyYearGroupPresetToDb(db, school.id, requestedPresetId, actor.id, { seedOnly: true });
     recordOwnerAuditAlert(db, {
       event_type: 'school_added',
       actor_id: actor.id,
@@ -3958,6 +4098,7 @@ async function startServer(): Promise<void> {
     });
     saveDb();
     broadcastEvent('schools:updated', { school });
+    broadcastEvent('year_groups:updated', { school_id: school.id });
     res.json({ school });
   });
 
@@ -3988,11 +4129,18 @@ async function startServer(): Promise<void> {
       return;
     }
     const now = new Date().toISOString();
+    const approvedPresetId =
+      resolveYearGroupPresetId({
+        preset: reqItem.year_group_preset,
+        system: reqItem.curriculum_system,
+      }) || 'y1_12';
     const school: StoredDatabase['schools'][number] = {
       id: `sch-${crypto.randomUUID()}`,
       name: reqItem.name,
       district: reqItem.district,
       logo_url: null,
+      curriculum_system: YEAR_GROUP_PRESETS[approvedPresetId].system,
+      year_group_preset: approvedPresetId,
       created_by: reqItem.requested_by,
       created_by_name: reqItem.requested_by_name,
       created_by_role: reqItem.requested_by_role,
@@ -4002,6 +4150,7 @@ async function startServer(): Promise<void> {
       created_at: now,
     };
     db.schools.push(school);
+    applyYearGroupPresetToDb(db, school.id, approvedPresetId, actor.id, { seedOnly: true });
     reqItem.status = 'approved';
     reqItem.reviewed_by = actor.id;
     reqItem.reviewed_by_name = actor.full_name;
@@ -4028,6 +4177,7 @@ async function startServer(): Promise<void> {
     });
     saveDb();
     broadcastEvent('schools:updated', { school });
+    broadcastEvent('year_groups:updated', { school_id: school.id });
     broadcastEvent('schools:requests_updated', { request: reqItem }, (u) => u.role === 'owner' || u.id === reqItem.requested_by);
     void sendDevicePushToUsers([reqItem.requested_by], {
       title: 'School Approved',
@@ -4182,6 +4332,8 @@ async function startServer(): Promise<void> {
         theme_primary: normalizeSchoolHexColor(school.theme_primary) || null,
         theme_secondary: normalizeSchoolHexColor(school.theme_secondary) || null,
         theme_accent: normalizeSchoolHexColor(school.theme_accent) || null,
+        curriculum_system: school.curriculum_system || null,
+        year_group_preset: school.year_group_preset || null,
         updated_at: school.updated_at || school.logo_updated_at || null,
       },
     });
@@ -4393,10 +4545,70 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
-  // --- CUSTOMIZABLE YEAR GROUPS ---
+  // --- CUSTOMIZABLE YEAR GROUPS & SCHOOL CURRICULUM SYSTEMS ---
   app.get('/api/year-groups', requireAuth, (req: AuthedRequest, res: Response) => {
     res.json({ year_groups: getScopedYearGroups(req.authUser!) });
   });
+
+  const handleApplyYearGroupPreset = (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const explicitSchoolId =
+      req.params?.id
+        ? String(req.params.id).trim()
+        : req.body?.school_id
+          ? String(req.body.school_id).trim()
+          : undefined;
+
+    let targetSchoolId: string | null = null;
+    if (actor.role === 'owner') {
+      targetSchoolId = explicitSchoolId || getActiveOwnerSchoolId() || null;
+    } else {
+      if (!actor.school_id) {
+        res.status(403).json({ error: 'Only users assigned to a school can change its year group system.' });
+        return;
+      }
+      if (explicitSchoolId && explicitSchoolId !== actor.school_id) {
+        res.status(403).json({ error: 'You can only configure year groups for your own school.' });
+        return;
+      }
+      targetSchoolId = actor.school_id;
+    }
+
+    if (targetSchoolId && !db.schools.some((s) => s.id === targetSchoolId)) {
+      res.status(404).json({ error: 'School not found.' });
+      return;
+    }
+
+    const presetId = resolveYearGroupPresetId({
+      preset: req.body?.preset ?? req.body?.year_group_preset,
+      system: req.body?.system ?? req.body?.curriculum_system,
+      americanStyle: req.body?.american_style,
+      nationalSecondaryStyle: req.body?.national_secondary_style,
+    });
+    if (!presetId) {
+      res.status(400).json({ error: 'Select a valid school year group system preset.' });
+      return;
+    }
+
+    applyYearGroupPresetToDb(db, targetSchoolId, presetId, actor.id);
+    saveDb();
+    broadcastEvent('year_groups:updated', { school_id: targetSchoolId, preset: presetId });
+    broadcastEvent('schools:updated', { school_id: targetSchoolId, preset: presetId });
+
+    const updatedSchool = targetSchoolId
+      ? db.schools.find((s) => s.id === targetSchoolId) || null
+      : null;
+    res.json({
+      ok: true,
+      preset: presetId,
+      school: updatedSchool,
+      year_groups: getScopedYearGroups(actor),
+    });
+  };
+
+  app.post('/api/year-groups/apply-preset', requireAuth, requireRole('owner', 'admin', 'teacher'), handleApplyYearGroupPreset);
+  app.post('/api/schools/:id/year-groups-preset', requireAuth, requireRole('owner', 'admin', 'teacher'), handleApplyYearGroupPreset);
 
   app.post('/api/year-groups', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
@@ -4407,6 +4619,20 @@ async function startServer(): Promise<void> {
       return;
     }
     const schoolId = resolveCreateSchoolId(actor, req.body?.school_id);
+    // If school currently relies on global defaults, materialise school-scoped copies before appending
+    if (schoolId && !db.year_groups.some((yg) => yg.school_id === schoolId)) {
+      const nowClone = new Date().toISOString();
+      const globalTemplates = db.year_groups.filter((yg) => !yg.school_id);
+      for (const tpl of globalTemplates) {
+        db.year_groups.push({
+          id: `yg-${crypto.randomUUID()}`,
+          school_id: schoolId,
+          name: tpl.name,
+          created_by: actor.id,
+          created_at: nowClone,
+        });
+      }
+    }
     const duplicate = db.year_groups.find(
       (yg) =>
         yg.name.toLowerCase() === name.toLowerCase() &&
@@ -4424,6 +4650,7 @@ async function startServer(): Promise<void> {
       created_at: new Date().toISOString(),
     };
     db.year_groups.push(yg);
+    syncSchoolCustomPresetTag(db, schoolId ?? null);
     saveDb();
     broadcastEvent('year_groups:updated', { year_group: yg });
     res.json({ year_group: yg });
@@ -4450,13 +4677,25 @@ async function startServer(): Promise<void> {
     let targetSchoolId: string | null = yg.school_id ?? null;
     let resultYg = yg;
 
-    // Non-owners customizing a shared default template create/update a school-scoped copy instead of mutating other schools
+    // Non-owners customizing a shared default template create/update school-scoped copies instead of mutating other schools
     if (actor.role !== 'owner' && !yg.school_id) {
       if (!actor.school_id) {
         res.status(403).json({ error: 'You can only customize year groups assigned to your school.' });
         return;
       }
       targetSchoolId = actor.school_id;
+      if (!db.year_groups.some((x) => x.school_id === actor.school_id)) {
+        const nowClone = new Date().toISOString();
+        for (const tpl of db.year_groups.filter((x) => !x.school_id)) {
+          db.year_groups.push({
+            id: `yg-${crypto.randomUUID()}`,
+            school_id: actor.school_id,
+            name: tpl.name,
+            created_by: actor.id,
+            created_at: nowClone,
+          });
+        }
+      }
       const existingSchoolCopy = db.year_groups.find(
         (x) => x.school_id === actor.school_id && x.name.toLowerCase() === oldName.toLowerCase(),
       );
@@ -4517,6 +4756,7 @@ async function startServer(): Promise<void> {
       }
     }
 
+    syncSchoolCustomPresetTag(db, targetSchoolId);
     saveDb();
     broadcastEvent('year_groups:updated', { year_group: resultYg });
     res.json({ year_group: resultYg });
@@ -4530,11 +4770,38 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Year group not found.' });
       return;
     }
-    if (actor.role !== 'owner' && (!yg.school_id || !isSameSchool(yg.school_id, actor.school_id))) {
-      res.status(403).json({ error: 'Forbidden.' });
-      return;
+    if (actor.role !== 'owner') {
+      if (!actor.school_id) {
+        res.status(403).json({ error: 'Forbidden.' });
+        return;
+      }
+      if (yg.school_id && !isSameSchool(yg.school_id, actor.school_id)) {
+        res.status(403).json({ error: 'Forbidden.' });
+        return;
+      }
+      if (!yg.school_id) {
+        // Clone global fallback templates into this school excluding the removed item
+        const nowClone = new Date().toISOString();
+        const others = db.year_groups.filter((x) => !x.school_id && x.id !== yg.id);
+        for (const tpl of others) {
+          db.year_groups.push({
+            id: `yg-${crypto.randomUUID()}`,
+            school_id: actor.school_id,
+            name: tpl.name,
+            created_by: actor.id,
+            created_at: nowClone,
+          });
+        }
+        syncSchoolCustomPresetTag(db, actor.school_id);
+        saveDb();
+        broadcastEvent('year_groups:updated', { deleted_id: yg.id });
+        res.json({ ok: true });
+        return;
+      }
     }
+    const targetSchoolId = yg.school_id ?? null;
     db.year_groups = db.year_groups.filter((x) => x.id !== yg.id);
+    syncSchoolCustomPresetTag(db, targetSchoolId);
     saveDb();
     broadcastEvent('year_groups:updated', { deleted_id: yg.id });
     res.json({ ok: true });
@@ -7227,7 +7494,7 @@ async function startServer(): Promise<void> {
     const actor = req.authUser!;
     const title = String(req.body?.title || '').trim();
     const topicId = String(req.body?.topic_id || '');
-    const stage = String(req.body?.stage || 'Primary Stage 5');
+    const stage = String(req.body?.stage || 'Year 5');
     const imageUrl = String(req.body?.image_url || '').trim();
     const audioUrl = req.body?.audio_url ? String(req.body.audio_url).trim() : null;
     const audioName = req.body?.audio_name ? String(req.body.audio_name).trim() : null;
@@ -7366,7 +7633,7 @@ async function startServer(): Promise<void> {
       const label = `Question #${i + 1}`;
       const title = String(item.title || '').trim();
       const topicId = String(item.topic_id || '').trim();
-      const stage = String(item.stage || 'Primary Stage 5');
+      const stage = String(item.stage || 'Year 5');
       const imageUrl = String(item.image_url || '').trim();
       const audioUrl = item.audio_url ? String(item.audio_url).trim() : null;
       const audioName = item.audio_name ? String(item.audio_name).trim() : null;

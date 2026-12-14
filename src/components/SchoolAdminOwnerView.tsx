@@ -46,6 +46,17 @@ import {
   resolveSafeUploadImageUrl,
   resolveSchoolTheme,
 } from '../lib/schoolPwa';
+import {
+  YEAR_GROUP_PRESETS,
+  decomposeYearGroupPresetId,
+  inferYearGroupPresetFromNames,
+  isValidYearGroupPresetId,
+  resolveYearGroupPresetId,
+  type AmericanStyle,
+  type CurriculumSystemId,
+  type NationalSecondaryStyle,
+  type YearGroupPresetId,
+} from '../../shared/yearGroupPresets';
 import { generateStudentCardsPdf, type StudentLoginCardItem } from '../lib/studentCardsPdf';
 import { CollapsibleSection } from './CollapsibleSection';
 import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';
@@ -184,6 +195,9 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   // School form & customization
   const [schoolName, setSchoolName] = useState('');
   const [schoolDistrict, setSchoolDistrict] = useState('');
+  const [schoolSystem, setSchoolSystem] = useState<CurriculumSystemId>('year_1_12');
+  const [schoolAmericanStyle, setSchoolAmericanStyle] = useState<AmericanStyle>('grade');
+  const [schoolNationalSecStyle, setSchoolNationalSecStyle] = useState<NationalSecondaryStyle>('highschool');
   const [uploadingLogoSchoolId, setUploadingLogoSchoolId] = useState<string | null>(null);
   const [appearanceSchool, setAppearanceSchool] = useState<School | null>(null);
   const [appearanceBgUrl, setAppearanceBgUrl] = useState<string | null>(null);
@@ -195,13 +209,17 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
   // Class & Year Group customization state
   const [className, setClassName] = useState('');
-  const [classStage, setClassStage] = useState('Primary Stage 5');
+  const [classStage, setClassStage] = useState('Year 5');
   const [classYearGroup, setClassYearGroup] = useState('');
   const [classTeacherIds, setClassTeacherIds] = useState<string[]>([]);
   const [classSubjectIds, setClassSubjectIds] = useState<string[]>([]);
   const [customYgName, setCustomYgName] = useState('');
   const [editingYgId, setEditingYgId] = useState<string | null>(null);
   const [editingYgName, setEditingYgName] = useState('');
+  const [ygSystem, setYgSystem] = useState<CurriculumSystemId>('year_1_12');
+  const [ygAmericanStyle, setYgAmericanStyle] = useState<AmericanStyle>('grade');
+  const [ygNationalSecStyle, setYgNationalSecStyle] = useState<NationalSecondaryStyle>('highschool');
+  const [applyingYgPreset, setApplyingYgPreset] = useState(false);
 
   // Manage Class (Teachers, Subjects & Batch Students) Modal state
   const [managingClass, setManagingClass] = useState<SchoolClass | null>(null);
@@ -303,6 +321,21 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       setCardsPdfPlatformUrl(getSchoolPortalUrl(resolvedScopedSchool.id));
     }
   }, [resolvedScopedSchool?.id]);
+
+  const activeSchoolPresetId: YearGroupPresetId | null = (() => {
+    if (isValidYearGroupPresetId(resolvedScopedSchool?.year_group_preset)) {
+      return resolvedScopedSchool.year_group_preset;
+    }
+    return inferYearGroupPresetFromNames(yearGroups.map((yg) => yg.name));
+  })();
+
+  useEffect(() => {
+    if (!activeSchoolPresetId) return;
+    const parts = decomposeYearGroupPresetId(activeSchoolPresetId);
+    setYgSystem(parts.system);
+    setYgAmericanStyle(parts.americanStyle);
+    setYgNationalSecStyle(parts.nationalSecondaryStyle);
+  }, [activeSchoolPresetId]);
   const [cardsPdfResetMissingPasswords, setCardsPdfResetMissingPasswords] = useState(false);
 
   // Owner Demo School, School Requests, Audit, Restrictions, and Teacher Bulk Import / Cards
@@ -380,7 +413,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
   // Question builder form
   const [qTopicId, setQTopicId] = useState(topics[0]?.id || '');
-  const [qStage, setQStage] = useState('Primary Stage 5');
+  const [qStage, setQStage] = useState('Year 5');
   const [qTargetYearGroup, setQTargetYearGroup] = useState('');
   const [qTitle, setQTitle] = useState('');
   const [qPoints, setQPoints] = useState(10);
@@ -447,7 +480,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [editingQuestion, setEditingQuestion] = useState<MathQuestion | null>(null);
   const [editQTitle, setEditQTitle] = useState('');
   const [editQTopicId, setEditQTopicId] = useState('');
-  const [editQStage, setEditQStage] = useState('Primary Stage 5');
+  const [editQStage, setEditQStage] = useState('Year 5');
   const [editQYearGroup, setEditQYearGroup] = useState('');
   const [editQPoints, setEditQPoints] = useState(10);
   const [editQWidthCm, setEditQWidthCm] = useState('');
@@ -520,6 +553,145 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const activeSubjectId =
     editableSubjects.find((s) => s.id === selectedSubjectId)?.id || editableSubjects[0]?.id || '';
 
+  const createSchoolPresetId: YearGroupPresetId =
+    resolveYearGroupPresetId({
+      system: schoolSystem,
+      americanStyle: schoolAmericanStyle,
+      nationalSecondaryStyle: schoolNationalSecStyle,
+    }) || 'y1_12';
+
+  const selectedYgPresetId: YearGroupPresetId =
+    resolveYearGroupPresetId({
+      system: ygSystem,
+      americanStyle: ygAmericanStyle,
+      nationalSecondaryStyle: ygNationalSecStyle,
+    }) || 'y1_12';
+
+  const handleApplyYearGroupPreset = async () => {
+    setApplyingYgPreset(true);
+    try {
+      const targetPreset = YEAR_GROUP_PRESETS[selectedYgPresetId];
+      await apiRequest('/api/year-groups/apply-preset', {
+        method: 'POST',
+        body: JSON.stringify({
+          school_id: resolvedScopedSchool?.id || undefined,
+          preset: selectedYgPresetId,
+        }),
+      });
+      onNotify(
+        lang === 'ar'
+          ? `تم تطبيق نظام ${targetPreset.shortAr} بنجاح (${targetPreset.names.length} صفوف).`
+          : `Applied ${targetPreset.labelEn} (${targetPreset.names.length} year groups).`,
+        'success',
+      );
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Could not apply year group preset.', 'error');
+    } finally {
+      setApplyingYgPreset(false);
+    }
+  };
+
+  const renderCurriculumSelector = (opts: {
+    system: CurriculumSystemId;
+    setSystem: (val: CurriculumSystemId) => void;
+    americanStyle: AmericanStyle;
+    setAmericanStyle: (val: AmericanStyle) => void;
+    nationalSecStyle: NationalSecondaryStyle;
+    setNationalSecStyle: (val: NationalSecondaryStyle) => void;
+    presetId: YearGroupPresetId;
+    compact?: boolean;
+  }) => {
+    const presetMeta = YEAR_GROUP_PRESETS[opts.presetId];
+    const systemButtons: Array<{ id: CurriculumSystemId; titleEn: string; titleAr: string; hintEn: string; hintAr: string }> = [
+      { id: 'ig', titleEn: 'IG', titleAr: 'IG', hintEn: 'Year 1 – Year 6', hintAr: 'Year 1 – Year 6' },
+      { id: 'year_1_12', titleEn: 'Year 1 – 12', titleAr: 'Year 1 – 12', hintEn: 'Full Year 1–12', hintAr: 'Year 1 – Year 12' },
+      { id: 'american', titleEn: 'American', titleAr: 'أمريكي', hintEn: 'Grade or Stage', hintAr: 'Grade أو Stage' },
+      { id: 'national', titleEn: 'National', titleAr: 'قومي', hintEn: 'Primary · Middle · Sec', hintAr: 'Primary · Middle · Sec' },
+    ];
+
+    return (
+      <div className="space-y-2">
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          {systemButtons.map((btn) => {
+            const active = opts.system === btn.id;
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => opts.setSystem(btn.id)}
+                className={`rounded-lg border px-2 py-1.5 text-start transition cursor-pointer ${
+                  active
+                    ? 'border-teal-600 bg-teal-50 text-teal-900 ring-1 ring-teal-500/30'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <p className="text-[11px] font-bold leading-tight">
+                  {lang === 'ar' ? btn.titleAr : btn.titleEn}
+                </p>
+                <p className="mt-0.5 text-[10px] text-slate-500 leading-tight truncate">
+                  {lang === 'ar' ? btn.hintAr : btn.hintEn}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        {opts.system === 'american' && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
+            <span className="text-[11px] font-semibold text-slate-600">
+              {lang === 'ar' ? 'التسمية:' : 'Naming:'}
+            </span>
+            {(['grade', 'stage'] as const).map((style) => (
+              <button
+                key={style}
+                type="button"
+                onClick={() => opts.setAmericanStyle(style)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                  opts.americanStyle === style
+                    ? 'bg-teal-600 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {style === 'grade'
+                  ? lang === 'ar' ? 'Grade (1 – 12)' : 'Grade (Grade 1–12)'
+                  : lang === 'ar' ? 'Stage (1 – 12)' : 'Stage (Stage 1–12)'}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {opts.system === 'national' && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
+            <span className="text-[11px] font-semibold text-slate-600">
+              {lang === 'ar' ? 'المرحلة الثانوية:' : 'Secondary Track:'}
+            </span>
+            {(['highschool', 'bachelor'] as const).map((sec) => (
+              <button
+                key={sec}
+                type="button"
+                onClick={() => opts.setNationalSecStyle(sec)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                  opts.nationalSecStyle === sec
+                    ? 'bg-teal-600 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {sec === 'highschool'
+                  ? lang === 'ar' ? 'High-school (1–3)' : 'High-school 1–3'
+                  : lang === 'ar' ? 'Bachelor (1–3)' : 'Bachelor 1–3'}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <p className="text-[11px] font-medium text-teal-800 break-words">
+          {lang === 'ar' ? presetMeta.summaryAr : presetMeta.summaryEn}
+        </p>
+      </div>
+    );
+  };
+
   const handleCreateSchool = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -527,7 +699,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
         '/api/schools',
         {
           method: 'POST',
-          body: JSON.stringify({ name: schoolName, district: schoolDistrict }),
+          body: JSON.stringify({
+            name: schoolName,
+            district: schoolDistrict,
+            year_group_preset: createSchoolPresetId,
+            curriculum_system: schoolSystem,
+          }),
         },
       );
       setSchoolName('');
@@ -891,7 +1068,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
 
   const downloadStudentExcelTemplate = () => {
     const sampleClass = classes[0]?.name || 'Stage 5 Maths';
-    const sampleYg = yearGroupOptions[0] || 'Primary Stage 5';
+    const sampleYg = yearGroupOptions[0] || 'Year 5';
     const sampleRows = [
       {
         'Full Name': 'Amina Hassan',
@@ -2194,7 +2371,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     setEditingQuestion(q);
     setEditQTitle(q.title || '');
     setEditQTopicId(q.topic_id || '');
-    setEditQStage(q.stage || 'Primary Stage 5');
+    setEditQStage(q.stage || yearGroupOptions[0] || 'Year 5');
     setEditQYearGroup(q.target_year_group || '');
     setEditQPoints(q.points || 10);
     setEditQWidthCm(q.image_width_cm ? String(q.image_width_cm) : '');
@@ -2644,6 +2821,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   ? lang === 'ar' ? 'إضافة مدرسة' : 'Add School'
                   : lang === 'ar' ? 'طلب موافقة إنشاء مدرسة' : 'Request School Approval'}
               </button>
+              <div className="sm:col-span-12 rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                <p className="text-xs font-bold text-slate-700">
+                  {lang === 'ar'
+                    ? 'نظام المدرسة والمراحل الدراسية (IG / Year 1–12 / American / National)'
+                    : 'School System & Year Groups (IG / Year 1–12 / American / National)'}
+                </p>
+                {renderCurriculumSelector({
+                  system: schoolSystem,
+                  setSystem: setSchoolSystem,
+                  americanStyle: schoolAmericanStyle,
+                  setAmericanStyle: setSchoolAmericanStyle,
+                  nationalSecStyle: schoolNationalSecStyle,
+                  setNationalSecStyle: setSchoolNationalSecStyle,
+                  presetId: createSchoolPresetId,
+                })}
+              </div>
               {!isOwner && (
                 <p className="sm:col-span-12 text-xs font-medium text-amber-700 break-words">
                   {lang === 'ar'
@@ -2914,6 +3107,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           {req.district}
                         </span>
                       )}
+                      {isValidYearGroupPresetId(req.year_group_preset) && (
+                        <span className="rounded-md bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
+                          {lang === 'ar'
+                            ? YEAR_GROUP_PRESETS[req.year_group_preset].shortAr
+                            : YEAR_GROUP_PRESETS[req.year_group_preset].shortEn}
+                        </span>
+                      )}
                       <span
                         className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
                           req.status === 'approved'
@@ -3114,7 +3314,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       ) : (
                         <span className="block truncate" title={s.name}>{s.name}</span>
                       )}
-                      {(s.created_by_name || s.approved_by_name || s.is_demo) && (
+                      {(s.created_by_name || s.approved_by_name || s.is_demo || isValidYearGroupPresetId(s.year_group_preset)) && (
                         <p className="mt-0.5 text-[11px] font-medium text-slate-500 break-words">
                           {s.created_by_name
                             ? lang === 'ar'
@@ -3128,6 +3328,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               : `Approved by: ${s.approved_by_name}`
                             : null}
                           {s.is_demo ? (lang === 'ar' ? ' · تجريبية معزولة' : ' · Demo') : ''}
+                          {isValidYearGroupPresetId(s.year_group_preset)
+                            ? ` · ${
+                                lang === 'ar'
+                                  ? YEAR_GROUP_PRESETS[s.year_group_preset].shortAr
+                                  : YEAR_GROUP_PRESETS[s.year_group_preset].shortEn
+                              }`
+                            : ''}
                         </p>
                       )}
                     </td>
@@ -8619,9 +8826,45 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           >
             <p className="text-xs text-slate-500 break-words">
               {lang === 'ar'
-                ? 'أعد تسمية أو أضف أسماء الصفوف المستخدمة في الفصول والطلاب والاختبارات والترتيب.'
-                : 'Rename or add custom Year Group names used across classes, students, posts, quizzes, and leaderboards.'}
+                ? 'اختر نظام المدرسة لتطبيق الصفوف تلقائياً، أو أضف وأعد تسمية الصفوف يدوياً.'
+                : 'Choose your school curriculum system to apply Year Groups automatically, or add and rename them individually.'}
             </p>
+            {!readOnly && (
+              <div className="rounded-xl border border-teal-200/80 bg-teal-50/40 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-800">
+                    {lang === 'ar' ? 'نظام المدرسة الدراسي' : 'School Curriculum System'}
+                  </span>
+                  {activeSchoolPresetId && (
+                    <span className="rounded-md bg-white border border-teal-200 px-1.5 py-0.5 text-[10px] font-bold text-teal-800">
+                      {lang === 'ar'
+                        ? YEAR_GROUP_PRESETS[activeSchoolPresetId].shortAr
+                        : YEAR_GROUP_PRESETS[activeSchoolPresetId].shortEn}
+                    </span>
+                  )}
+                </div>
+                {renderCurriculumSelector({
+                  system: ygSystem,
+                  setSystem: setYgSystem,
+                  americanStyle: ygAmericanStyle,
+                  setAmericanStyle: setYgAmericanStyle,
+                  nationalSecStyle: ygNationalSecStyle,
+                  setNationalSecStyle: setYgNationalSecStyle,
+                  presetId: selectedYgPresetId,
+                  compact: true,
+                })}
+                <button
+                  type="button"
+                  disabled={applyingYgPreset}
+                  onClick={() => void handleApplyYearGroupPreset()}
+                  className="w-full rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+                >
+                  {applyingYgPreset
+                    ? lang === 'ar' ? 'جارٍ التطبيق…' : 'Applying System…'
+                    : lang === 'ar' ? 'تطبيق نظام الصفوف المحدد' : 'Apply Selected Year Groups'}
+                </button>
+              </div>
+            )}
             <div className="flex gap-2">
               <input
                 type="text"
