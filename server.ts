@@ -3256,10 +3256,29 @@ async function startServer(): Promise<void> {
     const rawAmount = Number(req.body?.coins ?? 50);
     const coins = Number.isFinite(rawAmount) ? Math.max(10, Math.min(250, Math.round(rawAmount))) : 50;
     const note = String(req.body?.note || '').trim() || 'Matchday coin bonus drop';
+    const rawTargetMode = String(req.body?.target_mode || '').trim().toLowerCase();
+    const rawManagerIds: string[] = Array.isArray(req.body?.manager_ids)
+      ? req.body.manager_ids.map((v: unknown) => String(v || '').trim()).filter(Boolean)
+      : [];
+    const targetMode: 'all' | 'selected' =
+      rawTargetMode === 'selected' || (rawTargetMode !== 'all' && rawManagerIds.length > 0)
+        ? 'selected'
+        : 'all';
 
-    const list = ensureFantasyManagersArray(db).filter((m) =>
+    const schoolManagers = ensureFantasyManagersArray(db).filter((m) =>
       isSameSchool(targetSchoolId, m.school_id ?? null),
     );
+    const selectedSet = new Set(rawManagerIds);
+    const list =
+      targetMode === 'selected'
+        ? schoolManagers.filter((m) => selectedSet.has(m.id) || selectedSet.has(m.manager_id))
+        : schoolManagers;
+
+    if (targetMode === 'selected' && list.length === 0) {
+      res.status(400).json({ error: 'Select at least one team to send bonus coins to.' });
+      return;
+    }
+
     const nowIso = new Date().toISOString();
     for (const m of list) {
       m.coins += coins;
@@ -3277,6 +3296,8 @@ async function startServer(): Promise<void> {
       ...buildFantasyStatePayload(req, targetSchoolId),
       awarded_count: list.length,
       awarded_coins: coins,
+      target_mode: targetMode,
+      awarded_team_names: list.map((m) => m.team_name),
     });
   });
 

@@ -152,6 +152,8 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
   // Staff bonus coin drop
   const [dropAmount, setDropAmount] = useState('50');
   const [dropNote, setDropNote] = useState('');
+  const [dropTargetMode, setDropTargetMode] = useState<'all' | 'selected'>('all');
+  const [selectedDropTeamIds, setSelectedDropTeamIds] = useState<string[]>([]);
 
   // Image fallbacks
   const [bannerError, setBannerError] = useState(false);
@@ -386,28 +388,55 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
     }
   };
 
+  const toggleDropTeamSelection = (teamId: string) => {
+    setSelectedDropTeamIds((prev) =>
+      prev.includes(teamId) ? prev.filter((id) => id !== teamId) : [...prev, teamId],
+    );
+  };
+
   const handleMatchdayDrop = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isStaff || readOnly || busyAction) return;
+    if (dropTargetMode === 'selected' && selectedDropTeamIds.length === 0) {
+      onNotify(
+        ar ? 'اختر فريقاً واحداً على الأقل لإرسال العملات.' : 'Select at least one team to send bonus coins to.',
+        'error',
+      );
+      return;
+    }
     setBusyAction('drop');
     try {
-      const res = await apiRequest<FantasyChampionStateResponse & { awarded_count: number; awarded_coins: number }>(
-        '/api/fantasy/matchday-drop',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            school_id: selectedSchoolId || data?.school_id,
-            coins: Number(dropAmount) || 50,
-            note: dropNote.trim() || undefined,
-          }),
-        },
-      );
+      const res = await apiRequest<
+        FantasyChampionStateResponse & {
+          awarded_count: number;
+          awarded_coins: number;
+          target_mode?: 'all' | 'selected';
+          awarded_team_names?: string[];
+        }
+      >('/api/fantasy/matchday-drop', {
+        method: 'POST',
+        body: JSON.stringify({
+          school_id: selectedSchoolId || data?.school_id,
+          coins: Number(dropAmount) || 50,
+          note: dropNote.trim() || undefined,
+          target_mode: dropTargetMode,
+          manager_ids: dropTargetMode === 'selected' ? selectedDropTeamIds : undefined,
+        }),
+      });
       setData(res);
       setDropNote('');
+      if (dropTargetMode === 'selected') {
+        setSelectedDropTeamIds([]);
+      }
+      const names = res.awarded_team_names || [];
       onNotify(
-        ar
-          ? `تم إرسال +${res.awarded_coins} عملة إلى ${res.awarded_count} مدير فريق.`
-          : `Awarded +${res.awarded_coins} bonus coins to ${res.awarded_count} club manager${res.awarded_count === 1 ? '' : 's'}.`,
+        res.target_mode === 'selected' && names.length === 1
+          ? ar
+            ? `تم إرسال +${res.awarded_coins} عملة إلى فريق «${names[0]}».`
+            : `Awarded +${res.awarded_coins} bonus coins to ${names[0]}.`
+          : ar
+            ? `تم إرسال +${res.awarded_coins} عملة إلى ${res.awarded_count} فريق.`
+            : `Awarded +${res.awarded_coins} bonus coins to ${res.awarded_count} team${res.awarded_count === 1 ? '' : 's'}.`,
         'success',
       );
     } catch (err: any) {
@@ -606,7 +635,10 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
             {isOwner && (data?.available_schools?.length || 0) > 1 && (
               <select
                 value={selectedSchoolId || data?.school_id || ''}
-                onChange={(e) => setSelectedSchoolId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedSchoolId(e.target.value);
+                  setSelectedDropTeamIds([]);
+                }}
                 aria-label={ar ? 'اختر المدرسة' : 'Select school'}
                 className="rounded-lg border border-white/25 bg-[#0B192C]/85 px-3 py-2 text-sm font-semibold text-white focus:border-amber-300 focus:outline-none"
               >
@@ -1051,18 +1083,115 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
           {isStaff && !readOnly && (
             <form
               onSubmit={handleMatchdayDrop}
-              className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-end"
+              className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
             >
-              <div className="flex-1 min-w-0">
-                <h4 className="text-sm font-bold text-slate-900">
-                  {ar ? 'توزيع مكافأة عملات على الدوري' : 'Send Matchday Bonus Coins'}
-                </h4>
-                <p className="text-xs text-slate-500">
-                  {ar
-                    ? 'امنح جميع الطلاب المشاركين في الدوري عملات إضافية لتطوير تشكيلاتهم.'
-                    : 'Reward every participating student manager in this school with extra coins.'}
-                </p>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <h4 className="text-sm font-bold text-slate-900">
+                    {ar ? 'توزيع مكافأة عملات على الفرق' : 'Send Bonus Coin Drop'}
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    {ar
+                      ? 'اختر إرسال المكافأة لكل فرق المدرسة أو لفرق محددة فقط.'
+                      : 'Choose whether to reward every team in this school or pick specific teams.'}
+                  </p>
+                </div>
+
+                <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1 self-start sm:self-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setDropTargetMode('all')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                      dropTargetMode === 'all'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {ar ? `كل الفرق (${leaderboard.length})` : `Every Team (${leaderboard.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDropTargetMode('selected')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                      dropTargetMode === 'selected'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {ar
+                      ? `فرق محددة${selectedDropTeamIds.length > 0 ? ` (${selectedDropTeamIds.length})` : ''}`
+                      : `Selected Teams${selectedDropTeamIds.length > 0 ? ` (${selectedDropTeamIds.length})` : ''}`}
+                  </button>
+                </div>
               </div>
+
+              {dropTargetMode === 'selected' && (
+                <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-600 tabular-nums">
+                      {ar
+                        ? `تم اختيار ${selectedDropTeamIds.length} من ${leaderboard.length} فريق`
+                        : `${selectedDropTeamIds.length} of ${leaderboard.length} teams selected`}
+                    </span>
+                    {leaderboard.length > 0 && (
+                      <div className="flex items-center gap-3 text-xs font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDropTeamIds(leaderboard.map((m) => m.id))}
+                          className="text-[#0F5132] hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          {ar ? 'تحديد الكل' : 'Select all'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDropTeamIds([])}
+                          className="text-slate-500 hover:text-slate-800 hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          {ar ? 'مسح' : 'Clear'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {leaderboard.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      {ar ? 'لا توجد فرق مشاركة بعد لاختيارها.' : 'No teams have joined this school league yet.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 max-h-48 overflow-y-auto">
+                      {leaderboard.map((m) => {
+                        const checked = selectedDropTeamIds.includes(m.id);
+                        return (
+                          <label
+                            key={m.id}
+                            className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 text-xs transition cursor-pointer ${
+                              checked
+                                ? 'border-[#0F5132] bg-emerald-50/70 text-slate-900'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleDropTeamSelection(m.id)}
+                              className="h-4 w-4 rounded border-slate-300 accent-[#0F5132] shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-semibold text-slate-900">{m.team_name}</p>
+                              <p className="truncate text-[11px] text-slate-500 tabular-nums">
+                                {m.manager_name}
+                                <span aria-hidden="true"> · </span>
+                                {m.coins.toLocaleString()}c
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="number"
@@ -1079,15 +1208,25 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
                   value={dropNote}
                   onChange={(e) => setDropNote(e.target.value)}
                   placeholder={ar ? 'سبب المكافأة (اختياري)' : 'Reason (optional)'}
-                  className="w-48 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
                 <button
                   type="submit"
-                  disabled={busyAction === 'drop' || leaderboard.length === 0}
+                  disabled={
+                    busyAction === 'drop' ||
+                    leaderboard.length === 0 ||
+                    (dropTargetMode === 'selected' && selectedDropTeamIds.length === 0)
+                  }
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F5132] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0B3B24] disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
                   <Gift className="h-4 w-4" />
-                  {ar ? 'إرسال العملات' : 'Send Drop'}
+                  {dropTargetMode === 'selected'
+                    ? ar
+                      ? `إرسال إلى ${selectedDropTeamIds.length} فريق`
+                      : `Send to ${selectedDropTeamIds.length} Team${selectedDropTeamIds.length === 1 ? '' : 's'}`
+                    : ar
+                      ? 'إرسال لكل الفرق'
+                      : 'Send to Every Team'}
                 </button>
               </div>
             </form>
