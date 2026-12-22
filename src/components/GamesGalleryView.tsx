@@ -21,6 +21,7 @@ import {
 import { apiRequest } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { UserAvatar } from './UserAvatar';
+import { FantasyChampionView } from './FantasyChampionView';
 import type {
   ArcadeChallenge,
   ArcadeRun,
@@ -61,6 +62,7 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
   const [runs, setRuns] = useState<ArcadeRun[]>([]);
   const [challenges, setChallenges] = useState<ArcadeChallenge[]>([]);
   const [loading, setLoading] = useState(true);
+  const [arcadeSection, setArcadeSection] = useState<'games' | 'fantasy'>('games');
 
   const [activeGame, setActiveGame] = useState<DeployedGame | null>(null);
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
@@ -737,20 +739,63 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="min-w-0">
-        <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-['Outfit'] break-words">
-          {isOwner
-            ? (ar ? 'نشر ألعاب HTML وصالة الطلاب' : 'Deploy HTML Games & Student Arcade')
-            : (ar ? 'صالة ألعاب كامبفاير' : 'Campfire Game Arcade')}
-        </h2>
-        <p className="mt-0.5 text-sm text-slate-600 break-words">
-          {isOwner
-            ? (ar ? 'انشر ألعاب HTML مستقلة، وتابع من لعب وفاز في مدارسك، وشاهد سباقات الطلاب الثنائية المباشرة.' : 'Deploy standalone HTML games, monitor who played & won across your schools, and watch live student 1v1 Arcade races.')
-            : isStudent
-              ? (ar ? 'العب الألعاب التعليمية وتحدَّ زملاءك المتصلين الآن (الأسرع إنهاءً يفوز!) وتصدر لوحة الفائزين.' : 'Play educational Arcade games, challenge classmates who are online right now (first to finish wins!), and climb the Arcade winners board.')
-              : (ar ? 'تابع الطلاب الذين لعبوا في صالة الألعاب والفائزين في السباقات الثنائية وأفضل اللاعبين.' : 'Track which students played Arcade games, who won head-to-head races, and view top Arcade performers.')}
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-['Outfit'] break-words">
+            {isOwner
+              ? (ar ? 'نشر ألعاب HTML وصالة الطلاب' : 'Deploy HTML Games & Student Arcade')
+              : (ar ? 'صالة ألعاب كامبفاير' : 'Campfire Game Arcade')}
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-600 break-words">
+            {arcadeSection === 'fantasy'
+              ? (ar
+                  ? 'كوّن فريقك من طلاب المدرسة واجمع العملات والنقاط من أدائهم الحقيقي.'
+                  : 'Build your Fantasy Champion squad from classmates and earn coins from real platform performance.')
+              : isOwner
+                ? (ar ? 'انشر ألعاب HTML مستقلة، وتابع من لعب وفاز في مدارسك، وشاهد سباقات الطلاب الثنائية المباشرة.' : 'Deploy standalone HTML games, monitor who played & won across your schools, and watch live student 1v1 Arcade races.')
+                : isStudent
+                  ? (ar ? 'العب الألعاب التعليمية وتحدَّ زملاءك المتصلين الآن (الأسرع إنهاءً يفوز!) وتصدر لوحة الفائزين.' : 'Play educational Arcade games, challenge classmates who are online right now (first to finish wins!), and climb the Arcade winners board.')
+                  : (ar ? 'تابع الطلاب الذين لعبوا في صالة الألعاب والفائزين في السباقات الثنائية وأفضل اللاعبين.' : 'Track which students played Arcade games, who won head-to-head races, and view top Arcade performers.')}
+          </p>
+        </div>
+
+        <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 self-start sm:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => setArcadeSection('games')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+              arcadeSection === 'games'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Gamepad2 className="h-3.5 w-3.5" />
+            {ar ? 'ألعاب الصالة' : 'HTML Games'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setArcadeSection('fantasy')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+              arcadeSection === 'fantasy'
+                ? 'bg-[#0F5132] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Trophy className="h-3.5 w-3.5" />
+            {ar ? 'Fantasy Champion' : 'Fantasy Champion'}
+          </button>
+        </div>
       </div>
+
+      {arcadeSection === 'fantasy' ? (
+        <FantasyChampionView
+          currentUser={currentUser}
+          realtimeTick={realtimeTick}
+          readOnly={readOnly}
+          onNotify={onNotify}
+        />
+      ) : (
+        <>
 
       {/* LIVE STUDENT-VS-STUDENT ARCADE CHALLENGES (Online Peers Only, First to Finish Wins) */}
       {isStudent && !readOnly && (
@@ -1305,6 +1350,8 @@ export const GamesGalleryView: React.FC<GamesGalleryViewProps> = ({
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

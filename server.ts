@@ -37,6 +37,18 @@ import {
   type YearGroupPresetId,
 } from './server/yearGroupPresets.ts';
 import {
+  FANTASY_COINS_PER_PT,
+  FANTASY_FORMATION_SLOTS,
+  FANTASY_SQUAD_READY_BONUS_COINS,
+  FANTASY_SQUAD_READY_BONUS_PTS,
+  buildFantasyManagerView,
+  computePendingEarnings,
+  computeSchoolFantasyMarket,
+  ensureFantasyManagersArray,
+  getOrCreateFantasyManager,
+  pushFantasyTx,
+} from './server/fantasyChampion.ts';
+import {
   generateSchoolDomainUsername,
   parsePdfRoster,
   parseSpreadsheetRoster,
@@ -2839,6 +2851,432 @@ async function startServer(): Promise<void> {
       won: true,
       already_finished: false,
       new_score: actor.score,
+    });
+  });
+
+  // --- FANTASY CHAMPION (Student Squad League under Game Arcade) ---
+  function resolveFantasyTargetSchoolId(req: AuthedRequest): string | null {
+    const actor = req.authUser!;
+    if (actor.role === 'owner') {
+      const requested = String(req.query?.school_id || req.body?.school_id || '').trim();
+      if (requested && requested !== 'all') {
+        const match = getDb().schools.find((s) => s.id === requested);
+        if (match) return match.id;
+      }
+      const firstSchool = getDb().schools[0];
+      return firstSchool ? firstSchool.id : null;
+    }
+    return actor.school_id ?? null;
+  }
+
+  function buildFantasyStatePayload(req: AuthedRequest, targetSchoolId: string | null) {
+    const db = getDb();
+    const actor = req.authUser!;
+    const market = computeSchoolFantasyMarket(db, targetSchoolId);
+    const marketMap = new Map(market.map((p) => [p.student_id, p]));
+    const canManage = actor.role === 'student' || actor.role === 'owner';
+
+    let myManagerCreated = false;
+    let myManagerView: ReturnType<typeof buildFantasyManagerView> | null = null;
+    if (actor.role === 'student') {
+      const got = getOrCreateFantasyManager(db, actor, targetSchoolId, market);
+      myManagerCreated = got.created;
+      myManagerView = buildFantasyManagerView(got.manager, actor, marketMap);
+    }
+
+    const managersList = ensureFantasyManagersArray(db).filter((m) =>
+      isSameSchool(targetSchoolId, m.school_id ?? null),
+    );
+    const userById = new Map(db.users.map((u) => [u.id, u]));
+    const leaderboard = managersList
+      .map((m) => buildFantasyManagerView(m, userById.get(m.manager_id), marketMap))
+      .sort(
+        (a, b) =>
+          b.total_fantasy_pts - a.total_fantasy_pts ||
+          b.net_worth - a.net_worth ||
+          a.team_name.localeCompare(b.team_name),
+      );
+
+    const availableSchools =
+      actor.role === 'owner'
+        ? db.schools.map((s) => ({ id: s.id, name: s.name }))
+        : targetSchoolId
+          ? db.schools.filter((s) => s.id === targetSchoolId).map((s) => ({ id: s.id, name: s.name }))
+          : [];
+
+    if (myManagerCreated) {
+      saveDb();
+    }
+
+    return {
+      school_id: targetSchoolId,
+      available_schools: availableSchools,
+      can_manage: canManage && actor.role === 'student',
+      is_staff_viewer: actor.role !== 'student',
+      formation: FANTASY_FORMATION_SLOTS,
+      my_team: myManagerView,
+      market,
+      leaderboard,
+    };
+  }
+
+  app.get('/api/fantasy/state', requireAuth, (req: AuthedRequest, res: Response) => {
+    const targetSchoolId = resolveFantasyTargetSchoolId(req);
+    res.json(buildFantasyStatePayload(req, targetSchoolId));
+  });
+
+  app.post('/api/fantasy/team-name', requireAuth, requireRole('student'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const schoolId = actor.school_id ?? null;
+    const rawName = String(req.body?.team_name || '').trim().replace(/\s+/g, ' ');
+    if (rawName.length < 2 || rawName.length > 36) {
+      res.status(400).json({ error: 'Team name must be between 2 and 36 characters.' });
+      return;
+    }
+    const market = computeSchoolFantasyMarket(db, schoolId);
+    const { manager } = getOrCreateFantasyManager(db, actor, schoolId, market);
+    manager.team_name = rawName;
+    manager.updated_at = new Date().toISOString();
+    pushFantasyTx(manager, {
+      type: 'rename',
+      coins_delta: 0,
+      pts_delta: 0,
+      note: `Renamed club to "${rawName}"`,
+    });
+    saveDb();
+    broadcastEvent('fantasy:updated', { school_id: schoolId, manager_id: actor.id });
+    res.json(buildFantasyStatePayload(req, schoolId));
+  });
+
+  app.post('/api/fantasy/sign', requireAuth, requireRole('student'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const schoolId = actor.school_id ?? null;
+    const studentId = String(req.body?.student_id || '').trim();
+    const requestedSlotId = String(req.body?.slot_id || '').trim();
+
+    const slotMeta = FANTASY_FORMATION_SLOTS.find((s) => s.slot_id === requestedSlotId);
+    if (!slotMeta) {
+      res.status(400).json({ error: 'Select a valid pitch slot.' });
+      return;
+    }
+
+    const market = computeSchoolFantasyMarket(db, schoolId);
+    const marketMap = new Map(market.map((p) => [p.student_id, p]));
+    const targetPlayer = marketMap.get(studentId);
+    if (!targetPlayer) {
+      res.status(404).json({ error: 'Student player not found in your school market.' });
+      return;
+    }
+
+    const { manager } = getOrCreateFantasyManager(db, actor, schoolId, market);
+    const existingSamePlayer = manager.slots.find((s) => s.student_id === studentId);
+    if (existingSamePlayer && existingSamePlayer.slot_id !== slotMeta.slot_id) {
+      res.status(409).json({ error: `${targetPlayer.full_name} is already in your starting squad.` });
+      return;
+    }
+    if (existingSamePlayer && existingSamePlayer.slot_id === slotMeta.slot_id) {
+      res.json(buildFantasyStatePayload(req, schoolId));
+      return;
+    }
+
+    const occupiedIdx = manager.slots.findIndex((s) => s.slot_id === slotMeta.slot_id);
+    let refundCoins = 0;
+    let autoBankedPts = 0;
+    let autoBankedCoins = 0;
+    let replacedName: string | null = null;
+    let wasCaptain = false;
+    let wasVice = false;
+
+    if (occupiedIdx >= 0) {
+      const oldSlot = manager.slots[occupiedIdx];
+      const oldPlayer = marketMap.get(oldSlot.student_id);
+      refundCoins = oldPlayer ? oldPlayer.market_value : oldSlot.signed_price;
+      replacedName = oldPlayer?.full_name || 'Player';
+      wasCaptain = manager.captain_id === oldSlot.student_id;
+      wasVice = manager.vice_captain_id === oldSlot.student_id;
+
+      // Auto-bank any unclaimed points from the outgoing player so managers never lose earned points
+      if (oldPlayer) {
+        const rawDelta = Math.max(0, oldPlayer.fantasy_pts - (oldSlot.signed_pts_baseline || 0));
+        if (rawDelta > 0) {
+          autoBankedPts = wasCaptain ? rawDelta * 2 : rawDelta;
+          autoBankedCoins = autoBankedPts * FANTASY_COINS_PER_PT;
+        }
+      }
+    }
+
+    const availableCoins = manager.coins + refundCoins + autoBankedCoins;
+    if (availableCoins < targetPlayer.market_value) {
+      const shortfall = targetPlayer.market_value - availableCoins;
+      res.status(400).json({
+        error: `Not enough coins to sign ${targetPlayer.full_name}. You need ${shortfall} more coins.`,
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    if (occupiedIdx >= 0) {
+      const oldSlot = manager.slots[occupiedIdx];
+      manager.coins = availableCoins;
+      manager.total_fantasy_pts += autoBankedPts;
+      pushFantasyTx(manager, {
+        type: 'sell',
+        student_id: oldSlot.student_id,
+        student_name: replacedName,
+        coins_delta: refundCoins + autoBankedCoins,
+        pts_delta: autoBankedPts,
+        note:
+          autoBankedPts > 0
+            ? `Released ${replacedName} (+${refundCoins} value, +${autoBankedPts} pts banked)`
+            : `Released ${replacedName} (+${refundCoins} coins)`,
+      });
+      manager.slots.splice(occupiedIdx, 1);
+    }
+
+    manager.coins -= targetPlayer.market_value;
+    manager.slots.push({
+      slot_id: slotMeta.slot_id,
+      slot_role: slotMeta.slot_role,
+      student_id: targetPlayer.student_id,
+      signed_price: targetPlayer.market_value,
+      signed_pts_baseline: targetPlayer.fantasy_pts,
+      signed_at: nowIso,
+    });
+
+    if (wasCaptain || !manager.captain_id) {
+      manager.captain_id = targetPlayer.student_id;
+    }
+    if (wasVice && manager.vice_captain_id !== manager.captain_id) {
+      manager.vice_captain_id = targetPlayer.student_id;
+    }
+    if (manager.vice_captain_id === manager.captain_id) {
+      const other = manager.slots.find((s) => s.student_id !== manager.captain_id);
+      manager.vice_captain_id = other ? other.student_id : null;
+    }
+
+    pushFantasyTx(manager, {
+      type: 'buy',
+      student_id: targetPlayer.student_id,
+      student_name: targetPlayer.full_name,
+      coins_delta: -targetPlayer.market_value,
+      pts_delta: 0,
+      note: `Signed ${targetPlayer.full_name} to ${slotMeta.slot_role} slot`,
+    });
+
+    // One-time bonus when manager completes their first 5-player squad
+    if (manager.slots.length === FANTASY_FORMATION_SLOTS.length && !manager.squad_ready_bonus_claimed) {
+      manager.squad_ready_bonus_claimed = true;
+      manager.coins += FANTASY_SQUAD_READY_BONUS_COINS;
+      manager.total_fantasy_pts += FANTASY_SQUAD_READY_BONUS_PTS;
+      pushFantasyTx(manager, {
+        type: 'bonus',
+        coins_delta: FANTASY_SQUAD_READY_BONUS_COINS,
+        pts_delta: FANTASY_SQUAD_READY_BONUS_PTS,
+        note: 'First full 5-player squad bonus!',
+      });
+    }
+
+    manager.updated_at = nowIso;
+    saveDb();
+    broadcastEvent('fantasy:updated', { school_id: schoolId, manager_id: actor.id });
+    res.json({
+      ...buildFantasyStatePayload(req, schoolId),
+      bonus_awarded:
+        manager.slots.length === FANTASY_FORMATION_SLOTS.length &&
+        manager.transactions[0]?.type === 'bonus',
+    });
+  });
+
+  app.post('/api/fantasy/sell', requireAuth, requireRole('student'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const schoolId = actor.school_id ?? null;
+    const slotId = String(req.body?.slot_id || '').trim();
+    const market = computeSchoolFantasyMarket(db, schoolId);
+    const marketMap = new Map(market.map((p) => [p.student_id, p]));
+    const { manager } = getOrCreateFantasyManager(db, actor, schoolId, market);
+
+    const idx = manager.slots.findIndex((s) => s.slot_id === slotId);
+    if (idx < 0) {
+      res.status(404).json({ error: 'Pitch slot is already empty.' });
+      return;
+    }
+
+    const oldSlot = manager.slots[idx];
+    const oldPlayer = marketMap.get(oldSlot.student_id);
+    const refundCoins = oldPlayer ? oldPlayer.market_value : oldSlot.signed_price;
+    const wasCaptain = manager.captain_id === oldSlot.student_id;
+    let bankedPts = 0;
+    let bankedCoins = 0;
+    if (oldPlayer) {
+      const rawDelta = Math.max(0, oldPlayer.fantasy_pts - (oldSlot.signed_pts_baseline || 0));
+      if (rawDelta > 0) {
+        bankedPts = wasCaptain ? rawDelta * 2 : rawDelta;
+        bankedCoins = bankedPts * FANTASY_COINS_PER_PT;
+      }
+    }
+
+    manager.slots.splice(idx, 1);
+    manager.coins += refundCoins + bankedCoins;
+    manager.total_fantasy_pts += bankedPts;
+
+    if (wasCaptain) {
+      manager.captain_id = manager.slots[0]?.student_id || null;
+    }
+    if (manager.vice_captain_id === oldSlot.student_id || manager.vice_captain_id === manager.captain_id) {
+      const other = manager.slots.find((s) => s.student_id !== manager.captain_id);
+      manager.vice_captain_id = other ? other.student_id : null;
+    }
+
+    pushFantasyTx(manager, {
+      type: 'sell',
+      student_id: oldSlot.student_id,
+      student_name: oldPlayer?.full_name || 'Player',
+      coins_delta: refundCoins + bankedCoins,
+      pts_delta: bankedPts,
+      note:
+        bankedPts > 0
+          ? `Sold ${oldPlayer?.full_name || 'Player'} (+${refundCoins} value, +${bankedPts} pts banked)`
+          : `Sold ${oldPlayer?.full_name || 'Player'} (+${refundCoins} coins)`,
+    });
+
+    manager.updated_at = new Date().toISOString();
+    saveDb();
+    broadcastEvent('fantasy:updated', { school_id: schoolId, manager_id: actor.id });
+    res.json(buildFantasyStatePayload(req, schoolId));
+  });
+
+  app.post('/api/fantasy/captain', requireAuth, requireRole('student'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const schoolId = actor.school_id ?? null;
+    const studentId = String(req.body?.student_id || '').trim();
+    const roleType = req.body?.role === 'vice_captain' ? 'vice_captain' : 'captain';
+
+    const market = computeSchoolFantasyMarket(db, schoolId);
+    const marketMap = new Map(market.map((p) => [p.student_id, p]));
+    const { manager } = getOrCreateFantasyManager(db, actor, schoolId, market);
+
+    const slot = manager.slots.find((s) => s.student_id === studentId);
+    if (!slot) {
+      res.status(400).json({ error: 'Pick a student currently in your starting squad.' });
+      return;
+    }
+
+    const playerName = marketMap.get(studentId)?.full_name || 'Player';
+    if (roleType === 'captain') {
+      if (manager.vice_captain_id === studentId) {
+        manager.vice_captain_id = manager.captain_id && manager.captain_id !== studentId ? manager.captain_id : null;
+      }
+      manager.captain_id = studentId;
+      pushFantasyTx(manager, {
+        type: 'captain',
+        student_id: studentId,
+        student_name: playerName,
+        coins_delta: 0,
+        pts_delta: 0,
+        note: `Set ${playerName} as Captain (2× points)`,
+      });
+    } else {
+      if (manager.captain_id === studentId) {
+        res.status(400).json({ error: 'Captain and Vice-Captain must be different players.' });
+        return;
+      }
+      manager.vice_captain_id = studentId;
+      pushFantasyTx(manager, {
+        type: 'vice_captain',
+        student_id: studentId,
+        student_name: playerName,
+        coins_delta: 0,
+        pts_delta: 0,
+        note: `Set ${playerName} as Vice-Captain`,
+      });
+    }
+
+    manager.updated_at = new Date().toISOString();
+    saveDb();
+    broadcastEvent('fantasy:updated', { school_id: schoolId, manager_id: actor.id });
+    res.json(buildFantasyStatePayload(req, schoolId));
+  });
+
+  app.post('/api/fantasy/claim', requireAuth, requireRole('student'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const schoolId = actor.school_id ?? null;
+    const market = computeSchoolFantasyMarket(db, schoolId);
+    const marketMap = new Map(market.map((p) => [p.student_id, p]));
+    const { manager } = getOrCreateFantasyManager(db, actor, schoolId, market);
+
+    const pending = computePendingEarnings(manager, marketMap);
+    if (pending.total_pending_pts <= 0 && pending.total_pending_coins <= 0) {
+      res.status(400).json({ error: 'No new squad points to collect yet. Complete quizzes, practice, or win Arcade races!' });
+      return;
+    }
+
+    for (const slot of manager.slots) {
+      const player = marketMap.get(slot.student_id);
+      if (player && player.fantasy_pts > slot.signed_pts_baseline) {
+        slot.signed_pts_baseline = player.fantasy_pts;
+      }
+    }
+    const own = marketMap.get(actor.id);
+    if (own && own.fantasy_pts > manager.own_claimed_pts) {
+      manager.own_claimed_pts = own.fantasy_pts;
+    }
+
+    const nowIso = new Date().toISOString();
+    manager.coins += pending.total_pending_coins;
+    manager.total_fantasy_pts += pending.total_pending_pts;
+    manager.last_claimed_at = nowIso;
+    manager.updated_at = nowIso;
+
+    pushFantasyTx(manager, {
+      type: 'claim',
+      coins_delta: pending.total_pending_coins,
+      pts_delta: pending.total_pending_pts,
+      note: `Collected +${pending.total_pending_pts} pts & +${pending.total_pending_coins} coins${
+        pending.chemistry_bonus_pts > 0 ? ` (incl. +${pending.chemistry_bonus_pts} chemistry)` : ''
+      }`,
+    });
+
+    saveDb();
+    broadcastEvent('fantasy:updated', { school_id: schoolId, manager_id: actor.id });
+    res.json({
+      ...buildFantasyStatePayload(req, schoolId),
+      claimed_pts: pending.total_pending_pts,
+      claimed_coins: pending.total_pending_coins,
+    });
+  });
+
+  app.post('/api/fantasy/matchday-drop', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const targetSchoolId = resolveFantasyTargetSchoolId(req);
+    const rawAmount = Number(req.body?.coins ?? 50);
+    const coins = Number.isFinite(rawAmount) ? Math.max(10, Math.min(250, Math.round(rawAmount))) : 50;
+    const note = String(req.body?.note || '').trim() || 'Matchday coin bonus drop';
+
+    const list = ensureFantasyManagersArray(db).filter((m) =>
+      isSameSchool(targetSchoolId, m.school_id ?? null),
+    );
+    const nowIso = new Date().toISOString();
+    for (const m of list) {
+      m.coins += coins;
+      m.updated_at = nowIso;
+      pushFantasyTx(m, {
+        type: 'bonus',
+        coins_delta: coins,
+        pts_delta: 0,
+        note: `${note} (+${coins} coins)`,
+      });
+    }
+    saveDb();
+    broadcastEvent('fantasy:updated', { school_id: targetSchoolId });
+    res.json({
+      ...buildFantasyStatePayload(req, targetSchoolId),
+      awarded_count: list.length,
+      awarded_coins: coins,
     });
   });
 

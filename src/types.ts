@@ -748,6 +748,125 @@ export interface ArcadeChallenge {
   created_at: string;
 }
 
+export type FantasyPosition = 'GK' | 'DEF' | 'MID' | 'STR';
+export type FantasySlotId = 'gk-1' | 'def-1' | 'mid-1' | 'mid-2' | 'str-1';
+
+export interface FantasyDivisionInfo {
+  id: 'bronze' | 'silver' | 'gold' | 'platinum' | 'champion';
+  label_en: string;
+  label_ar: string;
+  min_pts: number;
+  next_pts: number | null;
+  progress_pct: number;
+}
+
+export interface FantasyPlayerMarketItem {
+  student_id: string;
+  full_name: string;
+  avatar_url: string | null;
+  class_name: string | null;
+  year_group: string | null;
+  position: FantasyPosition;
+  market_value: number;
+  fantasy_pts: number;
+  form_pts: number;
+  rating: number;
+  trend: 'up' | 'steady';
+  owned_by_count: number;
+  breakdown: {
+    platform_score: number;
+    practice_correct: number;
+    practice_attempts: number;
+    accuracy_pct: number;
+    quizzes_count: number;
+    quiz_avg_pct: number | null;
+    attendance_present: number;
+    attendance_total: number;
+    attendance_rate: number | null;
+    homework_done: number;
+    arcade_wins: number;
+    challenge_wins: number;
+    eval_avg_pct: number | null;
+  };
+}
+
+export interface FantasySquadSlotView {
+  slot_id: FantasySlotId;
+  slot_role: FantasyPosition;
+  student_id: string;
+  signed_price: number;
+  signed_pts_baseline: number;
+  signed_at: string;
+  current_value: number;
+  profit_coins: number;
+  is_captain: boolean;
+  is_vice_captain: boolean;
+  chemistry_match: boolean;
+  pending_raw_pts: number;
+  pending_effective_pts: number;
+  player: FantasyPlayerMarketItem | null;
+}
+
+export interface FantasyTransactionItem {
+  id: string;
+  type: 'buy' | 'sell' | 'captain' | 'vice_captain' | 'claim' | 'bonus' | 'rename';
+  student_id?: string | null;
+  student_name?: string | null;
+  coins_delta: number;
+  pts_delta: number;
+  note: string;
+  created_at: string;
+}
+
+export interface FantasyManagerView {
+  id: string;
+  manager_id: string;
+  manager_name: string;
+  manager_avatar_url: string | null;
+  school_id: string | null;
+  team_name: string;
+  coins: number;
+  squad_value: number;
+  net_worth: number;
+  total_fantasy_pts: number;
+  division: FantasyDivisionInfo;
+  squad_ready_bonus_claimed: boolean;
+  captain_id: string | null;
+  captain_name: string | null;
+  vice_captain_id: string | null;
+  slots: FantasySquadSlotView[];
+  pending: {
+    total_pending_pts: number;
+    total_pending_coins: number;
+    self_pending_pts: number;
+    captain_bonus_coins: number;
+    chemistry_matches: number;
+    chemistry_bonus_pts: number;
+    per_slot: Array<{
+      slot_id: string;
+      student_id: string;
+      pending_raw_pts: number;
+      pending_effective_pts: number;
+      is_captain: boolean;
+      chemistry_match: boolean;
+    }>;
+  };
+  transactions: FantasyTransactionItem[];
+  last_claimed_at: string | null;
+  updated_at: string;
+}
+
+export interface FantasyChampionStateResponse {
+  school_id: string | null;
+  available_schools: Array<{ id: string; name: string }>;
+  can_manage: boolean;
+  is_staff_viewer: boolean;
+  formation: Array<{ slot_id: FantasySlotId; slot_role: FantasyPosition }>;
+  my_team: FantasyManagerView | null;
+  market: FantasyPlayerMarketItem[];
+  leaderboard: FantasyManagerView[];
+}
+
 export interface StudentDiagnosticRow {
   student_id: string;
   full_name: string;

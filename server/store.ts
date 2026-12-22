@@ -745,6 +745,39 @@ export interface StoredDatabase {
     opponent_score?: number | null;
     created_at: string;
   }>;
+  fantasy_managers?: Array<{
+    id: string;
+    manager_id: string;
+    school_id?: string | null;
+    team_name: string;
+    coins: number;
+    total_fantasy_pts: number;
+    own_claimed_pts: number;
+    squad_ready_bonus_claimed: boolean;
+    captain_id: string | null;
+    vice_captain_id: string | null;
+    slots: Array<{
+      slot_id: string;
+      slot_role: 'GK' | 'DEF' | 'MID' | 'STR';
+      student_id: string;
+      signed_price: number;
+      signed_pts_baseline: number;
+      signed_at: string;
+    }>;
+    transactions: Array<{
+      id: string;
+      type: 'buy' | 'sell' | 'captain' | 'vice_captain' | 'claim' | 'bonus' | 'rename';
+      student_id?: string | null;
+      student_name?: string | null;
+      coins_delta: number;
+      pts_delta: number;
+      note: string;
+      created_at: string;
+    }>;
+    last_claimed_at?: string | null;
+    created_at: string;
+    updated_at: string;
+  }>;
   billing_settings: BillingSettings;
   promo_codes: PromoCodeRecord[];
   subscription_orders: SubscriptionOrderRecord[];
@@ -1358,6 +1391,7 @@ function createInitialSeed(): StoredDatabase {
     group_messages: [],
     arcade_runs: [],
     arcade_challenges: [],
+    fantasy_managers: [],
     quiz_integrity_logs: [],
     weekly_plans: [],
     billing_settings: { ...DEFAULT_BILLING_SETTINGS },
@@ -1564,6 +1598,10 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.arcade_challenges)) {
     db.arcade_challenges = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.fantasy_managers)) {
+    db.fantasy_managers = [];
     dirty = true;
   }
   if (!Array.isArray(db.quiz_integrity_logs)) {
