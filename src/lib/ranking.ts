@@ -238,8 +238,7 @@ export async function drawCertificatePDF(
     }
   }
 
-  const [platformLogo, schoolLogo, schoolBgImg, qrImg] = await Promise.all([
-    loadImageElementSafe('/icon.svg').then((img) => img || loadImageElementSafe('/pwa-192x192.png')),
+  const [schoolLogo, schoolBgImg, qrImg] = await Promise.all([
     cert.school_logo_url ? loadImageElementSafe(cert.school_logo_url) : Promise.resolve(null),
     schoolBgUrl ? loadImageElementSafe(schoolBgUrl) : Promise.resolve(null),
     loadQrCodeElement(platformUrl, theme.primary),
@@ -341,25 +340,39 @@ export async function drawCertificatePDF(
   ctx.fillRect(bannerX, bannerY + bannerH - 10, bannerW, 10);
   ctx.restore();
 
-  // Left: Prominent School Logo (fallback to Platform Logo if school has no custom logo)
+  // Left: School Logo ONLY (never platform logo; clean school-initials crest if school has not uploaded a logo yet)
   const leftLogoSize = 132;
   const lx = bannerX + 42;
   const ly = bannerY + 32;
-  const primaryBannerLogo = schoolLogo || platformLogo;
-  if (primaryBannerLogo) {
-    ctx.save();
-    ctx.fillStyle = '#FFFFFF';
-    drawRoundedRect(ctx, lx, ly, leftLogoSize, leftLogoSize, 26);
-    ctx.fill();
-    ctx.clip();
-    const pad = schoolLogo ? 10 : 6;
-    ctx.drawImage(primaryBannerLogo, lx + pad, ly + pad, leftLogoSize - pad * 2, leftLogoSize - pad * 2);
-    ctx.restore();
-    ctx.strokeStyle = theme.accent;
-    ctx.lineWidth = 3.5;
-    drawRoundedRect(ctx, lx, ly, leftLogoSize, leftLogoSize, 26);
-    ctx.stroke();
+  ctx.save();
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRect(ctx, lx, ly, leftLogoSize, leftLogoSize, 26);
+  ctx.fill();
+  ctx.clip();
+  if (schoolLogo) {
+    const pad = 10;
+    ctx.drawImage(schoolLogo, lx + pad, ly + pad, leftLogoSize - pad * 2, leftLogoSize - pad * 2);
+  } else {
+    const monoGrad = ctx.createLinearGradient(lx, ly, lx + leftLogoSize, ly + leftLogoSize);
+    monoGrad.addColorStop(0, `${theme.primary}1F`);
+    monoGrad.addColorStop(1, `${theme.secondary}2E`);
+    ctx.fillStyle = monoGrad;
+    ctx.fillRect(lx, ly, leftLogoSize, leftLogoSize);
+    const words = (cert.school_name || '').trim().split(/\s+/).filter(Boolean);
+    const monogram =
+      words.length === 0 ? 'S' : words.length === 1 ? words[0].slice(0, 2).toUpperCase() : `${words[0][0] || ''}${words[1][0] || ''}`.toUpperCase();
+    ctx.fillStyle = theme.primary;
+    ctx.font = `800 46px ${displayFont}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.direction = 'ltr';
+    ctx.fillText(monogram, lx + leftLogoSize / 2, ly + leftLogoSize / 2 + 2);
   }
+  ctx.restore();
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 3.5;
+  drawRoundedRect(ctx, lx, ly, leftLogoSize, leftLogoSize, 26);
+  ctx.stroke();
 
   // Right: Official Place / Rank Crest (#1, #2, ...)
   const crestSize = 132;
@@ -387,7 +400,7 @@ export async function drawCertificatePDF(
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  const schoolLabel = (cert.school_name || 'Campfire School Portal').trim();
+  const schoolLabel = (cert.school_name || (lang === 'ar' ? 'بوابة المدرسة' : 'School Portal')).trim();
   ctx.direction = containsArabicText(schoolLabel) ? 'rtl' : 'ltr';
   const schoolFit = fitCenteredText(ctx, schoolLabel, bannerCenterMaxW, 800, 44, 24, displayFont);
   ctx.font = schoolFit.font;
@@ -605,7 +618,7 @@ export async function drawCertificatePDF(
   ctx.font = `700 18px ${sansFont}`;
   const verifiedFit = fitCenteredText(
     ctx,
-    `${(cert.school_name || 'Campfire').toUpperCase()} · VERIFIED`,
+    `${(cert.school_name || 'SCHOOL').toUpperCase()} · VERIFIED`,
     440,
     700,
     18,

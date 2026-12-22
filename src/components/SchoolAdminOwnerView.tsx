@@ -1374,11 +1374,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const getCardsBranding = () => {
     const resolvedSchool =
       activeOwnerSchool ||
-      schools.find((s) => s.id === currentUser.school_id) ||
+      schools.find((s) => s.id === (newSchoolId || currentUser.school_id)) ||
       null;
     return {
+      schoolId: resolvedSchool?.id || currentUser.school_id || null,
       schoolName: resolvedSchool?.name || currentUser.school_name || null,
       schoolLogoUrl: resolvedSchool?.logo_url || null,
+      schoolBackgroundUrl: resolvedSchool?.background_url || null,
+      schoolThemePrimary: resolvedSchool?.theme_primary || null,
+      schoolThemeSecondary: resolvedSchool?.theme_secondary || null,
+      schoolThemeAccent: resolvedSchool?.theme_accent || null,
     };
   };
 
@@ -1386,7 +1391,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     if (excelGeneratedCreds.length === 0) return;
     setGeneratingCardsPdf(true);
     try {
-      const { schoolName: cardSchoolName, schoolLogoUrl } = getCardsBranding();
+      const branding = getCardsBranding();
       const platformUrl =
         (cardsPdfPlatformUrl || (typeof window !== 'undefined' ? window.location.origin : '')).trim() ||
         'https://campfire.education';
@@ -1399,8 +1404,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           password: c.password,
         })),
         platformUrl,
-        schoolName: cardSchoolName,
-        schoolLogoUrl,
+        schoolName: branding.schoolName,
+        schoolLogoUrl: branding.schoolLogoUrl,
+        schoolBackgroundUrl: branding.schoolBackgroundUrl,
+        schoolThemePrimary: branding.schoolThemePrimary,
+        schoolThemeSecondary: branding.schoolThemeSecondary,
+        schoolThemeAccent: branding.schoolThemeAccent,
         lang,
         filename: `student-login-cards-${new Date().toISOString().slice(0, 10)}.pdf`,
       });
@@ -1594,7 +1603,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     if (teacherGeneratedCreds.length === 0) return;
     setGeneratingTeacherCardsPdf(true);
     try {
-      const { schoolName: cardSchoolName, schoolLogoUrl } = getCardsBranding();
+      const branding = getCardsBranding();
       const platformUrl =
         (cardsPdfPlatformUrl || (typeof window !== 'undefined' ? window.location.origin : '')).trim() ||
         'https://campfire.education';
@@ -1609,8 +1618,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           password: c.password,
         })),
         platformUrl,
-        schoolName: cardSchoolName,
-        schoolLogoUrl,
+        schoolName: branding.schoolName,
+        schoolLogoUrl: branding.schoolLogoUrl,
+        schoolBackgroundUrl: branding.schoolBackgroundUrl,
+        schoolThemePrimary: branding.schoolThemePrimary,
+        schoolThemeSecondary: branding.schoolThemeSecondary,
+        schoolThemeAccent: branding.schoolThemeAccent,
         lang,
         filename: `teacher-login-cards-${new Date().toISOString().slice(0, 10)}.pdf`,
       });
@@ -5237,7 +5250,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       username: resolvedEmails[t.id] || t.email || t.username || '',
                       password: activePwMap[t.id] || '',
                     }));
-                    const { schoolName: cardSchoolName, schoolLogoUrl } = getCardsBranding();
+                    const branding = getCardsBranding();
                     const platformUrl =
                       (cardsPdfPlatformUrl || (typeof window !== 'undefined' ? window.location.origin : '')).trim() ||
                       'https://campfire.education';
@@ -5245,8 +5258,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                       cardRole: 'teacher',
                       cards: cardsPayload,
                       platformUrl,
-                      schoolName: cardSchoolName,
-                      schoolLogoUrl,
+                      schoolName: branding.schoolName,
+                      schoolLogoUrl: branding.schoolLogoUrl,
+                      schoolBackgroundUrl: branding.schoolBackgroundUrl,
+                      schoolThemePrimary: branding.schoolThemePrimary,
+                      schoolThemeSecondary: branding.schoolThemeSecondary,
+                      schoolThemeAccent: branding.schoolThemeAccent,
                       lang,
                       filename: `teacher-login-cards-${new Date().toISOString().slice(0, 10)}.pdf`,
                     });
@@ -10414,7 +10431,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     };
                   });
 
-                  const { schoolName: cardSchoolName, schoolLogoUrl } = getCardsBranding();
+                  const branding = getCardsBranding();
                   const platformUrl =
                     (cardsPdfPlatformUrl || (typeof window !== 'undefined' ? window.location.origin : '')).trim() ||
                     'https://campfire.education';
@@ -10422,8 +10439,12 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   await generateStudentCardsPdf({
                     cards: cardsPayload,
                     platformUrl,
-                    schoolName: cardSchoolName,
-                    schoolLogoUrl,
+                    schoolName: branding.schoolName,
+                    schoolLogoUrl: branding.schoolLogoUrl,
+                    schoolBackgroundUrl: branding.schoolBackgroundUrl,
+                    schoolThemePrimary: branding.schoolThemePrimary,
+                    schoolThemeSecondary: branding.schoolThemeSecondary,
+                    schoolThemeAccent: branding.schoolThemeAccent,
                     lang,
                     filename: `student-login-cards-${new Date().toISOString().slice(0, 10)}.pdf`,
                   });

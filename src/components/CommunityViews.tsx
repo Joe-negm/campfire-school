@@ -913,14 +913,23 @@ export const CommunityViews: React.FC<CommunityViewsProps> = ({
                         />
                       )}
                       <div className="relative z-10 flex items-center gap-2 min-w-0">
-                        <img
-                          src={c.school_logo_url || '/icon.svg'}
-                          alt={`${c.school_name || 'School'} logo`}
-                          referrerPolicy="no-referrer"
-                          className="h-7 w-7 rounded-md border border-white/40 bg-white object-contain p-0.5 shrink-0"
-                        />
+                        {c.school_logo_url ? (
+                          <img
+                            src={c.school_logo_url}
+                            alt={`${c.school_name || 'School'} logo`}
+                            referrerPolicy="no-referrer"
+                            className="h-7 w-7 rounded-md border border-white/40 bg-white object-contain p-0.5 shrink-0"
+                          />
+                        ) : (
+                          <span
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/40 bg-white text-[10px] font-extrabold shrink-0"
+                            style={{ color: certTheme.primary }}
+                          >
+                            {((c.school_name || 'S').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || 'S')}
+                          </span>
+                        )}
                         <span dir="auto" className="truncate text-xs font-bold text-white">
-                          {c.school_name || 'Campfire Learning Arena'}
+                          {c.school_name || (ar ? 'بوابة المدرسة' : 'School Portal')}
                         </span>
                       </div>
                       <span

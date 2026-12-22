@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
+import { resolveSafeUploadImageUrl, resolveSchoolTheme } from './schoolPwa';
 
 export interface StudentLoginCardItem {
   full_name: string;
@@ -17,6 +18,10 @@ export interface GenerateStudentCardsPdfOptions {
   platformUrl: string;
   schoolName?: string | null;
   schoolLogoUrl?: string | null;
+  schoolBackgroundUrl?: string | null;
+  schoolThemePrimary?: string | null;
+  schoolThemeSecondary?: string | null;
+  schoolThemeAccent?: string | null;
   cardRole?: 'student' | 'teacher';
   lang?: 'en' | 'ar';
   filename?: string;
@@ -52,14 +57,36 @@ async function loadImageElement(src: string): Promise<HTMLImageElement | null> {
   }
 }
 
-async function loadQrImageElement(url: string): Promise<HTMLImageElement | null> {
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(15, 41, 66, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+    return `rgba(15, 41, 66, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function getSchoolMonogram(name?: string | null): string {
+  const words = (name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'S';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0] || ''}${words[1][0] || ''}`.toUpperCase();
+}
+
+async function loadQrImageElement(url: string, darkColor = '#0F2942'): Promise<HTMLImageElement | null> {
   try {
     const dataUrl = await QRCode.toDataURL(url, {
       width: 340,
       margin: 1,
       errorCorrectionLevel: 'M',
       color: {
-        dark: '#0F2942',
+        dark: darkColor,
         light: '#FFFFFF',
       },
     });
@@ -163,6 +190,10 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
     platformUrl,
     schoolName,
     schoolLogoUrl,
+    schoolBackgroundUrl,
+    schoolThemePrimary,
+    schoolThemeSecondary,
+    schoolThemeAccent,
     cardRole = 'student',
     lang = 'en',
     filename,
@@ -188,11 +219,22 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
     }
   }
 
+  const theme = resolveSchoolTheme({
+    theme_primary: schoolThemePrimary,
+    theme_secondary: schoolThemeSecondary,
+    theme_accent: schoolThemeAccent,
+  });
+  const safeBgUrl = resolveSafeUploadImageUrl(schoolBackgroundUrl);
+  const safeLogoUrl = resolveSafeUploadImageUrl(schoolLogoUrl) || (schoolLogoUrl?.trim() || null);
+  const resolvedSchoolTitle =
+    (schoolName && schoolName.trim()) ||
+    (lang === 'ar' ? 'بوابة المدرسة الرسمية' : 'Official School Portal');
+
   const normalizedUrl = (platformUrl || window.location.origin).trim() || window.location.origin;
-  const [platformLogo, schoolLogo, qrImg] = await Promise.all([
-    loadImageElement('/icon.svg').then((img) => img || loadImageElement('/pwa-192x192.png')),
-    schoolLogoUrl ? loadImageElement(schoolLogoUrl) : Promise.resolve(null),
-    loadQrImageElement(normalizedUrl),
+  const [schoolLogo, schoolBgImg, qrImg] = await Promise.all([
+    safeLogoUrl ? loadImageElement(safeLogoUrl) : Promise.resolve(null),
+    safeBgUrl ? loadImageElement(safeBgUrl) : Promise.resolve(null),
+    loadQrImageElement(normalizedUrl, theme.primary),
   ]);
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -264,11 +306,24 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
       drawRoundedRectPath(ctx, x, y, cardW, cardH, 22);
       ctx.clip();
 
-      // Subtle card body with Campfire faint math-grid background
+      // Card body with subtle school-themed grid and optional translucent school background
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(x, y, cardW, cardH);
 
-      ctx.strokeStyle = 'rgba(29, 78, 216, 0.04)';
+      if (schoolBgImg) {
+        ctx.save();
+        ctx.globalAlpha = 0.1;
+        const scale = Math.max(cardW / schoolBgImg.width, cardH / schoolBgImg.height);
+        const dw = schoolBgImg.width * scale;
+        const dh = schoolBgImg.height * scale;
+        ctx.drawImage(schoolBgImg, x + (cardW - dw) / 2, y + (cardH - dh) / 2, dw, dh);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.fillRect(x, y, cardW, cardH);
+        ctx.restore();
+      }
+
+      ctx.strokeStyle = hexToRgba(theme.primary, 0.05);
       ctx.lineWidth = 1;
       for (let gx = x; gx <= x + cardW; gx += 28) {
         ctx.beginPath();
@@ -283,60 +338,78 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
         ctx.stroke();
       }
 
-      // Header Banner (Campfire Navy -> Teal gradient matching /icon.svg)
+      // Header Banner (School theme primary -> secondary gradient)
       const headerH = 104;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, cardW, headerH);
+      ctx.clip();
       const grad = ctx.createLinearGradient(x, y, x + cardW, y + headerH);
-      grad.addColorStop(0, '#0F2942');
-      grad.addColorStop(0.55, '#0F5257');
-      grad.addColorStop(1, '#0D9488');
+      grad.addColorStop(0, theme.primary);
+      grad.addColorStop(1, theme.secondary);
       ctx.fillStyle = grad;
       ctx.fillRect(x, y, cardW, headerH);
 
-      // Amber accent line at bottom of header
-      ctx.fillStyle = '#F59E0B';
-      ctx.fillRect(x, y + headerH, cardW, 4);
-
-      // Platform Logo & Optional School Logo
-      let textStartX = x + 24;
-      if (platformLogo) {
-        const logoSize = 64;
-        const lx = x + 22;
-        const ly = y + 20;
-        ctx.save();
-        drawRoundedRectPath(ctx, lx, ly, logoSize, logoSize, 14);
-        ctx.clip();
-        ctx.drawImage(platformLogo, lx, ly, logoSize, logoSize);
-        ctx.restore();
-        textStartX = lx + logoSize + 14;
+      if (schoolBgImg) {
+        ctx.globalAlpha = 0.18;
+        const scale = Math.max(cardW / schoolBgImg.width, headerH / schoolBgImg.height);
+        const dw = schoolBgImg.width * scale;
+        const dh = schoolBgImg.height * scale;
+        ctx.drawImage(schoolBgImg, x + (cardW - dw) / 2, y + (headerH - dh) / 2, dw, dh);
+        ctx.globalAlpha = 1;
       }
+      ctx.restore();
 
+      // School theme accent line at bottom of header
+      ctx.fillStyle = theme.accent;
+      ctx.fillRect(x, y + headerH, cardW, 5);
+
+      // School Logo ONLY (no platform logo) — clean school-initials monogram if no logo uploaded
+      const logoSize = 66;
+      const lx = x + 22;
+      const ly = y + 19;
+      ctx.save();
+      ctx.fillStyle = '#FFFFFF';
+      drawRoundedRectPath(ctx, lx, ly, logoSize, logoSize, 14);
+      ctx.fill();
+      ctx.clip();
       if (schoolLogo) {
-        const sSize = 60;
-        const sx = textStartX;
-        const sy = y + 22;
-        ctx.save();
-        ctx.fillStyle = '#FFFFFF';
-        drawRoundedRectPath(ctx, sx, sy, sSize, sSize, 12);
-        ctx.fill();
-        ctx.clip();
-        ctx.drawImage(schoolLogo, sx + 4, sy + 4, sSize - 8, sSize - 8);
-        ctx.restore();
-        textStartX = sx + sSize + 14;
+        const pad = 5;
+        ctx.drawImage(schoolLogo, lx + pad, ly + pad, logoSize - pad * 2, logoSize - pad * 2);
+      } else {
+        const monoGrad = ctx.createLinearGradient(lx, ly, lx + logoSize, ly + logoSize);
+        monoGrad.addColorStop(0, hexToRgba(theme.primary, 0.12));
+        monoGrad.addColorStop(1, hexToRgba(theme.secondary, 0.18));
+        ctx.fillStyle = monoGrad;
+        ctx.fillRect(lx, ly, logoSize, logoSize);
+        ctx.fillStyle = theme.primary;
+        ctx.font = `800 24px ${displayFont}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.direction = 'ltr';
+        ctx.fillText(getSchoolMonogram(schoolName), lx + logoSize / 2, ly + logoSize / 2 + 1);
       }
+      ctx.restore();
+      ctx.strokeStyle = hexToRgba(theme.accent, 0.85);
+      ctx.lineWidth = 2;
+      drawRoundedRectPath(ctx, lx, ly, logoSize, logoSize, 14);
+      ctx.stroke();
+
+      const textStartX = lx + logoSize + 16;
 
       // Header Badge (top right)
-      const badgeW = 136;
+      const badgeW = 142;
       const badgeH = 30;
       const badgeX = x + cardW - badgeW - 20;
       const badgeY = y + 18;
-      ctx.fillStyle = 'rgba(245, 158, 11, 0.2)';
+      ctx.fillStyle = hexToRgba(theme.accent, 0.24);
       drawRoundedRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 8);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
+      ctx.strokeStyle = hexToRgba(theme.accent, 0.9);
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      ctx.fillStyle = '#FEF08A';
+      ctx.fillStyle = '#FFFFFF';
       ctx.font = `700 12px ${sansFont}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -353,45 +426,41 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
         badgeY + badgeH / 2 + 1,
       );
 
-      // Brand + School subtitle in Header
+      // School Name prominent + Portal subtitle in Header
       const titleMaxW = badgeX - textStartX - 12;
-      ctx.direction = 'ltr';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
-      const brandFitted = fitTextWithinWidth(
+      drawAlignedText(
         ctx,
-        'Campfire Learning Arena',
+        resolvedSchoolTitle,
+        textStartX,
+        badgeX - 12,
+        y + 49,
         titleMaxW,
         800,
         22,
-        15,
+        14,
         displayFont,
+        '#FFFFFF',
       );
-      ctx.font = brandFitted.font;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillText(brandFitted.text, textStartX, y + 48);
 
-      const subtitleText =
-        (schoolName && schoolName.trim()) ||
-        (isTeacherCard
-          ? lang === 'ar'
-            ? 'حساب المعلم وبوابة المدرسة'
-            : 'Teacher & Staff Portal Card'
-          : lang === 'ar'
-            ? 'حساب الطالب ومتابعة ولي الأمر'
-            : 'Student & Parent Portal Card');
+      const subtitleText = isTeacherCard
+        ? lang === 'ar'
+          ? 'بوابة المعلمين والكادر المدرسي'
+          : 'Teacher & Staff Portal Card'
+        : lang === 'ar'
+          ? 'حساب الطالب ومتابعة ولي الأمر'
+          : 'Student & Parent Portal Card';
       drawAlignedText(
         ctx,
         subtitleText,
         textStartX,
         badgeX - 12,
-        y + 76,
+        y + 77,
         titleMaxW,
         600,
         14,
         11,
         sansFont,
-        '#CCFBF1',
+        'rgba(255, 255, 255, 0.88)',
       );
 
       // BODY LEFT ZONE: Name, Year/Title, Class/Subjects, Username/Email, Password
@@ -437,10 +506,10 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
       const boxH = 74;
 
       // Left box
-      ctx.fillStyle = '#F8FAFC';
+      ctx.fillStyle = hexToRgba(theme.primary, 0.03);
       drawRoundedRectPath(ctx, leftX, boxY, halfW, boxH, 12);
       ctx.fill();
-      ctx.strokeStyle = '#E2E8F0';
+      ctx.strokeStyle = hexToRgba(theme.primary, 0.14);
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
@@ -472,15 +541,15 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
         16,
         11,
         sansFont,
-        '#0F2942',
+        theme.primary,
       );
 
       // Right box
       const classBoxX = leftX + halfW + boxGap;
-      ctx.fillStyle = '#F8FAFC';
+      ctx.fillStyle = hexToRgba(theme.primary, 0.03);
       drawRoundedRectPath(ctx, classBoxX, boxY, halfW, boxH, 12);
       ctx.fill();
-      ctx.strokeStyle = '#E2E8F0';
+      ctx.strokeStyle = hexToRgba(theme.primary, 0.14);
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
@@ -512,23 +581,23 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
         16,
         11,
         sansFont,
-        '#0F2942',
+        theme.primary,
       );
 
-      // 3) Credentials Panel (Username/Email & Password)
+      // 3) Credentials Panel (Username/Email & Password) tinted with school theme
       const credY = y + 286;
       const credH = 214;
-      ctx.fillStyle = '#F0FDFA';
+      ctx.fillStyle = hexToRgba(theme.secondary, 0.07);
       drawRoundedRectPath(ctx, leftX, credY, infoW, credH, 14);
       ctx.fill();
-      ctx.strokeStyle = '#99F6E4';
+      ctx.strokeStyle = hexToRgba(theme.secondary, 0.4);
       ctx.lineWidth = 2;
       ctx.stroke();
 
       // Username / Email row
       ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
       ctx.textAlign = lang === 'ar' ? 'right' : 'left';
-      ctx.fillStyle = '#0F766E';
+      ctx.fillStyle = theme.secondary;
       ctx.font = `700 12px ${sansFont}`;
       ctx.fillText(
         isTeacherCard
@@ -553,12 +622,12 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
         21,
         12,
         card.username?.trim() ? monoFont : sansFont,
-        card.username?.trim() ? '#0F2942' : '#B45309',
+        card.username?.trim() ? theme.primary : '#B45309',
         Boolean(card.username?.trim()),
       );
 
       // Divider
-      ctx.strokeStyle = '#CCFBF1';
+      ctx.strokeStyle = hexToRgba(theme.secondary, 0.25);
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(leftX + 14, credY + 96);
@@ -568,7 +637,7 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
       // Password row
       ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
       ctx.textAlign = lang === 'ar' ? 'right' : 'left';
-      ctx.fillStyle = '#0F766E';
+      ctx.fillStyle = theme.secondary;
       ctx.font = `700 12px ${sansFont}`;
       ctx.fillText(
         lang === 'ar' ? 'كلمة المرور (Password)' : 'PASSWORD',
@@ -592,14 +661,14 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
         hasPlainPw ? 22 : 14,
         11,
         hasPlainPw ? monoFont : sansFont,
-        hasPlainPw ? '#0F2942' : '#64748B',
+        hasPlainPw ? theme.primary : '#64748B',
         hasPlainPw,
       );
 
       // Tiny bottom helper inside credentials panel
       ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
       ctx.textAlign = lang === 'ar' ? 'right' : 'left';
-      ctx.fillStyle = '#0F766E';
+      ctx.fillStyle = theme.secondary;
       ctx.font = `600 11px ${sansFont}`;
       ctx.fillText(
         isTeacherCard
@@ -608,12 +677,12 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
             : 'Sign in via Staff / Parent tab using this email and password'
           : lang === 'ar'
             ? 'يدخل ولي الأمر عبر رابط المنصة باستخدام اسم مستخدم الطالب'
-            : 'Parents can link this username on the platform to follow progress',
+            : 'Parents can link this username on the school portal to follow progress',
         lang === 'ar' ? infoRightX - 16 : leftX + 16,
         credY + 198,
       );
 
-      // BODY RIGHT ZONE: QR Code Card for Platform Link
+      // BODY RIGHT ZONE: QR Code Card for School Portal Link
       const qrBoxSize = 204;
       const qrZoneCenterX = x + leftX - x + infoW + 24 + (cardW - (24 + infoW + 24) - 20) / 2;
       const qrBoxX = Math.round(qrZoneCenterX - qrBoxSize / 2);
@@ -622,7 +691,7 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
       ctx.fillStyle = '#FFFFFF';
       drawRoundedRectPath(ctx, qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 16);
       ctx.fill();
-      ctx.strokeStyle = '#0D9488';
+      ctx.strokeStyle = theme.secondary;
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
@@ -638,15 +707,15 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
       ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
-      ctx.fillStyle = '#0F2942';
+      ctx.fillStyle = theme.primary;
       ctx.font = `800 14px ${sansFont}`;
       ctx.fillText(
-        lang === 'ar' ? 'امسح الكود لفتح المنصة' : 'Scan to Open Platform',
+        lang === 'ar' ? 'امسح الكود لتطبيق المدرسة' : 'Scan for School Portal',
         qrZoneCenterX,
         qrBoxY + qrBoxSize + 30,
       );
 
-      ctx.fillStyle = '#0F766E';
+      ctx.fillStyle = theme.secondary;
       ctx.font = `600 12px ${sansFont}`;
       ctx.fillText(
         isTeacherCard
@@ -668,25 +737,25 @@ export async function generateStudentCardsPdf(options: GenerateStudentCardsPdfOp
 
       ctx.restore();
 
-      // Card outer border
+      // Card outer border tinted with school primary theme
       ctx.save();
       drawRoundedRectPath(ctx, x, y, cardW, cardH, 22);
-      ctx.strokeStyle = '#CBD5E1';
+      ctx.strokeStyle = hexToRgba(theme.primary, 0.35);
       ctx.lineWidth = 2.5;
       ctx.stroke();
       ctx.restore();
     });
 
-    // Footer instruction per page
+    // Footer instruction per page using school name (no Campfire branding)
     ctx.save();
-    ctx.fillStyle = '#64748B';
+    ctx.fillStyle = hexToRgba(theme.primary, 0.72);
     ctx.font = `600 14px ${sansFont}`;
     ctx.textAlign = 'center';
     ctx.direction = lang === 'ar' ? 'rtl' : 'ltr';
     const footerText =
       lang === 'ar'
-        ? `منصة Campfire التعليمية · قص عند الخطوط المتقطعة · صفحة ${pageIdx + 1} من ${totalPages}`
-        : `Campfire Learning Arena · Cut along dashed lines · Page ${pageIdx + 1} of ${totalPages}`;
+        ? `${resolvedSchoolTitle} · قص عند الخطوط المتقطعة · صفحة ${pageIdx + 1} من ${totalPages}`
+        : `${resolvedSchoolTitle} · Cut along dashed lines · Page ${pageIdx + 1} of ${totalPages}`;
     ctx.fillText(footerText, A4_PX_WIDTH / 2, A4_PX_HEIGHT - 24);
     ctx.restore();
 
