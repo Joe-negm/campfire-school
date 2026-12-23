@@ -3,11 +3,11 @@ import { GoogleGenAI, Type } from '@google/genai';
 const NVIDIA_CHAT_COMPLETIONS_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
 const NVIDIA_MODELS_URL = 'https://integrate.api.nvidia.com/v1/models';
 const DEFAULT_NVIDIA_MODELS = [
-  'meta/llama-3.3-70b-instruct',
-  'nvidia/llama-3.3-nemotron-super-49b-v1',
   'mistralai/mistral-small-24b-instruct',
-  'qwen/qwen2.5-72b-instruct',
   'google/gemma-2-27b-it',
+  'meta/llama-3.3-70b-instruct',
+  'qwen/qwen2.5-72b-instruct',
+  'mistralai/mistral-nemo-12b-instruct',
 ];
 const nvidiaModelCache = new Map<string, { models: string[]; expiresAt: number }>();
 
@@ -71,10 +71,10 @@ function getNvidiaModels(preferArabic = false): string[] {
   const defaults = preferArabic
     ? [
         'qwen/qwen2.5-72b-instruct',
-        'meta/llama-3.3-70b-instruct',
-        'nvidia/llama-3.3-nemotron-super-49b-v1',
         'mistralai/mistral-small-24b-instruct',
+        'meta/llama-3.3-70b-instruct',
         'google/gemma-2-27b-it',
+        'mistralai/mistral-nemo-12b-instruct',
       ]
     : DEFAULT_NVIDIA_MODELS;
   return Array.from(new Set([...custom, ...defaults]));
@@ -88,32 +88,37 @@ function scoreNvidiaModel(id: string, preferArabic: boolean): number {
   if (lower.includes('llama-3.1-8b-instruct')) return -100;
   let score = 0;
   if (lower.includes('instruct') || lower.includes('chat')) score += 20;
-  if (lower.includes('nemotron-super') || lower.includes('nemotron-nano')) score += 16;
-  if (lower.includes('70b') || lower.includes('72b') || lower.includes('49b') || lower.includes('32b') || lower.includes('24b') || lower.includes('27b') || lower.includes('14b')) {
+  if (lower.includes('nemotron-nano')) score += 16;
+  if (lower.includes('12b') || lower.includes('14b') || lower.includes('24b') || lower.includes('27b') || lower.includes('32b')) {
+    score += 18;
+  } else if (lower.includes('70b') || lower.includes('72b') || lower.includes('49b')) {
     score += 12;
   }
   if (preferArabic) {
     if (lower.includes('qwen')) score += 35;
     if (lower.includes('llama-3.3') || lower.includes('llama-4')) score += 28;
-    if (lower.includes('mistral')) score += 22;
-    if (lower.includes('gemma')) score += 20;
-    if (lower.includes('llama')) score += 14;
-    if (lower.includes('deepseek')) score += 10;
-  } else {
-    if (lower.includes('llama-3.3') || lower.includes('llama-4')) score += 35;
-    if (lower.includes('mistral-small') || lower.includes('mistral-nemo') || lower.includes('mistral-large')) score += 28;
-    if (lower.includes('qwen')) score += 25;
+    if (lower.includes('mistral')) score += 24;
     if (lower.includes('gemma')) score += 22;
-    if (lower.includes('llama')) score += 16;
-    if (lower.includes('deepseek')) score += 8;
+    if (lower.includes('llama')) score += 14;
+    if (lower.includes('deepseek')) score += 6;
+  } else {
+    if (lower.includes('mistral-small') || lower.includes('mistral-nemo')) score += 36;
+    if (lower.includes('gemma')) score += 32;
+    if (lower.includes('llama-3.3') || lower.includes('llama-4')) score += 28;
+    if (lower.includes('qwen')) score += 24;
+    if (lower.includes('mistral-large')) score += 20;
+    if (lower.includes('llama')) score += 14;
+    if (lower.includes('deepseek')) score += 6;
   }
   if (lower.startsWith('meta/') || lower.startsWith('qwen/') || lower.startsWith('mistralai/') || lower.startsWith('google/') || lower.startsWith('nvidia/')) {
     score += 6;
   }
   if (lower.includes('vision')) score -= 8;
   if (lower.includes('coder') || lower.includes('code')) score -= 12;
-  if (lower.includes('r1')) score -= 18; // reasoning models often spend too long before JSON output
-  if (lower.includes('405b') || lower.includes('671b') || lower.includes('340b')) score -= 15; // very slow cold latency
+  if (lower.includes('r1') || lower.includes('qwq') || lower.includes('thinking') || lower.includes('nemotron-super')) {
+    score -= 22; // reasoning models often spend too long thinking before JSON output
+  }
+  if (lower.includes('405b') || lower.includes('671b') || lower.includes('340b')) score -= 18; // very slow cold latency
   return score;
 }
 
@@ -125,10 +130,10 @@ async function resolveActiveNvidiaModels(
 ): Promise<string[]> {
   const preferred = getNvidiaModels(preferArabic);
   const cached = nvidiaModelCache.get(keyTag);
-  const discoverTimeout = Math.max(1500, Math.min(3000, remainingMs - 1500));
+  const discoverTimeout = Math.max(1200, Math.min(2000, remainingMs - 2000));
 
   let activeIds: string[] | null = cached && cached.expiresAt > Date.now() ? cached.models : null;
-  if (!activeIds && remainingMs > 4000) {
+  if (!activeIds && remainingMs > 4500) {
     try {
       const res = await fetch(NVIDIA_MODELS_URL, {
         method: 'GET',
@@ -197,6 +202,19 @@ function createGeminiClient(apiKey: string): GoogleGenAI {
   });
 }
 
+function isAuthOrBillingError(err: unknown): boolean {
+  const status = Number((err as any)?.status || (err as any)?.code || 0);
+  if (status === 401 || status === 402 || status === 403) return true;
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  return (
+    msg.includes('payment required') ||
+    msg.includes('insufficient credit') ||
+    msg.includes('billing') ||
+    msg.includes('api key not valid') ||
+    /\b402\b/.test(msg)
+  );
+}
+
 function isQuotaOrRateLimitError(err: unknown): boolean {
   const msg = String((err as any)?.message || err || '').toLowerCase();
   const status = Number((err as any)?.status || (err as any)?.code || 0);
@@ -263,6 +281,13 @@ function formatAiError(err: unknown, lang: 'ar' | 'en' = 'en', refTag = ''): Err
   }
   const suffix = refTag ? ` (${refTag})` : '';
   const lower = extracted.toLowerCase();
+  if (refTag.includes('G:402') || lower.includes('payment required') || /\b402\b/.test(lower)) {
+    return new Error(
+      lang === 'ar'
+        ? `مفتاح الذكاء الاصطناعي الأساسي يحتاج إلى تفعيل الفوترة أو إضافة رصيد، ولم يستجب المزود الاحتياطي في الوقت المحدد.${suffix}`
+        : `The primary AI key hit a billing/credit limit (HTTP 402), and the backup AI did not respond in time.${suffix}`,
+    );
+  }
   if (
     lower.includes('high demand') ||
     lower.includes('unavailable') ||
@@ -273,6 +298,7 @@ function formatAiError(err: unknown, lang: 'ar' | 'en' = 'en', refTag = ''): Err
     lower.includes('quota') ||
     lower.includes('overloaded') ||
     lower.includes('timed out') ||
+    lower.includes('aborted due to timeout') ||
     lower.includes('nvidia ') ||
     lower.includes('"type":"about:blank"') ||
     lower.includes('api key not configured')
@@ -370,7 +396,7 @@ async function generateJsonWithNvidia(
       const modelTag = `${keyTag}:${model}`;
       if (isCoolingDown(modelTag)) continue;
 
-      const attemptTimeoutMs = Math.max(2500, Math.min(5000, remainingMs));
+      const attemptTimeoutMs = Math.max(3000, Math.min(9500, remainingMs));
       try {
         const res = await fetch(NVIDIA_CHAT_COMPLETIONS_URL, {
           method: 'POST',
@@ -406,7 +432,7 @@ async function generateJsonWithNvidia(
             markCooldown(modelTag, 45_000);
           } else if (res.status === 404 || res.status === 410 || res.status === 400 || res.status === 422) {
             markCooldown(modelTag, 30 * 60_000);
-          } else if (res.status === 401 || res.status === 403) {
+          } else if (res.status === 401 || res.status === 402 || res.status === 403) {
             markCooldown(keyTag, 300_000);
           }
           throw err;
@@ -425,7 +451,10 @@ async function generateJsonWithNvidia(
       } catch (err) {
         lastErr = err;
         const status = Number((err as any)?.status || 0);
-        if (status === 401 || status === 403) {
+        console.warn(
+          `[AI][NVIDIA] ${model} failed (key#${keyIdx}, code=${shortErrCode(err)}): ${String((err as Error)?.message || err).slice(0, 120)}`,
+        );
+        if (isAuthOrBillingError(err) || status === 401 || status === 402 || status === 403) {
           markCooldown(keyTag, 300_000);
           break;
         }
@@ -544,7 +573,7 @@ async function generateJsonMultiProvider(opts: {
           console.warn(
             `[AI][Gemini][interactions] ${attempt.model} failed (key#${keyIdx}, status=${status || 'err'}): ${String((err as Error)?.message || err).slice(0, 140)}`,
           );
-          if (status === 401 || status === 403) {
+          if (isAuthOrBillingError(err)) {
             markCooldown(geminiKeyTag, 300_000);
             keyFailedAuthOrQuota = true;
             break;
@@ -596,8 +625,8 @@ async function generateJsonMultiProvider(opts: {
             console.warn(
               `[AI][Gemini][generateContent] ${fallbackModel} failed (key#${keyIdx}, status=${status || 'err'}): ${String((fbErr as Error)?.message || fbErr).slice(0, 140)}`,
             );
-            if (status === 401 || status === 403 || isQuotaOrRateLimitError(fbErr)) {
-              markCooldown(geminiKeyTag, status === 401 || status === 403 ? 300_000 : 45_000);
+            if (isAuthOrBillingError(fbErr) || isQuotaOrRateLimitError(fbErr)) {
+              markCooldown(geminiKeyTag, isAuthOrBillingError(fbErr) ? 300_000 : 45_000);
               break;
             }
             markCooldown(fbTag, status === 404 ? 300_000 : 30_000);
@@ -958,7 +987,8 @@ export async function generateReportComment(req: ReportCommentRequest): Promise<
     systemInstruction,
     language: lang,
     preferFastFlashFirst: true,
-    timeoutMs: 24000,
+    maxTokens: 550,
+    timeoutMs: 25000,
     geminiConfig: {
       systemInstruction,
       responseMimeType: 'application/json',
