@@ -1,11 +1,14 @@
 import { GoogleGenAI, Type } from '@google/genai';
 
 const NVIDIA_CHAT_COMPLETIONS_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
+const NVIDIA_MODELS_URL = 'https://integrate.api.nvidia.com/v1/models';
 const DEFAULT_NVIDIA_MODELS = [
   'meta/llama-3.3-70b-instruct',
-  'meta/llama-3.1-8b-instruct',
   'qwen/qwen2.5-72b-instruct',
+  'deepseek-ai/deepseek-r1-distill-qwen-32b',
+  'mistralai/mistral-small-24b-instruct',
 ];
+const nvidiaModelCache = new Map<string, { models: string[]; expiresAt: number }>();
 
 const keyCooldownUntil = new Map<string, number>();
 
@@ -65,9 +68,101 @@ function getNvidiaModels(preferArabic = false): string[] {
     .map((m) => m.trim())
     .filter(Boolean);
   const defaults = preferArabic
-    ? ['qwen/qwen2.5-72b-instruct', 'meta/llama-3.3-70b-instruct', 'meta/llama-3.1-8b-instruct']
+    ? [
+        'qwen/qwen2.5-72b-instruct',
+        'meta/llama-3.3-70b-instruct',
+        'deepseek-ai/deepseek-r1-distill-qwen-32b',
+        'mistralai/mistral-small-24b-instruct',
+      ]
     : DEFAULT_NVIDIA_MODELS;
   return Array.from(new Set([...custom, ...defaults]));
+}
+
+const EXCLUDED_NVIDIA_MODEL_PATTERN =
+  /embed|rerank|reward|guard|shield|moderation|safety|parse|ocr|speech|audio|whisper|tts|diffusion|flux|sdxl|stable-diffusion|vila|deplot|neva|kosmos|paligemma|fuyu|bge-|e5-|retriever|clip|bionemo|protein|alphafold|molmim|genmol|diffdock|evo2|cosmos|nv-yolov|grounding-dino|depth|segformer|nemotron-parse/i;
+
+function scoreNvidiaModel(id: string, preferArabic: boolean): number {
+  const lower = id.toLowerCase();
+  if (lower.includes('llama-3.1-8b-instruct')) return -100;
+  let score = 0;
+  if (lower.includes('instruct') || lower.includes('chat')) score += 20;
+  if (lower.includes('70b') || lower.includes('72b') || lower.includes('32b') || lower.includes('24b') || lower.includes('27b') || lower.includes('14b')) {
+    score += 12;
+  }
+  if (preferArabic) {
+    if (lower.includes('qwen')) score += 35;
+    if (lower.includes('llama-3.3') || lower.includes('llama-4')) score += 25;
+    if (lower.includes('mistral')) score += 20;
+    if (lower.includes('gemma')) score += 18;
+    if (lower.includes('deepseek')) score += 15;
+    if (lower.includes('llama')) score += 10;
+  } else {
+    if (lower.includes('llama-3.3') || lower.includes('llama-4')) score += 35;
+    if (lower.includes('qwen')) score += 25;
+    if (lower.includes('mistral')) score += 22;
+    if (lower.includes('gemma')) score += 18;
+    if (lower.includes('llama')) score += 14;
+    if (lower.includes('deepseek')) score += 12;
+  }
+  if (lower.startsWith('meta/') || lower.startsWith('qwen/') || lower.startsWith('mistralai/') || lower.startsWith('google/') || lower.startsWith('nvidia/')) {
+    score += 6;
+  }
+  if (lower.includes('vision')) score -= 8;
+  if (lower.includes('coder') || lower.includes('code')) score -= 12;
+  if (lower.includes('r1')) score -= 4; // slower reasoning output than direct instruct
+  return score;
+}
+
+async function resolveActiveNvidiaModels(
+  apiKey: string,
+  keyTag: string,
+  preferArabic: boolean,
+  remainingMs: number,
+): Promise<string[]> {
+  const preferred = getNvidiaModels(preferArabic);
+  const cached = nvidiaModelCache.get(keyTag);
+  const discoverTimeout = Math.max(1500, Math.min(3000, remainingMs - 1500));
+
+  let activeIds: string[] | null = cached && cached.expiresAt > Date.now() ? cached.models : null;
+  if (!activeIds && remainingMs > 4000) {
+    try {
+      const res = await fetch(NVIDIA_MODELS_URL, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(discoverTimeout),
+      });
+      if (res.ok) {
+        const payload = (await res.json()) as { data?: Array<{ id?: string }> };
+        const ids = Array.isArray(payload?.data)
+          ? payload.data
+              .map((m) => String(m?.id || '').trim())
+              .filter((id) => Boolean(id) && !EXCLUDED_NVIDIA_MODEL_PATTERN.test(id))
+          : [];
+        if (ids.length > 0) {
+          activeIds = Array.from(new Set(ids));
+          nvidiaModelCache.set(keyTag, { models: activeIds, expiresAt: Date.now() + 10 * 60_000 });
+        }
+      } else if (res.status === 401 || res.status === 403) {
+        markCooldown(keyTag, 300_000);
+        return [];
+      }
+    } catch {
+      // Fall back to curated defaults if /v1/models lookup times out
+    }
+  }
+
+  if (!activeIds || activeIds.length === 0) {
+    return preferred;
+  }
+
+  const activeSet = new Set(activeIds);
+  const matchingPreferred = preferred.filter((m) => activeSet.has(m));
+  const discoveredRanked = activeIds
+    .filter((id) => !matchingPreferred.includes(id))
+    .sort((a, b) => scoreNvidiaModel(b, preferArabic) - scoreNvidiaModel(a, preferArabic))
+    .slice(0, 6);
+
+  return Array.from(new Set([...matchingPreferred, ...discoveredRanked])).slice(0, 6);
 }
 
 export function containsArabicText(text?: string | null): boolean {
@@ -158,17 +253,28 @@ function formatAiError(err: unknown, lang: 'ar' | 'en' = 'en'): Error {
     lower.includes('unavailable') ||
     lower.includes('503') ||
     lower.includes('429') ||
+    lower.includes('410') ||
+    lower.includes('has reached its end of life') ||
     lower.includes('quota') ||
     lower.includes('overloaded') ||
-    lower.includes('timed out')
+    lower.includes('timed out') ||
+    lower.includes('nvidia ') ||
+    lower.includes('"type":"about:blank"') ||
+    lower.includes('api key not configured')
   ) {
     return new Error(
       lang === 'ar'
-        ? 'خدمات الذكاء الاصطناعي مشغولة مؤقتاً الآن. يرجى الانتظار ١٥ ثانية والمحاولة مرة أخرى.'
-        : 'AI services are temporarily busy right now. Please wait 15 seconds and click again.',
+        ? 'خدمات الذكاء الاصطناعي مشغولة أو غير متاحة مؤقتاً الآن. يرجى المحاولة بعد قليل.'
+        : 'AI services are temporarily unavailable right now. Please try again in a moment.',
     );
   }
-  return new Error(extracted);
+  return new Error(
+    extracted.length > 180
+      ? lang === 'ar'
+        ? 'تعذر إنشاء الرد بالذكاء الاصطناعي مؤقتاً. يرجى المحاولة مرة أخرى.'
+        : 'Could not generate the AI response right now. Please try again.'
+      : extracted,
+  );
 }
 
 function sleepMs(ms: number): Promise<void> {
@@ -232,13 +338,15 @@ async function generateJsonWithNvidia(
   if (nvidiaKeys.length === 0) {
     throw new Error('NVIDIA AI key not configured');
   }
-  const models = getNvidiaModels(lang === 'ar');
   let lastErr: unknown = null;
 
   for (let keyIdx = 0; keyIdx < nvidiaKeys.length; keyIdx++) {
     const apiKey = nvidiaKeys[keyIdx];
     const keyTag = `nvidia:${keyIdx}`;
     if (isCoolingDown(keyTag)) continue;
+
+    const models = await resolveActiveNvidiaModels(apiKey, keyTag, lang === 'ar', deadlineMs - Date.now());
+    if (models.length === 0 || isCoolingDown(keyTag)) continue;
 
     for (const model of models) {
       const remainingMs = deadlineMs - Date.now();
@@ -247,7 +355,7 @@ async function generateJsonWithNvidia(
       const modelTag = `${keyTag}:${model}`;
       if (isCoolingDown(modelTag)) continue;
 
-      const attemptTimeoutMs = Math.max(2500, Math.min(8500, remainingMs));
+      const attemptTimeoutMs = Math.max(2500, Math.min(7000, remainingMs));
       try {
         const res = await fetch(NVIDIA_CHAT_COMPLETIONS_URL, {
           method: 'POST',
@@ -281,8 +389,8 @@ async function generateJsonWithNvidia(
           err.status = res.status;
           if (res.status === 429) {
             markCooldown(modelTag, 45_000);
-          } else if (res.status === 404) {
-            markCooldown(modelTag, 300_000);
+          } else if (res.status === 404 || res.status === 410) {
+            markCooldown(modelTag, 30 * 60_000);
           } else if (res.status === 401 || res.status === 403) {
             markCooldown(keyTag, 300_000);
           }
@@ -305,6 +413,10 @@ async function generateJsonWithNvidia(
         if (status === 401 || status === 403) {
           markCooldown(keyTag, 300_000);
           break;
+        }
+        if (status === 404 || status === 410) {
+          markCooldown(modelTag, 30 * 60_000);
+          continue;
         }
         if (isQuotaOrRateLimitError(err)) {
           markCooldown(modelTag, 45_000);

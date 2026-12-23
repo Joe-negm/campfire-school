@@ -275,6 +275,8 @@ export interface ScheduleEntry {
   subject_label?: string;
   subject_name?: string;
   teacher_id?: string | null;
+  matched_teacher_ids?: string[];
+  auto_assigned_teacher?: boolean;
   teacher_name?: string;
   day_of_week: DayOfWeek;
   start_time: string;

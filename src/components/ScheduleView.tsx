@@ -518,6 +518,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     }
   };
 
+  const entryMatchesTeacher = (entry: ScheduleEntry, tid: string) =>
+    entry.teacher_id === tid ||
+    (Array.isArray(entry.matched_teacher_ids) && entry.matched_teacher_ids.includes(tid));
+
   // Teachers who actually have entries (plus all school teachers for selection)
   const teachersWithSchedule = useMemo(() => {
     const teacherMap = new Map<string, UserProfile>();
@@ -525,13 +529,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       teacherMap.set(t.id, t);
     }
     for (const e of entries) {
-      if (e.teacher_id && !teacherMap.has(e.teacher_id)) {
-        const found = users.find((u) => u.id === e.teacher_id);
-        if (found) teacherMap.set(found.id, found);
+      const ids = new Set<string>();
+      if (e.teacher_id) ids.add(e.teacher_id);
+      for (const mid of e.matched_teacher_ids || []) ids.add(mid);
+      for (const tid of ids) {
+        if (!teacherMap.has(tid)) {
+          const found = users.find((u) => u.id === tid);
+          if (found) teacherMap.set(found.id, found);
+        }
       }
     }
     return Array.from(teacherMap.values()).filter(
-      (t) => t.role === 'teacher' || entries.some((e) => e.teacher_id === t.id),
+      (t) => t.role === 'teacher' || entries.some((e) => entryMatchesTeacher(e, t.id)),
     );
   }, [entries, staffTeachers, users]);
 
@@ -549,15 +558,22 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       }
 
       if (isTeacher && audienceMode === 'my_schedule') {
-        if (entry.teacher_id !== currentUser.id) return false;
+        if (!entryMatchesTeacher(entry, currentUser.id)) return false;
         if (filterClassId !== 'all' && entry.class_id !== filterClassId) return false;
         return true;
       }
 
       if (canManageAll && audienceMode === 'teacher') {
-        if (filterTeacherId !== 'all' && entry.teacher_id !== filterTeacherId) return false;
+        if (filterTeacherId !== 'all') {
+          if (!entryMatchesTeacher(entry, filterTeacherId)) return false;
+        } else {
+          const hasAnyTeacher =
+            Boolean(entry.teacher_id) ||
+            (Array.isArray(entry.matched_teacher_ids) && entry.matched_teacher_ids.length > 0);
+          if (!hasAnyTeacher) return false;
+        }
         if (filterClassId !== 'all' && entry.class_id !== filterClassId) return false;
-        return Boolean(entry.teacher_id);
+        return true;
       }
 
       if (filterClassId !== 'all' && entry.class_id !== filterClassId) return false;
@@ -593,7 +609,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           const pages = teachersWithSchedule
             .map((t) => {
               const tEntries = entries.filter(
-                (e) => e.teacher_id === t.id && (filterDay === 'all' || e.day_of_week === filterDay),
+                (e) => entryMatchesTeacher(e, t.id) && (filterDay === 'all' || e.day_of_week === filterDay),
               );
               return {
                 title: t.full_name,
@@ -1553,7 +1569,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           const cards = teachersWithSchedule
             .map((t) => ({
               teacher: t,
-              teacherEntries: visibleEntries.filter((e) => e.teacher_id === t.id),
+              teacherEntries: visibleEntries.filter((e) => entryMatchesTeacher(e, t.id)),
             }))
             .filter((x) => x.teacherEntries.length > 0);
 
