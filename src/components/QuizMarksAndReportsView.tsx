@@ -315,8 +315,53 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   const [reportSearch, setReportSearch] = useState('');
   const [activeReport, setActiveReport] = useState<StudentFullReport | null>(null);
   const [reportEqOutOf, setReportEqOutOf] = useState<string>('');
-  const [aiComment, setAiComment] = useState<{ summary: string; parentTip: string } | null>(null);
+  const [aiComment, setAiComment] = useState<{
+    summary: string;
+    parentTip: string;
+    cached?: boolean;
+    cached_at?: string;
+  } | null>(null);
   const [aiCommentLoading, setAiCommentLoading] = useState(false);
+
+  const reportAiCacheKey = (studentId: string, l: string) => `campfire_ai_report_v1:${studentId}:${l}`;
+
+  const readLocalAiComment = useCallback(
+    (studentId: string, l: string): { summary: string; parentTip: string; cached?: boolean; cached_at?: string } | null => {
+      try {
+        const raw = localStorage.getItem(reportAiCacheKey(studentId, l));
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as { summary?: string; parentTip?: string; cached_at?: string };
+        if (!parsed?.summary) return null;
+        return {
+          summary: String(parsed.summary),
+          parentTip: String(parsed.parentTip || ''),
+          cached: true,
+          cached_at: parsed.cached_at,
+        };
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const writeLocalAiComment = useCallback(
+    (studentId: string, l: string, comment: { summary: string; parentTip: string; cached_at?: string }) => {
+      try {
+        localStorage.setItem(
+          reportAiCacheKey(studentId, l),
+          JSON.stringify({
+            summary: comment.summary,
+            parentTip: comment.parentTip,
+            cached_at: comment.cached_at || new Date().toISOString(),
+          }),
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+    [],
+  );
 
   const students = useMemo(() => users.filter((u) => u.role === 'student'), [users]);
 
@@ -385,7 +430,6 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
   const openStudentReport = useCallback(
     async (studentId: string) => {
       try {
-        setAiComment(null);
         const res = await apiRequest<{ report: StudentFullReport }>(`/api/reports/student/${studentId}`);
         setActiveReport(res.report);
         if (currentUser.role === 'parent' && res.report?.quizzes?.length) {
@@ -399,6 +443,37 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
     },
     [currentUser.role, onNotify],
   );
+
+  useEffect(() => {
+    const studentId = activeReport?.student?.id;
+    if (!studentId) {
+      setAiComment(null);
+      return;
+    }
+    let cancelled = false;
+    const localHit = readLocalAiComment(studentId, lang);
+    setAiComment(localHit);
+    apiRequest<{ comment: { summary: string; parentTip: string; cached?: boolean; cached_at?: string } | null }>(
+      `/api/ai/report-comment/cached/${studentId}?language=${encodeURIComponent(lang)}`,
+    )
+      .then((cacheRes) => {
+        if (cancelled) return;
+        if (cacheRes?.comment?.summary) {
+          const remoteTs = cacheRes.comment.cached_at ? Date.parse(cacheRes.comment.cached_at) : 0;
+          const localTs = localHit?.cached_at ? Date.parse(localHit.cached_at) : 0;
+          if (!localHit || remoteTs >= localTs) {
+            setAiComment(cacheRes.comment);
+            writeLocalAiComment(studentId, lang, cacheRes.comment);
+          }
+        }
+      })
+      .catch(() => {
+        // Keep local cache if server lookup fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeReport?.student?.id, lang, readLocalAiComment, writeLocalAiComment]);
 
   useEffect(() => {
     if (mode === 'marks') loadQuizzesAndExtras();
@@ -716,15 +791,27 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
   const handleGenerateAiComment = async () => {
     if (!activeReport) return;
+    const studentId = activeReport.student.id;
     setAiCommentLoading(true);
     try {
-      const res = await apiRequest<{ summary: string; parentTip: string }>('/api/ai/report-comment', {
+      const res = await apiRequest<{
+        summary: string;
+        parentTip: string;
+        cached?: boolean;
+        cached_at?: string;
+      }>('/api/ai/report-comment', {
         method: 'POST',
-        body: JSON.stringify({ student_id: activeReport.student.id, language: lang }),
+        body: JSON.stringify({ student_id: studentId, language: lang }),
       });
       setAiComment(res);
+      writeLocalAiComment(studentId, lang, res);
     } catch (err: any) {
-      onNotify(err.message, 'error');
+      const fallback = readLocalAiComment(studentId, lang);
+      if (fallback) {
+        setAiComment(fallback);
+      } else {
+        onNotify(err.message, 'error');
+      }
     } finally {
       setAiCommentLoading(false);
     }
@@ -2095,9 +2182,17 @@ export const QuizMarksAndReportsView: React.FC<QuizMarksAndReportsViewProps> = (
 
           {aiComment && (
             <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 space-y-1.5 min-w-0">
-              <p className="text-xs font-bold text-blue-900 break-words">
-                {lang === 'ar' ? 'التقييم السردي المخصص بالذكاء الاصطناعي' : 'AI Personalized Teacher Narrative'}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-blue-900 break-words">
+                  {lang === 'ar' ? 'التقييم السردي المخصص بالذكاء الاصطناعي' : 'AI Personalized Teacher Narrative'}
+                </p>
+                {aiComment.cached && (
+                  <span className="text-[11px] font-medium text-slate-500">
+                    {lang === 'ar' ? 'آخر تقييم محفوظ' : 'Last saved reply'}
+                    {aiComment.cached_at ? ` · ${new Date(aiComment.cached_at).toLocaleDateString()}` : ''}
+                  </span>
+                )}
+              </div>
               <p dir="auto" className="text-sm leading-relaxed text-slate-800 break-words">{aiComment.summary}</p>
               <p dir="auto" className="text-xs text-slate-600 break-words">
                 <strong>{lang === 'ar' ? 'نصيحة للمنزل:' : 'Home Tip:'}</strong> {aiComment.parentTip}

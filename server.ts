@@ -11827,7 +11827,47 @@ async function startServer(): Promise<void> {
   });
 
   // --- AI ENDPOINTS (SERVER-SIDE GEMINI) ---
+  const MAX_AI_CACHE_ENTRIES = 400;
+
+  function setAiCacheEntry(key: string, payload: object, schoolId?: string | null): string {
+    const db = getDb();
+    if (!db.ai_cache || typeof db.ai_cache !== 'object') {
+      db.ai_cache = {};
+    }
+    const nowIso = new Date().toISOString();
+    db.ai_cache[key] = {
+      payload: { ...(payload as Record<string, unknown>) },
+      updated_at: nowIso,
+      school_id: schoolId ?? null,
+    };
+    const keys = Object.keys(db.ai_cache);
+    if (keys.length > MAX_AI_CACHE_ENTRIES) {
+      keys
+        .sort((a, b) => String(db.ai_cache?.[a]?.updated_at || '').localeCompare(String(db.ai_cache?.[b]?.updated_at || '')))
+        .slice(0, keys.length - MAX_AI_CACHE_ENTRIES)
+        .forEach((oldKey) => {
+          delete db.ai_cache![oldKey];
+        });
+    }
+    saveDb();
+    return nowIso;
+  }
+
+  function getAiCacheEntry<T extends Record<string, unknown>>(
+    key: string,
+  ): { payload: T; updated_at: string } | null {
+    const db = getDb();
+    const hit = db.ai_cache?.[key];
+    if (!hit || !hit.payload || typeof hit.payload !== 'object') return null;
+    return { payload: hit.payload as T, updated_at: hit.updated_at };
+  }
+
+  function hashCacheKeyPart(raw: string): string {
+    return crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16);
+  }
+
   app.post('/api/ai/hint', requireAuth, async (req: AuthedRequest, res: Response) => {
+    let cacheKey: string | null = null;
     try {
       const db = getDb();
       const actor = req.authUser!;
@@ -11855,6 +11895,8 @@ async function startServer(): Promise<void> {
           : req.body?.language === 'en'
             ? 'en'
             : undefined;
+      const hintLevel = Math.max(1, Math.min(3, Number(req.body?.hint_level) || 1));
+      cacheKey = `hint:${q.id}:${hintLevel}:${reqLang || 'auto'}`;
       const result = await generateStudentHint({
         questionTitle: q.title,
         stage: q.stage,
@@ -11862,17 +11904,26 @@ async function startServer(): Promise<void> {
         topicName: topic?.name || 'General',
         slotPrompts: extractSlotPrompts(q.answer_groups),
         studentAttempt: req.body?.student_attempt ? String(req.body.student_attempt) : undefined,
-        hintLevel: Math.max(1, Math.min(3, Number(req.body?.hint_level) || 1)),
+        hintLevel,
         language: reqLang,
       });
-      res.json(result);
+      const updatedAt = setAiCacheEntry(cacheKey, result as Record<string, unknown>, actor.school_id ?? null);
+      res.json({ ...result, cached: false, cached_at: updatedAt });
     } catch (err: any) {
+      if (cacheKey) {
+        const cached = getAiCacheEntry<Record<string, unknown>>(cacheKey);
+        if (cached) {
+          res.json({ ...cached.payload, cached: true, cached_at: cached.updated_at });
+          return;
+        }
+      }
       console.warn('[AI route] /api/ai/hint failed:', String(err?.message || err).slice(0, 160));
       res.status(500).json({ error: err?.message || 'AI hint service error.' });
     }
   });
 
   app.post('/api/ai/grade', requireAuth, async (req: AuthedRequest, res: Response) => {
+    let cacheKey: string | null = null;
     try {
       const db = getDb();
       const actor = req.authUser!;
@@ -11906,8 +11957,10 @@ async function startServer(): Promise<void> {
           : req.body?.language === 'en'
             ? 'en'
             : undefined;
+      const gradeTitle = String(req.body?.title || q?.title || 'Subject Assessment');
+      cacheKey = `grade:${actor.id}:${questionId || 'custom'}:${hashCacheKeyPart(`${gradeTitle}\n${studentWork}`)}:${reqLang || 'auto'}`;
       const result = await gradeStudentWork({
-        questionTitle: String(req.body?.title || q?.title || 'Subject Assessment'),
+        questionTitle: gradeTitle,
         stage: String(req.body?.stage || q?.stage || 'Primary & Lower Secondary'),
         subjectName: subject?.name,
         expectedAnswers: expected,
@@ -11916,14 +11969,51 @@ async function startServer(): Promise<void> {
         rubric: req.body?.rubric ? String(req.body.rubric) : undefined,
         language: reqLang,
       });
-      res.json(result);
+      const updatedAt = setAiCacheEntry(cacheKey, result, actor.school_id ?? null);
+      res.json({ ...result, cached: false, cached_at: updatedAt });
     } catch (err: any) {
+      if (cacheKey) {
+        const cached = getAiCacheEntry<Record<string, unknown>>(cacheKey);
+        if (cached) {
+          res.json({ ...cached.payload, cached: true, cached_at: cached.updated_at });
+          return;
+        }
+      }
       console.warn('[AI route] /api/ai/grade failed:', String(err?.message || err).slice(0, 160));
       res.status(500).json({ error: err?.message || 'AI grading service error.' });
     }
   });
 
+  app.get('/api/ai/report-comment/cached/:studentId', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const student = db.users.find((u) => u.id === req.params.studentId && u.role === 'student');
+    if (!student) {
+      res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+    if (!canAccessStudent(actor, student)) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+    const langParam = req.query.language === 'ar' ? 'ar' : req.query.language === 'en' ? 'en' : 'en';
+    const scopeKey = actor.role === 'teacher' ? `t:${actor.id}` : 'all';
+    const cached = getAiCacheEntry<{ summary: string; parentTip: string }>(`report:${student.id}:${langParam}:${scopeKey}`);
+    if (!cached) {
+      res.json({ comment: null });
+      return;
+    }
+    res.json({
+      comment: {
+        ...cached.payload,
+        cached: true,
+        cached_at: cached.updated_at,
+      },
+    });
+  });
+
   app.post('/api/ai/report-comment', requireAuth, async (req: AuthedRequest, res: Response) => {
+    let cacheKey: string | null = null;
     try {
       const db = getDb();
       const actor = req.authUser!;
@@ -11956,6 +12046,9 @@ async function startServer(): Promise<void> {
           : req.body?.language === 'en'
             ? 'en'
             : undefined;
+      const cacheLang = reqLang || 'en';
+      const scopeKey = actor.role === 'teacher' ? `t:${actor.id}` : 'all';
+      cacheKey = `report:${student.id}:${cacheLang}:${scopeKey}`;
       const comment = await generateReportComment({
         studentName: student.full_name,
         studentGender: student.gender ?? null,
@@ -11978,8 +12071,16 @@ async function startServer(): Promise<void> {
         })),
         language: reqLang,
       });
-      res.json(comment);
+      const updatedAt = setAiCacheEntry(cacheKey, comment as Record<string, unknown>, student.school_id ?? null);
+      res.json({ ...comment, cached: false, cached_at: updatedAt });
     } catch (err: any) {
+      if (cacheKey) {
+        const cached = getAiCacheEntry<{ summary: string; parentTip: string }>(cacheKey);
+        if (cached) {
+          res.json({ ...cached.payload, cached: true, cached_at: cached.updated_at });
+          return;
+        }
+      }
       console.warn('[AI route] /api/ai/report-comment failed:', String(err?.message || err).slice(0, 160));
       res.status(500).json({ error: err?.message || 'AI report comment service error.' });
     }

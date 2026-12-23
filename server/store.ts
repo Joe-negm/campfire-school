@@ -841,6 +841,14 @@ export interface StoredDatabase {
   vapid_keys?: { publicKey: string; privateKey: string } | null;
   owner_audit_alerts?: OwnerAuditAlertRecord[];
   sessions?: StoredSessionRecord[];
+  ai_cache?: Record<
+    string,
+    {
+      payload: Record<string, unknown>;
+      updated_at: string;
+      school_id?: string | null;
+    }
+  >;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
