@@ -4,9 +4,10 @@ const NVIDIA_CHAT_COMPLETIONS_URL = 'https://integrate.api.nvidia.com/v1/chat/co
 const NVIDIA_MODELS_URL = 'https://integrate.api.nvidia.com/v1/models';
 const DEFAULT_NVIDIA_MODELS = [
   'meta/llama-3.3-70b-instruct',
-  'qwen/qwen2.5-72b-instruct',
-  'deepseek-ai/deepseek-r1-distill-qwen-32b',
+  'nvidia/llama-3.3-nemotron-super-49b-v1',
   'mistralai/mistral-small-24b-instruct',
+  'qwen/qwen2.5-72b-instruct',
+  'google/gemma-2-27b-it',
 ];
 const nvidiaModelCache = new Map<string, { models: string[]; expiresAt: number }>();
 
@@ -71,45 +72,48 @@ function getNvidiaModels(preferArabic = false): string[] {
     ? [
         'qwen/qwen2.5-72b-instruct',
         'meta/llama-3.3-70b-instruct',
-        'deepseek-ai/deepseek-r1-distill-qwen-32b',
+        'nvidia/llama-3.3-nemotron-super-49b-v1',
         'mistralai/mistral-small-24b-instruct',
+        'google/gemma-2-27b-it',
       ]
     : DEFAULT_NVIDIA_MODELS;
   return Array.from(new Set([...custom, ...defaults]));
 }
 
 const EXCLUDED_NVIDIA_MODEL_PATTERN =
-  /embed|rerank|reward|guard|shield|moderation|safety|parse|ocr|speech|audio|whisper|tts|diffusion|flux|sdxl|stable-diffusion|vila|deplot|neva|kosmos|paligemma|fuyu|bge-|e5-|retriever|clip|bionemo|protein|alphafold|molmim|genmol|diffdock|evo2|cosmos|nv-yolov|grounding-dino|depth|segformer|nemotron-parse/i;
+  /embed|rerank|reward|guard|shield|moderation|safety|parse|ocr|speech|audio|whisper|tts|diffusion|flux|sdxl|stable-diffusion|vila|deplot|neva|kosmos|paligemma|fuyu|bge-|e5-|retriever|clip|bionemo|protein|alphafold|molmim|genmol|diffdock|evo2|cosmos|nv-yolov|grounding-dino|depth|segformer|nemotron-parse|llama-3\.1-8b-instruct/i;
 
 function scoreNvidiaModel(id: string, preferArabic: boolean): number {
   const lower = id.toLowerCase();
   if (lower.includes('llama-3.1-8b-instruct')) return -100;
   let score = 0;
   if (lower.includes('instruct') || lower.includes('chat')) score += 20;
-  if (lower.includes('70b') || lower.includes('72b') || lower.includes('32b') || lower.includes('24b') || lower.includes('27b') || lower.includes('14b')) {
+  if (lower.includes('nemotron-super') || lower.includes('nemotron-nano')) score += 16;
+  if (lower.includes('70b') || lower.includes('72b') || lower.includes('49b') || lower.includes('32b') || lower.includes('24b') || lower.includes('27b') || lower.includes('14b')) {
     score += 12;
   }
   if (preferArabic) {
     if (lower.includes('qwen')) score += 35;
-    if (lower.includes('llama-3.3') || lower.includes('llama-4')) score += 25;
-    if (lower.includes('mistral')) score += 20;
-    if (lower.includes('gemma')) score += 18;
-    if (lower.includes('deepseek')) score += 15;
-    if (lower.includes('llama')) score += 10;
+    if (lower.includes('llama-3.3') || lower.includes('llama-4')) score += 28;
+    if (lower.includes('mistral')) score += 22;
+    if (lower.includes('gemma')) score += 20;
+    if (lower.includes('llama')) score += 14;
+    if (lower.includes('deepseek')) score += 10;
   } else {
     if (lower.includes('llama-3.3') || lower.includes('llama-4')) score += 35;
+    if (lower.includes('mistral-small') || lower.includes('mistral-nemo') || lower.includes('mistral-large')) score += 28;
     if (lower.includes('qwen')) score += 25;
-    if (lower.includes('mistral')) score += 22;
-    if (lower.includes('gemma')) score += 18;
-    if (lower.includes('llama')) score += 14;
-    if (lower.includes('deepseek')) score += 12;
+    if (lower.includes('gemma')) score += 22;
+    if (lower.includes('llama')) score += 16;
+    if (lower.includes('deepseek')) score += 8;
   }
   if (lower.startsWith('meta/') || lower.startsWith('qwen/') || lower.startsWith('mistralai/') || lower.startsWith('google/') || lower.startsWith('nvidia/')) {
     score += 6;
   }
   if (lower.includes('vision')) score -= 8;
   if (lower.includes('coder') || lower.includes('code')) score -= 12;
-  if (lower.includes('r1')) score -= 4; // slower reasoning output than direct instruct
+  if (lower.includes('r1')) score -= 18; // reasoning models often spend too long before JSON output
+  if (lower.includes('405b') || lower.includes('671b') || lower.includes('340b')) score -= 15; // very slow cold latency
   return score;
 }
 
@@ -232,7 +236,17 @@ function isTransientHighDemandError(err: unknown): boolean {
   );
 }
 
-function formatAiError(err: unknown, lang: 'ar' | 'en' = 'en'): Error {
+function shortErrCode(err: unknown): string {
+  const status = Number((err as any)?.status || (err as any)?.code || 0);
+  if (status >= 400 && status <= 599) return String(status);
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  if (msg.includes('timeout') || msg.includes('timed out') || msg.includes('aborted')) return 'timeout';
+  if (msg.includes('not configured')) return 'nokey';
+  if (msg.includes('json')) return 'badjson';
+  return 'err';
+}
+
+function formatAiError(err: unknown, lang: 'ar' | 'en' = 'en', refTag = ''): Error {
   const raw = String(
     (err as any)?.message ||
       err ||
@@ -247,6 +261,7 @@ function formatAiError(err: unknown, lang: 'ar' | 'en' = 'en'): Error {
   } catch {
     // Not a JSON string
   }
+  const suffix = refTag ? ` (${refTag})` : '';
   const lower = extracted.toLowerCase();
   if (
     lower.includes('high demand') ||
@@ -264,16 +279,16 @@ function formatAiError(err: unknown, lang: 'ar' | 'en' = 'en'): Error {
   ) {
     return new Error(
       lang === 'ar'
-        ? 'خدمات الذكاء الاصطناعي مشغولة أو غير متاحة مؤقتاً الآن. يرجى المحاولة بعد قليل.'
-        : 'AI services are temporarily unavailable right now. Please try again in a moment.',
+        ? `خدمات الذكاء الاصطناعي غير متاحة مؤقتاً الآن. يرجى المحاولة بعد قليل.${suffix}`
+        : `AI services are temporarily unavailable right now. Please try again in a moment.${suffix}`,
     );
   }
   return new Error(
     extracted.length > 180
       ? lang === 'ar'
-        ? 'تعذر إنشاء الرد بالذكاء الاصطناعي مؤقتاً. يرجى المحاولة مرة أخرى.'
-        : 'Could not generate the AI response right now. Please try again.'
-      : extracted,
+        ? `تعذر إنشاء الرد بالذكاء الاصطناعي مؤقتاً. يرجى المحاولة مرة أخرى.${suffix}`
+        : `Could not generate the AI response right now. Please try again.${suffix}`
+      : `${extracted}${suffix}`,
   );
 }
 
@@ -355,7 +370,7 @@ async function generateJsonWithNvidia(
       const modelTag = `${keyTag}:${model}`;
       if (isCoolingDown(modelTag)) continue;
 
-      const attemptTimeoutMs = Math.max(2500, Math.min(7000, remainingMs));
+      const attemptTimeoutMs = Math.max(2500, Math.min(5000, remainingMs));
       try {
         const res = await fetch(NVIDIA_CHAT_COMPLETIONS_URL, {
           method: 'POST',
@@ -389,7 +404,7 @@ async function generateJsonWithNvidia(
           err.status = res.status;
           if (res.status === 429) {
             markCooldown(modelTag, 45_000);
-          } else if (res.status === 404 || res.status === 410) {
+          } else if (res.status === 404 || res.status === 410 || res.status === 400 || res.status === 422) {
             markCooldown(modelTag, 30 * 60_000);
           } else if (res.status === 401 || res.status === 403) {
             markCooldown(keyTag, 300_000);
@@ -414,7 +429,7 @@ async function generateJsonWithNvidia(
           markCooldown(keyTag, 300_000);
           break;
         }
-        if (status === 404 || status === 410) {
+        if (status === 404 || status === 410 || status === 400 || status === 422) {
           markCooldown(modelTag, 30 * 60_000);
           continue;
         }
@@ -448,34 +463,41 @@ async function generateJsonMultiProvider(opts: {
   }
 
   // Keep total wall-clock execution safely below reverse-proxy timeouts
-  const totalBudgetMs = opts.timeoutMs ? Math.max(10000, Math.min(22000, opts.timeoutMs)) : 20000;
+  const totalBudgetMs = opts.timeoutMs ? Math.max(12000, Math.min(25000, opts.timeoutMs)) : 24000;
   const overallDeadline = Date.now() + totalBudgetMs;
   const hasBackup = nvidiaKeys.length > 0;
-  const geminiDeadline = hasBackup ? Date.now() + Math.round(totalBudgetMs * 0.55) : overallDeadline;
+  const geminiDeadline = hasBackup ? Date.now() + Math.round(totalBudgetMs * 0.48) : overallDeadline;
 
   const jsonSchema = toJsonSchema(opts.geminiConfig?.responseSchema);
   let lastErr: unknown = null;
+  let geminiRef = geminiKeys.length === 0 ? 'G:nokey' : '';
+  let nvidiaRef = nvidiaKeys.length === 0 ? 'N:nokey' : '';
 
-  // 1. Primary tier: Gemini API key(s) via Interactions API (ultra-fast flash-lite first, zero hidden SDK retries)
+  // 1. Primary tier: Gemini API key(s) — Interactions API first, then standard generateContent fallback
   if (geminiKeys.length > 0) {
     const modelOrder = opts.preferFastFlashFirst
       ? [
-          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 6000, delayMs: 0 },
-          { model: 'gemini-3.1-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 6000, delayMs: 100 },
-          { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 6500, delayMs: 100 },
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 5500, delayMs: 0 },
+          { model: 'gemini-3.1-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 5000, delayMs: 50 },
+          { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 5500, delayMs: 50 },
         ]
       : [
-          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 6500, delayMs: 0 },
-          { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 7000, delayMs: 100 },
-          { model: 'gemini-3.1-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 6000, delayMs: 100 },
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 5500, delayMs: 0 },
+          { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 6000, delayMs: 50 },
+          { model: 'gemini-3.1-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 5000, delayMs: 50 },
         ];
 
     for (let keyIdx = 0; keyIdx < geminiKeys.length; keyIdx++) {
       const geminiKeyTag = `gemini:${keyIdx}`;
-      if (isCoolingDown(geminiKeyTag)) continue;
+      if (isCoolingDown(geminiKeyTag)) {
+        geminiRef = 'G:cooldown';
+        continue;
+      }
       if (geminiDeadline - Date.now() < 1500) break;
 
       const ai = createGeminiClient(geminiKeys[keyIdx]);
+      let keyFailedAuthOrQuota = false;
+
       for (const attempt of modelOrder) {
         const remainingForGemini = geminiDeadline - Date.now();
         if (remainingForGemini < 1500) break;
@@ -518,18 +540,21 @@ async function generateJsonMultiProvider(opts: {
         } catch (err) {
           lastErr = err;
           const status = Number((err as any)?.status || (err as any)?.code || 0);
+          geminiRef = `G:${shortErrCode(err)}`;
           console.warn(
-            `[AI][Gemini] ${attempt.model} failed (key#${keyIdx}, status=${status || 'err'}): ${String((err as Error)?.message || err).slice(0, 140)}`,
+            `[AI][Gemini][interactions] ${attempt.model} failed (key#${keyIdx}, status=${status || 'err'}): ${String((err as Error)?.message || err).slice(0, 140)}`,
           );
           if (status === 401 || status === 403) {
             markCooldown(geminiKeyTag, 300_000);
+            keyFailedAuthOrQuota = true;
             break;
           }
           if (isQuotaOrRateLimitError(err)) {
             markCooldown(geminiKeyTag, 45_000);
-            break; // Immediately switch to next key or NVIDIA backup
+            keyFailedAuthOrQuota = true;
+            break;
           }
-          if (status === 404) {
+          if (status === 404 || status === 400) {
             markCooldown(modelTag, 300_000);
             continue;
           }
@@ -537,7 +562,46 @@ async function generateJsonMultiProvider(opts: {
             markCooldown(modelTag, 30_000);
             continue;
           }
-          break;
+          continue;
+        }
+      }
+
+      // Secondary Gemini transport: standard generateContent (fast fallback if interactions endpoint fails)
+      if (!keyFailedAuthOrQuota && geminiDeadline - Date.now() >= 2000) {
+        for (const fallbackModel of ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']) {
+          const remainingForGemini = geminiDeadline - Date.now();
+          if (remainingForGemini < 1500) break;
+          const fbTag = `${geminiKeyTag}:gen:${fallbackModel}`;
+          if (isCoolingDown(fbTag)) continue;
+          try {
+            const fbTimeout = Math.max(2000, Math.min(4500, remainingForGemini));
+            const res = await ai.models.generateContent({
+              model: fallbackModel,
+              contents: opts.prompt,
+              config: {
+                systemInstruction: opts.systemInstruction,
+                responseMimeType: 'application/json',
+                ...(opts.geminiConfig?.responseSchema ? { responseSchema: opts.geminiConfig.responseSchema as any } : {}),
+                abortSignal: AbortSignal.timeout(fbTimeout),
+              },
+            });
+            const text = String(res.text ?? '').trim();
+            if (!text) throw new Error(`Gemini generateContent ${fallbackModel} returned empty`);
+            safeParseAiJson<Record<string, unknown>>(text);
+            return text;
+          } catch (fbErr) {
+            lastErr = fbErr;
+            const status = Number((fbErr as any)?.status || (fbErr as any)?.code || 0);
+            geminiRef = `G:${shortErrCode(fbErr)}`;
+            console.warn(
+              `[AI][Gemini][generateContent] ${fallbackModel} failed (key#${keyIdx}, status=${status || 'err'}): ${String((fbErr as Error)?.message || fbErr).slice(0, 140)}`,
+            );
+            if (status === 401 || status === 403 || isQuotaOrRateLimitError(fbErr)) {
+              markCooldown(geminiKeyTag, status === 401 || status === 403 ? 300_000 : 45_000);
+              break;
+            }
+            markCooldown(fbTag, status === 404 ? 300_000 : 30_000);
+          }
         }
       }
     }
@@ -556,13 +620,16 @@ async function generateJsonMultiProvider(opts: {
       );
     } catch (nvidiaErr) {
       lastErr = nvidiaErr;
+      nvidiaRef = `N:${shortErrCode(nvidiaErr)}`;
       console.warn(`[AI][NVIDIA] backup exhausted: ${String((nvidiaErr as Error)?.message || nvidiaErr).slice(0, 140)}`);
     }
   }
 
+  const refTag = [geminiRef, nvidiaRef].filter(Boolean).join('/');
   throw formatAiError(
     lastErr || new Error(lang === 'ar' ? 'خدمة الذكاء الاصطناعي غير متاحة مؤقتاً.' : 'AI service is temporarily unavailable.'),
     lang,
+    refTag,
   );
 }
 
@@ -891,7 +958,7 @@ export async function generateReportComment(req: ReportCommentRequest): Promise<
     systemInstruction,
     language: lang,
     preferFastFlashFirst: true,
-    timeoutMs: 18000,
+    timeoutMs: 24000,
     geminiConfig: {
       systemInstruction,
       responseMimeType: 'application/json',

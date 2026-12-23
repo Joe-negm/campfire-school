@@ -341,6 +341,7 @@ export interface StoredDatabase {
     subject_id?: string | null;
     subject_label?: string;
     teacher_id?: string | null;
+    teacher_auto_assigned?: boolean;
     day_of_week: DayOfWeek;
     start_time: string;
     end_time: string;

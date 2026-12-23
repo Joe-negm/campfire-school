@@ -851,20 +851,99 @@ function getStudentTeacherIds(student: StoredUser): Set<string> {
   return ids;
 }
 
+function normalizeSubjectToken(raw?: string | null): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[^a-z0-9\u0600-\u06FF]+/g, ' ')
+    .trim();
+}
+
+const SUBJECT_ALIAS_GROUPS: string[][] = [
+  ['math', 'maths', 'mathematics', 'arithmetic', 'algebra', 'geometry', 'رياضيات', 'الرياضيات', 'حساب', 'ماث'],
+  ['english', 'eng', 'ela', 'english language', 'لغة انجليزية', 'انجليزي', 'الانجليزية', 'اللغه الانجليزيه'],
+  ['science', 'sci', 'sciences', 'biology', 'chemistry', 'physics', 'علوم', 'العلوم', 'ساينس'],
+  ['arabic', 'arab', 'arabic language', 'لغة عربية', 'عربي', 'العربية', 'اللغه العربيه'],
+  ['islamic', 'religion', 're', 'islam', 'تربية اسلامية', 'دين', 'اسلامية', 'التربيه الاسلاميه'],
+  ['social', 'social studies', 'history', 'geography', 'دراسات', 'دراسات اجتماعية', 'تاريخ', 'جغرافيا'],
+  ['ict', 'cs', 'computer', 'computing', 'technology', 'it', 'حاسب', 'حاسوب', 'تكنولوجيا', 'كمبيوتر'],
+  ['art', 'arts', 'drawing', 'فن', 'فنية', 'رسم', 'التربيه الفنيه'],
+  ['pe', 'sport', 'sports', 'physical education', 'رياضة', 'تربية رياضية', 'بدنية'],
+  ['music', 'موسيقى', 'موسيقي'],
+  ['french', 'fr', 'francais', 'فرنسي', 'لغة فرنسية'],
+  ['german', 'de', 'الماني', 'لغة المانية'],
+];
+
+function subjectTokensMatch(labelA: string, labelB: string): boolean {
+  const a = normalizeSubjectToken(labelA);
+  const b = normalizeSubjectToken(labelB);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) return true;
+  for (const group of SUBJECT_ALIAS_GROUPS) {
+    const aIn = group.some((alias) => a === alias || (alias.length >= 4 && a.includes(alias)));
+    const bIn = group.some((alias) => b === alias || (alias.length >= 4 && b.includes(alias)));
+    if (aIn && bIn) return true;
+  }
+  return false;
+}
+
+function doesTeacherTeachScheduleSubject(
+  user: StoredUser,
+  entry: { subject_id?: string | null; subject_label?: string },
+  subjects: StoredDatabase['subjects'],
+): boolean {
+  const teacherSubjectIds = new Set<string>(user.subject_ids || []);
+  for (const s of subjects) {
+    if (s.head_user_id === user.id) teacherSubjectIds.add(s.id);
+  }
+  if (teacherSubjectIds.size === 0) return false;
+
+  if (entry.subject_id && teacherSubjectIds.has(entry.subject_id)) {
+    return true;
+  }
+
+  const label = String(
+    entry.subject_label || (entry.subject_id ? subjects.find((s) => s.id === entry.subject_id)?.name || '' : ''),
+  ).trim();
+  if (!label) return false;
+
+  for (const sid of teacherSubjectIds) {
+    const sub = subjects.find((s) => s.id === sid);
+    if (sub?.name && subjectTokensMatch(label, sub.name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function teacherHasConfiguredSubjects(user: StoredUser, subjects: StoredDatabase['subjects']): boolean {
+  if (Array.isArray(user.subject_ids) && user.subject_ids.length > 0) return true;
+  return subjects.some((s) => s.head_user_id === user.id);
+}
+
 function getMatchedTeacherIdsForScheduleEntry(
   entry: {
     entry_type?: 'lesson' | 'duty';
     class_id?: string | null;
     subject_id?: string | null;
+    subject_label?: string;
     teacher_id?: string | null;
+    teacher_auto_assigned?: boolean;
     school_id?: string | null;
   },
 ): string[] {
-  if (entry.teacher_id) return [entry.teacher_id];
-  if (entry.entry_type === 'duty' || !entry.class_id) return [];
+  // Explicit manual teacher assignment always wins
+  if (entry.teacher_id && !entry.teacher_auto_assigned) return [entry.teacher_id];
+  if (entry.entry_type === 'duty' || !entry.class_id) {
+    return entry.teacher_id ? [entry.teacher_id] : [];
+  }
   const db = getDb();
   const cls = db.classes.find((c) => c.id === entry.class_id);
-  if (!cls) return [];
+  if (!cls) return entry.teacher_id ? [entry.teacher_id] : [];
 
   const classSchoolId = entry.school_id || cls.school_id || null;
   const classTeacherIdSet = new Set<string>();
@@ -884,45 +963,61 @@ function getMatchedTeacherIdsForScheduleEntry(
   const classTeachingStaff = classTeachers.filter((u) => u.role === 'teacher');
   const pool = classTeachingStaff.length > 0 ? classTeachingStaff : classTeachers;
 
-  if (entry.subject_id) {
-    const sub = db.subjects.find((s) => s.id === entry.subject_id);
-    const matchesSubject = (u: StoredUser) =>
-      (Array.isArray(u.subject_ids) && u.subject_ids.includes(entry.subject_id!)) ||
-      sub?.head_user_id === u.id;
+  const hasSubjectInfo = Boolean(entry.subject_id || (entry.subject_label && entry.subject_label.trim()));
 
-    const classSubMatches = pool.filter(matchesSubject);
+  if (hasSubjectInfo) {
+    // 1. Strict match: class teacher(s) who actually teach THIS lesson's subject
+    const classSubMatches = pool.filter((u) => doesTeacherTeachScheduleSubject(u, entry, db.subjects));
     if (classSubMatches.length > 0) {
       return classSubMatches.map((u) => u.id);
     }
 
-    if (classSchoolId) {
+    // 2. Only when the class has no teachers assigned yet, check if the school has a unique teacher for this subject
+    if (classSchoolId && pool.length === 0) {
       const schoolSubMatches = db.users.filter(
         (u) =>
           u.role === 'teacher' &&
           isSameSchool(classSchoolId, u.school_id) &&
-          matchesSubject(u),
+          doesTeacherTeachScheduleSubject(u, entry, db.subjects),
       );
       if (schoolSubMatches.length === 1) {
         return [schoolSubMatches[0].id];
       }
     }
-    if (pool.length === 1) {
+
+    // 3. Only treat as homeroom lesson if the sole teacher assigned to the class has NO specific subjects configured at all
+    if (pool.length === 1 && !teacherHasConfiguredSubjects(pool[0], db.subjects)) {
       return [pool[0].id];
     }
+
+    // Never assign unrelated subjects to a specialist teacher (e.g. Science/English to a Math teacher)!
     return [];
   }
 
-  return pool.map((u) => u.id);
+  // No subject label or ID on the slot: only auto-match if there is a homeroom teacher without specialist subject restriction
+  if (pool.length === 1 && !teacherHasConfiguredSubjects(pool[0], db.subjects)) {
+    return [pool[0].id];
+  }
+  return [];
 }
 
 function syncAutoTeachersForClass(classId: string): number {
   const db = getDb();
   let updated = 0;
   for (const entry of db.schedule) {
-    if (entry.class_id !== classId || entry.teacher_id || entry.entry_type === 'duty') continue;
-    const matched = getMatchedTeacherIdsForScheduleEntry(entry);
+    if (entry.class_id !== classId || entry.entry_type === 'duty') continue;
+    // Never overwrite an explicitly assigned teacher; re-evaluate unassigned or previously auto-assigned slots
+    if (entry.teacher_id && !entry.teacher_auto_assigned) continue;
+    const matched = getMatchedTeacherIdsForScheduleEntry({ ...entry, teacher_id: null, teacher_auto_assigned: true });
     if (matched.length === 1) {
-      entry.teacher_id = matched[0];
+      if (entry.teacher_id !== matched[0] || !entry.teacher_auto_assigned) {
+        entry.teacher_id = matched[0];
+        entry.teacher_auto_assigned = true;
+        updated += 1;
+      }
+    } else if (entry.teacher_auto_assigned) {
+      entry.teacher_id = null;
+      entry.teacher_auto_assigned = false;
       updated += 1;
     }
   }
@@ -9202,7 +9297,7 @@ async function startServer(): Promise<void> {
         }
         if (actor.role === 'teacher' && accessibleTeachers && teacherClassIds) {
           if (!isSameSchool(actor.school_id, entry.school_id)) return false;
-          if (entry.teacher_id && accessibleTeachers.has(entry.teacher_id)) return true;
+          if (entry.teacher_id && !entry.teacher_auto_assigned && accessibleTeachers.has(entry.teacher_id)) return true;
           if (matchedTeacherIds.some((tid) => accessibleTeachers.has(tid))) return true;
           if (entry.class_id && teacherClassIds.has(entry.class_id)) return true;
           return false;
@@ -9210,9 +9305,10 @@ async function startServer(): Promise<void> {
         return isSameSchool(actor.school_id, entry.school_id);
       })
       .map(({ entry, matchedTeacherIds }) => {
+        const effectiveExplicitId = entry.teacher_auto_assigned ? null : entry.teacher_id;
         const autoSingleTeacherId =
-          !entry.teacher_id && matchedTeacherIds.length === 1 ? matchedTeacherIds[0] : null;
-        const resolvedTeacherId = entry.teacher_id || autoSingleTeacherId;
+          !effectiveExplicitId && matchedTeacherIds.length === 1 ? matchedTeacherIds[0] : null;
+        const resolvedTeacherId = effectiveExplicitId || autoSingleTeacherId;
         const resolvedTeacherName = resolvedTeacherId
           ? db.users.find((u) => u.id === resolvedTeacherId)?.full_name || 'TBA'
           : matchedTeacherIds.length > 1
@@ -9225,7 +9321,7 @@ async function startServer(): Promise<void> {
           ...entry,
           teacher_id: resolvedTeacherId,
           matched_teacher_ids: matchedTeacherIds,
-          auto_assigned_teacher: Boolean(!entry.teacher_id && matchedTeacherIds.length > 0),
+          auto_assigned_teacher: Boolean(!effectiveExplicitId && matchedTeacherIds.length > 0),
           entry_type: entry.entry_type || 'lesson',
           recurrence: entry.recurrence || 'fixed',
           one_time_date: entry.one_time_date ?? null,
@@ -9367,16 +9463,19 @@ async function startServer(): Promise<void> {
         teacherId = tUser.id;
       }
 
+      let teacherAutoAssigned = false;
       if (!teacherId) {
         const autoMatched = getMatchedTeacherIdsForScheduleEntry({
           entry_type: 'lesson',
           class_id: cls.id,
           subject_id: subjectId,
+          subject_label: subjectLabel,
           teacher_id: null,
           school_id: schoolId,
         });
         if (autoMatched.length === 1) {
           teacherId = autoMatched[0];
+          teacherAutoAssigned = true;
         }
       }
 
@@ -9393,6 +9492,7 @@ async function startServer(): Promise<void> {
         subject_id: subjectId,
         ...(subjectLabel ? { subject_label: subjectLabel } : {}),
         teacher_id: teacherId,
+        ...(teacherAutoAssigned ? { teacher_auto_assigned: true } : {}),
         day_of_week: dayOfWeek,
         start_time: startTime,
         end_time: endTime,
@@ -9522,6 +9622,7 @@ async function startServer(): Promise<void> {
 
     const resolvedSchoolId = resolveCreateSchoolId(actor, req.body?.school_id, cls?.school_id);
     let resolvedTeacherId: string | null = null;
+    let resolvedTeacherAutoAssigned = false;
     if (actor.role === 'teacher') {
       resolvedTeacherId =
         req.body?.teacher_id && accessibleTeachers!.has(String(req.body.teacher_id))
@@ -9534,10 +9635,14 @@ async function startServer(): Promise<void> {
         entry_type: 'lesson',
         class_id: classId,
         subject_id: requestedSubjectId,
+        subject_label: subjectLabel,
         teacher_id: null,
         school_id: resolvedSchoolId,
       });
-      resolvedTeacherId = autoMatched.length === 1 ? autoMatched[0] : null;
+      if (autoMatched.length === 1) {
+        resolvedTeacherId = autoMatched[0];
+        resolvedTeacherAutoAssigned = true;
+      }
     } else {
       resolvedTeacherId = actor.id;
     }
@@ -9553,6 +9658,7 @@ async function startServer(): Promise<void> {
       subject_id: entryType === 'duty' && !requestedSubjectId ? null : requestedSubjectId,
       ...(subjectLabel ? { subject_label: subjectLabel } : {}),
       teacher_id: resolvedTeacherId,
+      ...(resolvedTeacherAutoAssigned ? { teacher_auto_assigned: true } : {}),
       day_of_week: dayOfWeek,
       start_time: startTime,
       end_time: endTime,
