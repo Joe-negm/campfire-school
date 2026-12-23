@@ -256,6 +256,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   }, [activeOwnerSchool?.id, currentUser.school_id]);
   const [newClassId, setNewClassId] = useState('');
   const [newYearGroup, setNewYearGroup] = useState('');
+  const [newStudentGender, setNewStudentGender] = useState<'' | 'male' | 'female'>('');
   const [newStudentTeacherId, setNewStudentTeacherId] = useState('');
   const [newTeacherSubjectIds, setNewTeacherSubjectIds] = useState<string[]>([]);
   const [subjectAssignmentMode, setSubjectAssignmentMode] = useState<'single' | 'multiple'>('single');
@@ -283,6 +284,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       class_id: string;
       class_name: string;
       year_group: string;
+      gender: '' | 'male' | 'female';
       username: string;
       password: string;
     }>
@@ -1080,6 +1082,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
     const sampleRows = [
       {
         'Full Name': 'Amina Hassan',
+        Gender: 'Female',
         Class: sampleClass,
         'Year Group': sampleYg,
         Username: '',
@@ -1087,6 +1090,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       },
       {
         'Full Name': 'Omar Khalid',
+        Gender: 'Male',
         Class: sampleClass,
         'Year Group': sampleYg,
         Username: 'omar.k5',
@@ -1094,7 +1098,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       },
     ];
     const ws = XLSX.utils.json_to_sheet(sampleRows);
-    ws['!cols'] = [{ wch: 24 }, { wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 16 }];
+    ws['!cols'] = [{ wch: 24 }, { wch: 12 }, { wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 16 }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Students');
     XLSX.writeFile(wb, 'students-import-template.xlsx');
@@ -1115,6 +1119,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             password?: string;
             class_name?: string;
             year_group?: string;
+            gender?: 'male' | 'female';
           }>;
         }>('/api/users/parse-roster-file', { method: 'POST', body: form });
         const parsed = (parsedRes.rows || []).map((row, idx) => {
@@ -1127,6 +1132,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
             class_id: matchedClass?.id || '',
             class_name: matchedClass ? '' : row.class_name || '',
             year_group: row.year_group || '',
+            gender: row.gender === 'male' || row.gender === 'female' ? row.gender : ('' as '' | 'male' | 'female'),
             username: (row.username || '').toLowerCase().replace(/[^a-z0-9_.@-]/g, ''),
             password: row.password || '',
           };
@@ -1248,12 +1254,22 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           'كلمةالسر',
           'الرقمالسري',
         ]);
+        const rawGender = pickField(rec, ['gender', 'sex', 'boygirl', 'الجنس', 'النوع'])
+          .trim()
+          .toLowerCase();
+        const gender: '' | 'male' | 'female' =
+          ['m', 'male', 'boy', 'b', 'he', 'ذكر', 'ولد', 'بنين', 'طالب'].includes(rawGender)
+            ? 'male'
+            : ['f', 'female', 'girl', 'g', 'she', 'أنثى', 'انثى', 'بنت', 'بنات', 'طالبة'].includes(rawGender)
+              ? 'female'
+              : '';
         parsed.push({
           localId: `xl-${i}-${Math.random().toString(36).slice(2, 7)}`,
           full_name: fullName,
           class_id: matchedClass?.id || '',
           class_name: matchedClass ? '' : classLabel,
           year_group: yg,
+          gender,
           username,
           password,
         });
@@ -1308,6 +1324,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               class_name:
                 !r.class_id && !excelDefaultClassId && r.class_name ? r.class_name.trim() : null,
               year_group: r.year_group.trim() || null,
+              gender: r.gender || null,
               username: excelAutoGenerateCredentials ? trimmedUser || null : hasFullLogin ? trimmedUser : null,
               password: excelAutoGenerateCredentials ? r.password || null : hasFullLogin ? r.password : null,
             };
@@ -1773,6 +1790,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
           school_id: newSchoolId || currentUser.school_id || null,
           class_id: targetRole === 'student' ? newClassId || null : null,
           year_group: targetRole === 'student' ? newYearGroup || null : undefined,
+          gender: targetRole === 'student' ? newStudentGender || null : undefined,
           teacher_id: targetRole === 'student' && newStudentTeacherId ? newStudentTeacherId : undefined,
           staff_title: isStaffRole ? newStaffTitle : undefined,
           department_id: isStaffRole ? newDepartmentId || null : null,
@@ -1791,6 +1809,7 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
       setNewEmail('');
       setNewPassword('');
       setNewYearGroup('');
+      setNewStudentGender('');
       setNewStudentTeacherId('');
       setNewDepartmentId('');
       setNewTeacherSubjectIds([]);
@@ -9362,7 +9381,25 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                           <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <select
+                          value={row.gender}
+                          onChange={(e) =>
+                            setExcelRows((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? { ...item, gender: e.target.value as '' | 'male' | 'female' }
+                                  : item,
+                              ),
+                            )
+                          }
+                          aria-label={lang === 'ar' ? 'جنس الطالب' : 'Student Gender'}
+                          className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-[11px]"
+                        >
+                          <option value="">{lang === 'ar' ? 'الجنس (تلقائي)' : 'Gender (auto)'}</option>
+                          <option value="male">{lang === 'ar' ? 'ذكر / ولد' : 'Boy / Male'}</option>
+                          <option value="female">{lang === 'ar' ? 'أنثى / بنت' : 'Girl / Female'}</option>
+                        </select>
                         <select
                           value={row.class_id}
                           onChange={(e) =>
@@ -9585,6 +9622,19 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     </button>
                   )}
                 </div>
+                <select
+                  value={newStudentGender}
+                  onChange={(e) => setNewStudentGender(e.target.value as '' | 'male' | 'female')}
+                  required
+                  aria-label={lang === 'ar' ? 'جنس الطالب' : 'Student Gender'}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">
+                    {lang === 'ar' ? 'اختر الجنس (مطلوب للتقارير الذكية)' : 'Select Gender (required for AI reports)'}
+                  </option>
+                  <option value="male">{lang === 'ar' ? 'ولد / ذكر' : 'Boy / Male'}</option>
+                  <option value="female">{lang === 'ar' ? 'بنت / أنثى' : 'Girl / Female'}</option>
+                </select>
                 <select
                   value={newClassId}
                   onChange={(e) => setNewClassId(e.target.value)}
@@ -9955,6 +10005,40 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                                   </span>
                                 ) : null}
                               </span>
+                            )}
+                            {readOnly ? (
+                              s.gender ? (
+                                <span className="mt-0.5 block text-[10px] font-medium text-slate-500">
+                                  {s.gender === 'male'
+                                    ? lang === 'ar'
+                                      ? 'ولد / ذكر'
+                                      : 'Boy / Male'
+                                    : lang === 'ar'
+                                      ? 'بنت / أنثى'
+                                      : 'Girl / Female'}
+                                </span>
+                              ) : null
+                            ) : (
+                              <select
+                                value={s.gender || ''}
+                                onChange={async (e) => {
+                                  await apiRequest(`/api/users/${s.id}/class`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ gender: e.target.value || null }),
+                                  });
+                                  onNotify(
+                                    lang === 'ar' ? 'تم تحديث جنس الطالب.' : 'Updated student gender.',
+                                    'success',
+                                  );
+                                  await onRefresh();
+                                }}
+                                aria-label={lang === 'ar' ? 'جنس الطالب' : 'Student Gender'}
+                                className="mt-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+                              >
+                                <option value="">{lang === 'ar' ? 'الجنس: تلقائي' : 'Gender: Auto'}</option>
+                                <option value="male">{lang === 'ar' ? 'ولد / ذكر' : 'Boy / Male'}</option>
+                                <option value="female">{lang === 'ar' ? 'بنت / أنثى' : 'Girl / Female'}</option>
+                              </select>
                             )}
                           </div>
                         </div>

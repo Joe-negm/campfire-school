@@ -1,10 +1,10 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 
 const NVIDIA_CHAT_COMPLETIONS_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
 const DEFAULT_NVIDIA_MODELS = [
   'meta/llama-3.3-70b-instruct',
-  'qwen/qwen2.5-72b-instruct',
   'meta/llama-3.1-8b-instruct',
+  'qwen/qwen2.5-72b-instruct',
 ];
 
 const keyCooldownUntil = new Map<string, number>();
@@ -18,6 +18,14 @@ function markCooldown(tag: string, durationMs: number): void {
   keyCooldownUntil.set(tag, Date.now() + durationMs);
 }
 
+function sanitizeApiKey(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .replace(/^Bearer\s+/i, '')
+    .trim();
+}
+
 function getGeminiKeys(): string[] {
   const raw = [
     process.env.GEMINI_API_KEY || '',
@@ -28,7 +36,7 @@ function getGeminiKeys(): string[] {
     new Set(
       raw
         .split(/[\n,;]+/)
-        .map((k) => k.trim())
+        .map(sanitizeApiKey)
         .filter((k) => k.length > 0 && k !== 'MY_GEMINI_API_KEY'),
     ),
   );
@@ -44,7 +52,7 @@ function getNvidiaKeys(): string[] {
     new Set(
       raw
         .split(/[\n,;]+/)
-        .map((k) => k.trim())
+        .map(sanitizeApiKey)
         .filter((k) => k.length > 0 && k !== 'MY_NVIDIA_API_KEY'),
     ),
   );
@@ -167,8 +175,34 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function toJsonSchema(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  if (Array.isArray(raw)) {
+    return raw.map((item) => toJsonSchema(item)) as unknown as Record<string, unknown>;
+  }
+  const obj = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === 'type' && typeof v === 'string') {
+      out[k] = v.toLowerCase();
+    } else if (k === 'properties' && v && typeof v === 'object') {
+      const props: Record<string, unknown> = {};
+      for (const [pk, pv] of Object.entries(v as Record<string, unknown>)) {
+        props[pk] = toJsonSchema(pv);
+      }
+      out[k] = props;
+    } else if (k === 'items') {
+      out[k] = toJsonSchema(v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 function safeParseAiJson<T>(rawText: string): T {
   let cleaned = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .trim()
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
@@ -192,6 +226,7 @@ async function generateJsonWithNvidia(
   jsonSchemaInstruction: string,
   lang: 'ar' | 'en' = 'en',
   maxTokens = 900,
+  deadlineMs = Date.now() + 18000,
 ): Promise<string> {
   const nvidiaKeys = getNvidiaKeys();
   if (nvidiaKeys.length === 0) {
@@ -206,9 +241,13 @@ async function generateJsonWithNvidia(
     if (isCoolingDown(keyTag)) continue;
 
     for (const model of models) {
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs < 1500) break;
+
       const modelTag = `${keyTag}:${model}`;
       if (isCoolingDown(modelTag)) continue;
 
+      const attemptTimeoutMs = Math.max(2500, Math.min(8500, remainingMs));
       try {
         const res = await fetch(NVIDIA_CHAT_COMPLETIONS_URL, {
           method: 'POST',
@@ -218,7 +257,7 @@ async function generateJsonWithNvidia(
           },
           body: JSON.stringify({
             model,
-            temperature: 0.2,
+            temperature: 0.25,
             top_p: 0.9,
             max_tokens: maxTokens,
             messages: [
@@ -232,7 +271,7 @@ async function generateJsonWithNvidia(
               },
             ],
           }),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(attemptTimeoutMs),
         });
 
         if (!res.ok) {
@@ -241,6 +280,8 @@ async function generateJsonWithNvidia(
           err.status = res.status;
           if (res.status === 429) {
             markCooldown(modelTag, 45_000);
+          } else if (res.status === 404) {
+            markCooldown(modelTag, 300_000);
           } else if (res.status === 401 || res.status === 403) {
             markCooldown(keyTag, 300_000);
           }
@@ -259,13 +300,15 @@ async function generateJsonWithNvidia(
         return content;
       } catch (err) {
         lastErr = err;
+        const status = Number((err as any)?.status || 0);
+        if (status === 401 || status === 403) {
+          markCooldown(keyTag, 300_000);
+          break;
+        }
         if (isQuotaOrRateLimitError(err)) {
           markCooldown(modelTag, 45_000);
         }
-        if (!isTransientHighDemandError(err) && !String((err as Error)?.message || '').includes('JSON')) {
-          // Try next model/key even on model-specific errors before giving up
-          continue;
-        }
+        continue;
       }
     }
   }
@@ -291,63 +334,97 @@ async function generateJsonMultiProvider(opts: {
     throw new Error('AI API key is not configured in Settings > Secrets.');
   }
 
+  // Keep total wall-clock execution safely below reverse-proxy 30s limits
+  const totalBudgetMs = opts.timeoutMs ? Math.max(12000, Math.min(26000, opts.timeoutMs)) : 24000;
+  const overallDeadline = Date.now() + totalBudgetMs;
+  const hasBackup = nvidiaKeys.length > 0;
+  const geminiDeadline = hasBackup ? Date.now() + Math.round(totalBudgetMs * 0.58) : overallDeadline;
+
+  const jsonSchema = toJsonSchema(opts.geminiConfig?.responseSchema);
   let lastErr: unknown = null;
 
-  // 1. Primary tier: Gemini API key(s)
+  // 1. Primary tier: Gemini API key(s) via Interactions API
   if (geminiKeys.length > 0) {
     const modelOrder = opts.preferFastFlashFirst
       ? [
-          { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 11000, delayMs: 0 },
-          { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 13000, delayMs: 300 },
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 8000, delayMs: 0 },
+          { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 9500, delayMs: 150 },
         ]
       : [
-          { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 13000, delayMs: 0 },
-          { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 13000, delayMs: 350 },
+          { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 10000, delayMs: 0 },
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 8500, delayMs: 150 },
         ];
 
     for (let keyIdx = 0; keyIdx < geminiKeys.length; keyIdx++) {
-      const geminiTag = `gemini:${keyIdx}`;
-      if (isCoolingDown(geminiTag)) continue;
+      const geminiKeyTag = `gemini:${keyIdx}`;
+      if (isCoolingDown(geminiKeyTag)) continue;
+      if (geminiDeadline - Date.now() < 1500) break;
 
       const ai = createGeminiClient(geminiKeys[keyIdx]);
       for (const attempt of modelOrder) {
+        const remainingForGemini = geminiDeadline - Date.now();
+        if (remainingForGemini < 1500) break;
+
+        const modelTag = `${geminiKeyTag}:${attempt.model}`;
+        if (isCoolingDown(modelTag)) continue;
+
         if (attempt.delayMs > 0) {
           await sleepMs(attempt.delayMs);
         }
         try {
-          const attemptConfig = attempt.useLowThinking
-            ? { ...opts.geminiConfig, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : opts.geminiConfig;
-          const response = await Promise.race([
-            ai.models.generateContent({
+          const perAttemptTimeout = Math.max(2500, Math.min(attempt.timeoutMs, remainingForGemini));
+          const interaction = await Promise.race([
+            ai.interactions.create({
               model: attempt.model,
-              contents: opts.prompt,
-              config: attemptConfig,
+              input: opts.prompt,
+              system_instruction: opts.systemInstruction,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                ...(jsonSchema ? { schema: jsonSchema } : {}),
+              },
+              generation_config: {
+                thinking_level: attempt.thinkingLevel,
+              },
+              store: false,
             }),
             new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error('AI request timed out')), opts.timeoutMs || attempt.timeoutMs),
+              setTimeout(() => reject(new Error('AI request timed out')), perAttemptTimeout),
             ),
           ]);
-          const text = (response.text ?? '{}').trim();
+          const text = String(interaction.output_text ?? '').trim();
+          if (!text) {
+            throw new Error(`Gemini ${attempt.model} returned an empty response.`);
+          }
           safeParseAiJson<Record<string, unknown>>(text);
           return text;
         } catch (err) {
           lastErr = err;
-          if (isQuotaOrRateLimitError(err)) {
-            markCooldown(geminiTag, 45_000);
-            break; // Immediately switch to next key or NVIDIA backup
-          }
-          if (!isTransientHighDemandError(err) && !String((err as Error)?.message || '').includes('JSON')) {
-            // Try NVIDIA backup on unexpected error if NVIDIA is configured
+          const status = Number((err as any)?.status || (err as any)?.code || 0);
+          if (status === 401 || status === 403) {
+            markCooldown(geminiKeyTag, 300_000);
             break;
           }
+          if (isQuotaOrRateLimitError(err)) {
+            markCooldown(geminiKeyTag, 45_000);
+            break; // Immediately switch to next key or NVIDIA backup
+          }
+          if (status === 404) {
+            markCooldown(modelTag, 300_000);
+            continue;
+          }
+          if (isTransientHighDemandError(err) || String((err as Error)?.message || '').includes('JSON')) {
+            markCooldown(modelTag, 20_000);
+            continue;
+          }
+          break;
         }
       }
     }
   }
 
   // 2. Backup tier: NVIDIA NIM Free API Tier
-  if (nvidiaKeys.length > 0) {
+  if (nvidiaKeys.length > 0 && overallDeadline - Date.now() >= 1500) {
     try {
       return await generateJsonWithNvidia(
         opts.prompt,
@@ -355,6 +432,7 @@ async function generateJsonMultiProvider(opts: {
         opts.nvidiaSchemaDescription,
         lang,
         opts.maxTokens || 900,
+        overallDeadline,
       );
     } catch (nvidiaErr) {
       lastErr = nvidiaErr;
@@ -601,6 +679,7 @@ export async function gradeStudentWork(req: GradeWorkRequest): Promise<GradeWork
 
 export interface ReportCommentRequest {
   studentName: string;
+  studentGender?: 'male' | 'female' | null;
   schoolName?: string;
   accuracyPct: number | null;
   quizAvgPct: number | null;
@@ -632,6 +711,19 @@ export async function generateReportComment(req: ReportCommentRequest): Promise<
     );
   }
 
+  const genderGuidance =
+    req.studentGender === 'male'
+      ? lang === 'ar'
+        ? 'Student Gender (Recorded): Male (ذكر). Use strictly masculine Arabic grammar and pronouns (الطالب، هو، له، المتفوق، أبدع، يحتاج إلى).'
+        : 'Student Gender (Recorded): Male. Always use he/him/his pronouns.'
+      : req.studentGender === 'female'
+        ? lang === 'ar'
+          ? 'Student Gender (Recorded): Female (أنثى). Use strictly feminine Arabic grammar and pronouns (الطالبة، هي، لها، المتفوقة، أبدعت، تحتاج إلى).'
+          : 'Student Gender (Recorded): Female. Always use she/her/hers pronouns.'
+        : lang === 'ar'
+          ? `Student Gender (Not recorded): Infer the student's gender carefully from their first name "${req.studentName.trim().split(/\s+/)[0] || req.studentName}". If it is clearly male (e.g., Omar, Youssef, Adam, Ali, Karim, Mohamed), use strictly masculine Arabic grammar (هو/الطالب). If clearly female (e.g., Salma, Amina, Laila, Mariam, Nourhan, Hana, Farida, Sara), use strictly feminine Arabic grammar (هي/الطالبة). If genuinely unisex/ambiguous, repeat the student's first name naturally and NEVER write awkward slashes like "الطالب/الطالبة".`
+          : `Student Gender (Not recorded): Infer the student's gender carefully from their first name "${req.studentName.trim().split(/\s+/)[0] || req.studentName}" (for example Omar/Adam/Youssef -> he/him/his; Salma/Amina/Sara/Mariam -> she/her/hers). If the name is genuinely unisex or ambiguous, use the student's first name cleanly and NEVER write "he/she" or "his/her".`;
+
   const criteriaText =
     req.evaluationBreakdown && req.evaluationBreakdown.length > 0
       ? req.evaluationBreakdown.map((c) => `${c.criterion}: ${Math.round(c.avgPct)}%`).join('; ')
@@ -646,6 +738,7 @@ export async function generateReportComment(req: ReportCommentRequest): Promise<
 
   const prompt = [
     `Student: ${req.studentName}`,
+    genderGuidance,
     req.schoolName ? `School: ${req.schoolName}` : '',
     `Questions Solved: ${req.questionsSolved}`,
     `Online Practice Accuracy: ${req.accuracyPct !== null ? `${Math.round(req.accuracyPct)}%` : 'No attempts yet'}`,
@@ -669,8 +762,8 @@ export async function generateReportComment(req: ReportCommentRequest): Promise<
 
   const systemInstruction =
     lang === 'ar'
-      ? 'أنت تكتب تعليق تقرير مدرسي مشجع وبنّاء باللغة العربية الفصحى لأولياء الأمور والطلاب بناءً على الدرجات والحضور والسلوك وملاحظات المعلمين. اكتب الملخص في 3 إلى 4 جمل مع نصيحة عملية لولي الأمر في المنزل، مع الإبقاء على مفاتيح JSON بالإنجليزية.'
-      : 'You write cheerful, insightful, constructive school report card comments for parents and students. Consider academic metrics, attendance, behavior/participation/custom teacher criteria marks, and dated teacher notes. Keep the summary to 3-4 sentences and include a brief home-support tip.';
+      ? 'أنت تكتب تعليق تقرير مدرسي مشجع وبنّاء باللغة العربية الفصحى لأولياء الأمور والطلاب بناءً على الدرجات والحضور والسلوك وملاحظات المعلمين. انتبه بدقة لجنس الطالب/الطالبة (استخدم المذكر أو المؤنث الصحيح دائماً بدون صيغ مثل الطالب/الطالبة). اكتب الملخص في 3 إلى 4 جمل مع نصيحة عملية لولي الأمر في المنزل، مع الإبقاء على مفاتيح JSON بالإنجليزية.'
+      : 'You write cheerful, insightful, constructive school report card comments for parents and students. Consider academic metrics, attendance, behavior/participation/custom teacher criteria marks, and dated teacher notes. Always match the student’s pronouns accurately (using recorded gender when given, or thoughtfully inferring from the first name; never use awkward "he/she"). Keep the summary to 3-4 sentences and include a brief home-support tip.';
 
   const rawText = await generateJsonMultiProvider({
     prompt,
@@ -704,11 +797,19 @@ export async function generateReportComment(req: ReportCommentRequest): Promise<
   });
 
   const parsed = safeParseAiJson<{ summary?: string; parentTip?: string }>(rawText);
+  const firstName = req.studentName.trim().split(/\s+/)[0] || req.studentName;
+  const arFallback =
+    req.studentGender === 'female'
+      ? `تحقق الطالبة ${req.studentName} تقدماً ثابتاً في الواجبات والأنشطة الصفية.`
+      : req.studentGender === 'male'
+        ? `يحقق الطالب ${req.studentName} تقدماً ثابتاً في الواجبات والأنشطة الصفية.`
+        : `يظهر ${firstName} تقدماً ثابتاً في الواجبات والأنشطة الصفية.`;
+
   return {
     summary: String(
       parsed.summary ||
         (lang === 'ar'
-          ? `يحقق الطالب/الطالبة ${req.studentName} تقدماً ثابتاً في الواجبات والأنشطة الصفية.`
+          ? arFallback
           : `${req.studentName} is making steady progress across classwork and activities.`),
     ),
     parentTip: String(
@@ -914,50 +1015,64 @@ export async function extractScheduleSlotsWithAi(
   if (req.pdfBase64) {
     const geminiKeys = getGeminiKeys();
     const modelOrder = [
-      { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 32000 },
-      { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 28000 },
+      { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 22000 },
+      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 18000 },
     ];
+    const pdfJsonSchema = toJsonSchema(geminiSchema);
     for (let keyIdx = 0; keyIdx < geminiKeys.length; keyIdx++) {
       const geminiTag = `gemini:${keyIdx}`;
       if (isCoolingDown(geminiTag)) continue;
       const ai = createGeminiClient(geminiKeys[keyIdx]);
       for (const attempt of modelOrder) {
+        const modelTag = `${geminiTag}:${attempt.model}`;
+        if (isCoolingDown(modelTag)) continue;
         try {
-          const config: Record<string, unknown> = {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema: geminiSchema,
-            ...(attempt.useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-          };
-          const response = await Promise.race([
-            ai.models.generateContent({
+          const interaction = await Promise.race([
+            ai.interactions.create({
               model: attempt.model,
-              contents: {
-                parts: [
-                  {
-                    inlineData: {
-                      mimeType: 'application/pdf',
-                      data: req.pdfBase64,
-                    },
-                  },
-                  { text: prompt },
-                ],
+              system_instruction: systemInstruction,
+              input: [
+                {
+                  type: 'document',
+                  mime_type: 'application/pdf',
+                  data: req.pdfBase64,
+                },
+                {
+                  type: 'text',
+                  text: prompt,
+                },
+              ],
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                ...(pdfJsonSchema ? { schema: pdfJsonSchema } : {}),
               },
-              config,
+              generation_config: {
+                thinking_level: attempt.thinkingLevel,
+              },
+              store: false,
             }),
             new Promise<never>((_, reject) =>
               setTimeout(() => reject(new Error('AI PDF schedule extraction timed out')), attempt.timeoutMs),
             ),
           ]);
-          const parsed = safeParseAiJson<{ slots?: AiExtractedScheduleSlot[] }>(response.text ?? '{}');
+          const parsed = safeParseAiJson<{ slots?: AiExtractedScheduleSlot[] }>(interaction.output_text ?? '{}');
           if (Array.isArray(parsed.slots)) {
             return parsed.slots;
           }
         } catch (err) {
           lastErr = err;
+          const status = Number((err as any)?.status || (err as any)?.code || 0);
+          if (status === 401 || status === 403) {
+            markCooldown(geminiTag, 300_000);
+            break;
+          }
           if (isQuotaOrRateLimitError(err)) {
             markCooldown(geminiTag, 45_000);
             break;
+          }
+          if (status === 404) {
+            markCooldown(modelTag, 300_000);
           }
         }
       }

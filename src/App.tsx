@@ -430,6 +430,7 @@ export default function App() {
   const [newChildFullName, setNewChildFullName] = useState('');
   const [newChildUsername, setNewChildUsername] = useState('');
   const [newChildPassword, setNewChildPassword] = useState('');
+  const [newChildGender, setNewChildGender] = useState<'' | 'male' | 'female'>('');
   const [creatingChild, setCreatingChild] = useState(false);
   const [promoModalOpen, setPromoModalOpen] = useState(false);
   const [promoCodeInput, setPromoCodeInput] = useState('');
@@ -1204,12 +1205,14 @@ export default function App() {
           full_name: newChildFullName.trim(),
           username: newChildUsername.trim().toLowerCase(),
           password: newChildPassword,
+          gender: newChildGender || null,
         }),
       });
       setCurrentUser(res.user);
       setNewChildFullName('');
       setNewChildUsername('');
       setNewChildPassword('');
+      setNewChildGender('');
       setShowCreateChildForm(false);
       await loadWorkspaceData(res.user);
       notify(
@@ -1832,6 +1835,20 @@ export default function App() {
                               required
                               className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
                             />
+                          </div>
+                          <div className="min-w-0">
+                            <label className="block text-xs font-bold text-slate-700 mb-1 break-words">
+                              {lang === 'ar' ? 'جنس الطالب' : 'Child Gender'}
+                            </label>
+                            <select
+                              value={newChildGender}
+                              onChange={(e) => setNewChildGender(e.target.value as '' | 'male' | 'female')}
+                              className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                            >
+                              <option value="">{lang === 'ar' ? 'تحديد تلقائي' : 'Auto-detect'}</option>
+                              <option value="male">{lang === 'ar' ? 'ولد / ذكر' : 'Boy / Male'}</option>
+                              <option value="female">{lang === 'ar' ? 'بنت / أنثى' : 'Girl / Female'}</option>
+                            </select>
                           </div>
                           <button
                             type="submit"

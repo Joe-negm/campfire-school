@@ -181,6 +181,7 @@ export async function apiRequest<T = any>(
     const data = await res.json().catch(() => ({}));
     if (
       !res.ok &&
+      !isAiPath &&
       !data?.error &&
       (res.status === 502 || res.status === 503 || res.status === 504) &&
       !skipRateLimitRetry &&

@@ -52,6 +52,7 @@ import {
 } from './server/fantasyChampion.ts';
 import {
   generateSchoolDomainUsername,
+  normalizeStudentGender,
   parsePdfRoster,
   parseSpreadsheetRoster,
   sanitizeLoginHandle,
@@ -1275,6 +1276,7 @@ function computeStudentReport(student: StoredUser, allowedSubjectIds?: Set<strin
       id: student.id,
       full_name: student.full_name,
       username: student.username,
+      gender: student.gender ?? null,
       class_name: cls?.name,
       school_name: student.school_name,
       score: student.score,
@@ -4146,6 +4148,7 @@ async function startServer(): Promise<void> {
       teacher_id: null,
       class_id: null,
       year_group: req.body?.year_group ? String(req.body.year_group).trim() || null : null,
+      gender: normalizeStudentGender(req.body?.gender),
       child_ids: [],
       score: 0,
       questions_solved: 0,
@@ -6010,6 +6013,7 @@ async function startServer(): Promise<void> {
       teacher_id: role === 'student' ? assignedTeacherId : null,
       class_id: classId,
       year_group: role === 'student' ? resolvedYg : null,
+      gender: role === 'student' ? normalizeStudentGender(req.body?.gender) : null,
       department_id: departmentId,
       staff_title: staffTitle,
       subject_ids: subjectIds,
@@ -6553,6 +6557,7 @@ async function startServer(): Promise<void> {
         teacher_id: assignedTeacherId,
         class_id: assignedCls?.id ?? null,
         year_group: resolvedYg,
+        gender: normalizeStudentGender(row.gender ?? req.body?.default_gender),
         child_ids: [],
         score: 0,
         questions_solved: 0,
@@ -6863,6 +6868,9 @@ async function startServer(): Promise<void> {
     }
     if (req.body?.year_group !== undefined) {
       target.year_group = req.body.year_group ? String(req.body.year_group).trim() : null;
+    }
+    if (req.body?.gender !== undefined) {
+      target.gender = req.body.gender ? normalizeStudentGender(req.body.gender) : null;
     }
     if (req.body?.teacher_id !== undefined) {
       const nextTeacherId = req.body.teacher_id ? String(req.body.teacher_id) : null;
@@ -11395,6 +11403,7 @@ async function startServer(): Promise<void> {
             : undefined;
       const comment = await generateReportComment({
         studentName: student.full_name,
+        studentGender: student.gender ?? null,
         schoolName: student.school_name,
         accuracyPct,
         quizAvgPct,

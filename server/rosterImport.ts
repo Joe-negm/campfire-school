@@ -6,12 +6,46 @@ export interface ParsedRosterEntry {
   full_name: string;
   class_name?: string;
   year_group?: string;
+  gender?: 'male' | 'female';
   username?: string;
   email?: string;
   password?: string;
   staff_title?: string;
   subjects?: string[];
   department?: string;
+}
+
+export function normalizeStudentGender(raw: unknown): 'male' | 'female' | null {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (!s) return null;
+  if (
+    s === 'm' ||
+    s === 'male' ||
+    s === 'boy' ||
+    s === 'b' ||
+    s === 'he' ||
+    s === 'ذكر' ||
+    s === 'ولد' ||
+    s === 'بنين' ||
+    s === 'طالب'
+  ) {
+    return 'male';
+  }
+  if (
+    s === 'f' ||
+    s === 'female' ||
+    s === 'girl' ||
+    s === 'g' ||
+    s === 'she' ||
+    s === 'أنثى' ||
+    s === 'انثى' ||
+    s === 'بنت' ||
+    s === 'بنات' ||
+    s === 'طالبة'
+  ) {
+    return 'female';
+  }
+  return null;
 }
 
 const ARABIC_TO_LATIN_MAP: Record<string, string> = {
@@ -183,6 +217,7 @@ function parseTableMatrix(rows: string[][], targetRole: 'student' | 'teacher'): 
   const lastIdx = findColIdx([/last\s*name/, /surname/, /family/, /اللقب/, /العائلة/]);
   const classIdx = findColIdx([/class/, /section/, /room/, /الفصل/, /الصف/]);
   const yearIdx = findColIdx([/year/, /grade/, /stage/, /level/, /المرحلة/]);
+  const genderIdx = findColIdx([/gender/, /sex/, /boy.*girl/, /الجنس/, /النوع/]);
   const emailIdx = findColIdx([/email/, /mail/, /البريد/]);
   const userIdx = findColIdx([/username/, /user\s*id/, /login/, /اسم\s*المستخدم/]);
   const passIdx = findColIdx([/password/, /passcode/, /pin/, /كلمة\s*المرور/]);
@@ -231,6 +266,10 @@ function parseTableMatrix(rows: string[][], targetRole: 'student' | 'teacher'): 
 
     if (classIdx >= 0 && row[classIdx]) entry.class_name = row[classIdx];
     if (yearIdx >= 0 && row[yearIdx]) entry.year_group = row[yearIdx];
+    if (genderIdx >= 0 && row[genderIdx]) {
+      const normalizedGender = normalizeStudentGender(row[genderIdx]);
+      if (normalizedGender) entry.gender = normalizedGender;
+    }
     if (email) entry.email = email.trim().toLowerCase();
     if (username) entry.username = username.trim().toLowerCase();
     if (passIdx >= 0 && row[passIdx]) entry.password = row[passIdx].trim();

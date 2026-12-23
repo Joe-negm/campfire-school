@@ -14,6 +14,7 @@ export interface UserProfile {
   teacher_id?: string | null;
   class_id?: string | null;
   year_group?: string | null;
+  gender?: 'male' | 'female' | null;
   department_id?: string | null;
   staff_title?: string;
   subject_ids?: string[];
@@ -914,6 +915,7 @@ export interface StudentFullReport {
     id: string;
     full_name: string;
     username?: string;
+    gender?: 'male' | 'female' | null;
     class_name?: string;
     school_name?: string;
     score: number;
