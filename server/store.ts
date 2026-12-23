@@ -766,7 +766,7 @@ export interface StoredDatabase {
     }>;
     transactions: Array<{
       id: string;
-      type: 'buy' | 'sell' | 'captain' | 'vice_captain' | 'claim' | 'bonus' | 'rename';
+      type: 'buy' | 'sell' | 'captain' | 'vice_captain' | 'claim' | 'bonus' | 'rename' | 'penalty';
       student_id?: string | null;
       student_name?: string | null;
       coins_delta: number;
@@ -777,6 +777,26 @@ export interface StoredDatabase {
     last_claimed_at?: string | null;
     created_at: string;
     updated_at: string;
+  }>;
+  point_deductions?: Array<{
+    id: string;
+    school_id?: string | null;
+    scope: 'student' | 'class';
+    class_id?: string | null;
+    class_name?: string | null;
+    student_id: string;
+    student_name: string;
+    points_deducted: number;
+    previous_score: number;
+    new_score: number;
+    fantasy_pts_deducted: number;
+    affected_teams_count: number;
+    affected_team_names?: string[];
+    reason?: string | null;
+    deducted_by: string;
+    deducted_by_name: string;
+    deducted_by_role: string;
+    created_at: string;
   }>;
   billing_settings: BillingSettings;
   promo_codes: PromoCodeRecord[];
@@ -1392,6 +1412,7 @@ function createInitialSeed(): StoredDatabase {
     arcade_runs: [],
     arcade_challenges: [],
     fantasy_managers: [],
+    point_deductions: [],
     quiz_integrity_logs: [],
     weekly_plans: [],
     billing_settings: { ...DEFAULT_BILLING_SETTINGS },
@@ -1602,6 +1623,10 @@ function ensureSchemaMigrations(db: StoredDatabase): boolean {
   }
   if (!Array.isArray(db.fantasy_managers)) {
     db.fantasy_managers = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.point_deductions)) {
+    db.point_deductions = [];
     dirty = true;
   }
   if (!Array.isArray(db.quiz_integrity_logs)) {

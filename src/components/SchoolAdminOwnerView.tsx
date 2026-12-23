@@ -19,6 +19,7 @@ import {
   KeyRound,
   Lock,
   MessageCircle,
+  MinusCircle,
   Palette,
   Pencil,
   Plus,
@@ -306,6 +307,13 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [sessionStudentPasswords, setSessionStudentPasswords] = useState<Record<string, string>>({});
   const [generatingCardsPdf, setGeneratingCardsPdf] = useState(false);
   const [cardsPdfModalOpen, setCardsPdfModalOpen] = useState(false);
+  const [deductModalOpen, setDeductModalOpen] = useState(false);
+  const [deductScope, setDeductScope] = useState<'student' | 'class'>('student');
+  const [deductStudentId, setDeductStudentId] = useState('');
+  const [deductClassId, setDeductClassId] = useState('');
+  const [deductPoints, setDeductPoints] = useState('10');
+  const [deductReason, setDeductReason] = useState('');
+  const [deductingPoints, setDeductingPoints] = useState(false);
   const [portalQrSchool, setPortalQrSchool] = useState<School | null>(null);
   const resolvedScopedSchool =
     activeOwnerSchool || schools.find((s) => s.id === currentUser.school_id) || null;
@@ -9766,6 +9774,27 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {!readOnly && (students.length > 0 || classes.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const activeCls =
+                        classroomFilterClassId !== 'all' && classroomFilterClassId !== '__unassigned__'
+                          ? classroomFilterClassId
+                          : '';
+                      setDeductScope(activeCls ? 'class' : 'student');
+                      setDeductClassId(activeCls || classes[0]?.id || '');
+                      setDeductStudentId(rankedStudents[0]?.id || students[0]?.id || '');
+                      setDeductPoints('10');
+                      setDeductReason('');
+                      setDeductModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+                  >
+                    <MinusCircle className="h-3.5 w-3.5" />
+                    {lang === 'ar' ? 'خصم نقاط' : 'Deduct Points'}
+                  </button>
+                )}
                 {rankedStudents.length > 0 && (
                   <button
                     type="button"
@@ -10076,6 +10105,24 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             >
                               <KeyRound className="h-3 w-3" />
                               {lang === 'ar' ? 'تعديل الدخول' : 'Edit Login'}
+                            </button>
+                          )}
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeductScope('student');
+                                setDeductStudentId(s.id);
+                                setDeductClassId(s.class_id || classes[0]?.id || '');
+                                setDeductPoints('10');
+                                setDeductReason('');
+                                setDeductModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+                              title={lang === 'ar' ? 'خصم نقاط من هذا الطالب' : 'Deduct points from this student'}
+                            >
+                              <MinusCircle className="h-3 w-3" />
+                              {lang === 'ar' ? 'خصم' : 'Deduct'}
                             </button>
                           )}
                           <button
@@ -10563,6 +10610,226 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               );
             })()}
           </div>
+        </div>
+      )}
+
+      {/* Deduct Points Modal (Student or Whole Class) */}
+      {deductModalOpen && !readOnly && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onClick={() => !deductingPoints && setDeductModalOpen(false)}
+        >
+          <form
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const pts = Math.round(Number(deductPoints));
+              if (!Number.isFinite(pts) || pts <= 0) {
+                onNotify(
+                  lang === 'ar' ? 'أدخل عدداً صحيحاً موجباً من النقاط.' : 'Enter a positive number of points.',
+                  'error',
+                );
+                return;
+              }
+              if (deductScope === 'student' && !deductStudentId) {
+                onNotify(lang === 'ar' ? 'اختر طالباً.' : 'Select a student.', 'error');
+                return;
+              }
+              if (deductScope === 'class' && !deductClassId) {
+                onNotify(lang === 'ar' ? 'اختر فصلاً.' : 'Select a class.', 'error');
+                return;
+              }
+              setDeductingPoints(true);
+              try {
+                const res = await apiRequest<{
+                  ok: boolean;
+                  points_deducted: number;
+                  deducted_students_count: number;
+                  total_affected_teams: number;
+                }>('/api/points/deduct', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    scope: deductScope,
+                    student_id: deductScope === 'student' ? deductStudentId : undefined,
+                    class_id: deductScope === 'class' ? deductClassId : undefined,
+                    points: pts,
+                    reason: deductReason.trim() || undefined,
+                  }),
+                });
+                onNotify(
+                  lang === 'ar'
+                    ? `تم خصم ${res.points_deducted} نقطة من ${res.deducted_students_count} طالب وتحديث ${res.total_affected_teams} فريق فانتازي.`
+                    : `Deducted ${res.points_deducted} pts from ${res.deducted_students_count} student${res.deducted_students_count === 1 ? '' : 's'} across ${res.total_affected_teams} Fantasy team${res.total_affected_teams === 1 ? '' : 's'}.`,
+                  'success',
+                );
+                setDeductModalOpen(false);
+                await onRefresh();
+              } catch (err: any) {
+                onNotify(
+                  err?.message || (lang === 'ar' ? 'تعذر خصم النقاط.' : 'Could not deduct points.'),
+                  'error',
+                );
+              } finally {
+                setDeductingPoints(false);
+              }
+            }}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-700">
+                  <MinusCircle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900">
+                    {lang === 'ar' ? 'خصم نقاط من طالب أو فصل' : 'Deduct Points'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {lang === 'ar'
+                      ? 'يُحدّث النقاط والترتيب وجميع فرق Fantasy Champion التي تضم الطالب.'
+                      : 'Updates score, ranking, and every Fantasy Champion team with the student.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={deductingPoints}
+                onClick={() => setDeductModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                aria-label="Close deduct points modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setDeductScope('student')}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  deductScope === 'student' ? 'bg-white text-rose-700 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                {lang === 'ar' ? 'طالب واحد' : 'Single Student'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeductScope('class')}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  deductScope === 'class' ? 'bg-white text-rose-700 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                {lang === 'ar' ? 'فصل كامل' : 'Whole Class'}
+              </button>
+            </div>
+
+            {deductScope === 'student' ? (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {lang === 'ar' ? 'الطالب' : 'Student'}
+                </label>
+                <select
+                  value={deductStudentId}
+                  onChange={(e) => setDeductStudentId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="">{lang === 'ar' ? 'اختر طالباً…' : 'Select a student…'}</option>
+                  {students.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.full_name} ({st.score} {lang === 'ar' ? 'نقطة' : 'pts'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {lang === 'ar' ? 'الفصل' : 'Class'}
+                </label>
+                <select
+                  value={deductClassId}
+                  onChange={(e) => setDeductClassId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="">{lang === 'ar' ? 'اختر فصلاً…' : 'Select a class…'}</option>
+                  {classes.map((cls) => {
+                    const count = students.filter((st) => st.class_id === cls.id).length;
+                    return (
+                      <option key={cls.id} value={cls.id}>
+                        {cls.name} ({count} {lang === 'ar' ? 'طالب' : 'students'})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {lang === 'ar' ? 'النقاط المخصومة' : 'Points'}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  step={1}
+                  required
+                  value={deductPoints}
+                  onChange={(e) => setDeductPoints(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  {lang === 'ar' ? 'السبب (اختياري)' : 'Reason (optional)'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={deductReason}
+                  onChange={(e) => setDeductReason(e.target.value)}
+                  placeholder={lang === 'ar' ? 'مثال: سلوك غير مناسب' : 'e.g. Missed deadline'}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              {lang === 'ar'
+                ? 'سيتم خصم النقاط من رصيد الطالب وترتيبه في اللوحة، وكذلك من نقاط فريقه في Fantasy Champion ومن كل فريق آخر يحتوي على هذا الطالب (×2 للقائد).'
+                : 'This lowers the student’s score and ranking, and deducts points from their own Fantasy Champion team as well as every other team that drafted them (2× if Captain).'}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                disabled={deductingPoints}
+                onClick={() => setDeductModalOpen(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  deductingPoints ||
+                  (deductScope === 'student' ? !deductStudentId : !deductClassId)
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+              >
+                <MinusCircle className="h-3.5 w-3.5" />
+                {deductingPoints
+                  ? lang === 'ar'
+                    ? 'جارٍ الخصم…'
+                    : 'Deducting…'
+                  : lang === 'ar'
+                    ? `تأكيد خصم ${deductPoints || 0} نقطة`
+                    : `Deduct ${deductPoints || 0} pts`}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

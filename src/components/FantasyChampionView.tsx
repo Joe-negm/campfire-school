@@ -7,6 +7,7 @@ import {
   Crown,
   Gift,
   HelpCircle,
+  MinusCircle,
   Pencil,
   Search,
   Shield,
@@ -155,6 +156,13 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
   const [dropTargetMode, setDropTargetMode] = useState<'all' | 'selected'>('all');
   const [selectedDropTeamIds, setSelectedDropTeamIds] = useState<string[]>([]);
 
+  // Staff point deduction (affects platform score, ranking, and ALL Fantasy teams containing the student)
+  const [deductScope, setDeductScope] = useState<'student' | 'class'>('student');
+  const [deductStudentId, setDeductStudentId] = useState('');
+  const [deductClassId, setDeductClassId] = useState('');
+  const [deductAmount, setDeductAmount] = useState('10');
+  const [deductReason, setDeductReason] = useState('');
+
   // Image fallbacks
   const [bannerError, setBannerError] = useState(false);
   const [emblemError, setEmblemError] = useState(false);
@@ -201,6 +209,13 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
   const myTeam = data?.my_team || null;
   const market = data?.market || [];
   const leaderboard = data?.leaderboard || [];
+  const availableClasses = data?.available_classes || [];
+  const recentDeductions = data?.recent_deductions || [];
+  const deductibleMarket = useMemo(() => {
+    if (!data?.deductible_student_ids) return market;
+    const allowed = new Set(data.deductible_student_ids);
+    return market.filter((p) => allowed.has(p.student_id));
+  }, [market, data?.deductible_student_ids]);
 
   const slotMap = useMemo(() => {
     const map = new Map<FantasySlotId, FantasySquadSlotView>();
@@ -441,6 +456,55 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
       );
     } catch (err: any) {
       onNotify(err.message || (ar ? 'تعذر توزيع العملات.' : 'Could not distribute bonus coins.'), 'error');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDeductPoints = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isStaff || readOnly || busyAction) return;
+    const pts = Math.round(Number(deductAmount));
+    if (!Number.isFinite(pts) || pts <= 0) {
+      onNotify(ar ? 'أدخل عدداً صحيحاً موجباً من النقاط للخصم.' : 'Enter a positive number of points to deduct.', 'error');
+      return;
+    }
+    if (deductScope === 'student' && !deductStudentId) {
+      onNotify(ar ? 'اختر طالباً لخصم النقاط منه.' : 'Select a student to deduct points from.', 'error');
+      return;
+    }
+    if (deductScope === 'class' && !deductClassId) {
+      onNotify(ar ? 'اختر فصلاً لخصم النقاط منه.' : 'Select a class to deduct points from.', 'error');
+      return;
+    }
+
+    setBusyAction('deduct');
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        deducted_students_count: number;
+        total_affected_teams: number;
+        points_deducted: number;
+      }>('/api/points/deduct', {
+        method: 'POST',
+        body: JSON.stringify({
+          scope: deductScope,
+          student_id: deductScope === 'student' ? deductStudentId : undefined,
+          class_id: deductScope === 'class' ? deductClassId : undefined,
+          points: pts,
+          reason: deductReason.trim() || undefined,
+        }),
+      });
+      setDeductReason('');
+      await loadState(selectedSchoolId || data?.school_id || undefined);
+      onNotify(
+        ar
+          ? `تم خصم ${res.points_deducted} نقطة من ${res.deducted_students_count} طالب وتحديث ${res.total_affected_teams} فريق فانتازي.`
+          : `Deducted ${res.points_deducted} pts from ${res.deducted_students_count} student${res.deducted_students_count === 1 ? '' : 's'} across ${res.total_affected_teams} Fantasy team${res.total_affected_teams === 1 ? '' : 's'}.`,
+        'success',
+      );
+    } catch (err: any) {
+      onNotify(err.message || (ar ? 'تعذر خصم النقاط.' : 'Could not deduct points.'), 'error');
     } finally {
       setBusyAction(null);
     }
@@ -1232,6 +1296,120 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
             </form>
           )}
 
+          {isStaff && !readOnly && (
+            <form
+              onSubmit={handleDeductPoints}
+              className="space-y-4 rounded-xl border border-rose-200 bg-rose-50/35 p-4 sm:p-5"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <h4 className="text-sm font-bold text-slate-900">
+                    {ar ? 'خصم نقاط من طالب أو فصل' : 'Deduct Points (Student or Class)'}
+                  </h4>
+                  <p className="text-xs text-slate-600">
+                    {ar
+                      ? 'يؤثر الخصم فوراً على نقاط الطالب وترتيبه وعلى دوري Fantasy Champion في فريقه وجميع الفرق التي تملكه (×2 إذا كان القائد).'
+                      : 'Updates platform score, ranking, and Fantasy Champion points across the student’s own team and every team that drafted them (2× if Captain).'}
+                  </p>
+                </div>
+
+                <div className="inline-flex items-center gap-1 rounded-lg bg-white border border-rose-200/80 p-1 self-start sm:self-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setDeductScope('student')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                      deductScope === 'student'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {ar ? 'طالب محدد' : 'Single Student'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeductScope('class')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                      deductScope === 'class'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {ar ? 'فصل كامل' : 'Whole Class'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {deductScope === 'student' ? (
+                  <select
+                    value={deductStudentId}
+                    onChange={(e) => setDeductStudentId(e.target.value)}
+                    className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    aria-label={ar ? 'اختر الطالب' : 'Select student'}
+                  >
+                    <option value="">{ar ? 'اختر طالباً…' : 'Select a student…'}</option>
+                    {deductibleMarket.map((p) => (
+                      <option key={p.student_id} value={p.student_id}>
+                        {p.full_name} ({p.breakdown.platform_score} {ar ? 'نقطة' : 'pts'}
+                        {p.owned_by_count > 0
+                          ? ar
+                            ? ` · في ${p.owned_by_count} فريق`
+                            : ` · in ${p.owned_by_count} team${p.owned_by_count === 1 ? '' : 's'}`
+                          : ''}
+                        )
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    value={deductClassId}
+                    onChange={(e) => setDeductClassId(e.target.value)}
+                    className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    aria-label={ar ? 'اختر الفصل' : 'Select class'}
+                  >
+                    <option value="">{ar ? 'اختر فصلاً…' : 'Select a class…'}</option>
+                    {availableClasses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.student_count} {ar ? 'طالب' : 'students'})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  step={1}
+                  value={deductAmount}
+                  onChange={(e) => setDeductAmount(e.target.value)}
+                  className="w-24 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums"
+                  aria-label={ar ? 'النقاط المخصومة' : 'Points to deduct'}
+                />
+                <input
+                  type="text"
+                  value={deductReason}
+                  onChange={(e) => setDeductReason(e.target.value)}
+                  placeholder={ar ? 'سبب الخصم (اختياري)' : 'Reason (optional)'}
+                  className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    busyAction === 'deduct' ||
+                    (deductScope === 'student' ? !deductStudentId : !deductClassId)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  <MinusCircle className="h-4 w-4" />
+                  {ar
+                    ? `خصم ${deductAmount || 0} نقطة`
+                    : `Deduct ${deductAmount || 0} pts`}
+                </button>
+              </div>
+            </form>
+          )}
+
           <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
             <div className="border-b border-slate-200 px-5 py-4">
               <h4 className="text-base font-bold text-slate-900">
@@ -1414,7 +1592,10 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
                         </p>
                       )}
                       {tx.pts_delta !== 0 && (
-                        <p className="text-amber-700 font-semibold">+{tx.pts_delta} pts</p>
+                        <p className={tx.pts_delta < 0 ? 'text-rose-700 font-semibold' : 'text-amber-700 font-semibold'}>
+                          {tx.pts_delta > 0 ? '+' : ''}
+                          {tx.pts_delta} pts
+                        </p>
                       )}
                     </div>
                   </div>
@@ -1422,6 +1603,50 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
               </div>
             )}
           </div>
+
+          {recentDeductions.length > 0 && (
+            <div className="lg:col-span-12 rounded-xl border border-rose-200 bg-white p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <MinusCircle className="h-4 w-4 text-rose-600" />
+                <h4 className="text-base font-bold text-slate-900">
+                  {ar ? 'سجل خصومات النقاط الأخيرة' : 'Recent Point Deductions'}
+                </h4>
+              </div>
+              <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto text-xs">
+                {recentDeductions.map((d) => (
+                  <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900">
+                        {d.student_name}
+                        {d.class_name ? (
+                          <span className="font-normal text-slate-500"> · {d.class_name}</span>
+                        ) : null}
+                      </p>
+                      <p className="text-slate-500">
+                        {d.reason || (ar ? 'خصم نقاط من المعلم' : 'Teacher point deduction')}
+                        <span aria-hidden="true"> · </span>
+                        {d.deducted_by_name}
+                        {d.affected_teams_count > 0 ? (
+                          <>
+                            <span aria-hidden="true"> · </span>
+                            {ar
+                              ? `أثّر على ${d.affected_teams_count} فريق`
+                              : `${d.affected_teams_count} Fantasy team${d.affected_teams_count === 1 ? '' : 's'} impacted`}
+                          </>
+                        ) : null}
+                      </p>
+                    </div>
+                    <div className="text-end font-mono-num whitespace-nowrap shrink-0">
+                      <p className="font-bold text-rose-700">-{d.points_deducted} pts</p>
+                      <p className="text-[11px] text-slate-500">
+                        {d.previous_score} → {d.new_score}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1511,6 +1736,12 @@ export const FantasyChampionView: React.FC<FantasyChampionViewProps> = ({
                   <span className="text-slate-600">{ar ? 'عدد الفرق التي تملكه' : 'Picked by managers'}</span>
                   <span className="font-mono-num font-semibold text-slate-900">{scoutPlayer.owned_by_count}</span>
                 </div>
+                {(scoutPlayer.breakdown.penalty_pts || 0) > 0 && (
+                  <div className="flex justify-between py-2 text-rose-700">
+                    <span>{ar ? 'نقاط مخصومة' : 'Point deductions'}</span>
+                    <span className="font-mono-num font-semibold">-{scoutPlayer.breakdown.penalty_pts} pts</span>
+                  </div>
+                )}
               </div>
             </div>
           </div>

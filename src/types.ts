@@ -787,6 +787,7 @@ export interface FantasyPlayerMarketItem {
     arcade_wins: number;
     challenge_wins: number;
     eval_avg_pct: number | null;
+    penalty_pts?: number;
   };
 }
 
@@ -809,7 +810,7 @@ export interface FantasySquadSlotView {
 
 export interface FantasyTransactionItem {
   id: string;
-  type: 'buy' | 'sell' | 'captain' | 'vice_captain' | 'claim' | 'bonus' | 'rename';
+  type: 'buy' | 'sell' | 'captain' | 'vice_captain' | 'claim' | 'bonus' | 'rename' | 'penalty';
   student_id?: string | null;
   student_name?: string | null;
   coins_delta: number;
@@ -856,15 +857,39 @@ export interface FantasyManagerView {
   updated_at: string;
 }
 
+export interface PointDeductionRecord {
+  id: string;
+  school_id?: string | null;
+  scope: 'student' | 'class';
+  class_id?: string | null;
+  class_name?: string | null;
+  student_id: string;
+  student_name: string;
+  points_deducted: number;
+  previous_score: number;
+  new_score: number;
+  fantasy_pts_deducted: number;
+  affected_teams_count: number;
+  affected_team_names?: string[];
+  reason?: string | null;
+  deducted_by: string;
+  deducted_by_name: string;
+  deducted_by_role: string;
+  created_at: string;
+}
+
 export interface FantasyChampionStateResponse {
   school_id: string | null;
   available_schools: Array<{ id: string; name: string }>;
+  available_classes?: Array<{ id: string; name: string; student_count: number }>;
+  deductible_student_ids?: string[];
   can_manage: boolean;
   is_staff_viewer: boolean;
   formation: Array<{ slot_id: FantasySlotId; slot_role: FantasyPosition }>;
   my_team: FantasyManagerView | null;
   market: FantasyPlayerMarketItem[];
   leaderboard: FantasyManagerView[];
+  recent_deductions?: PointDeductionRecord[];
 }
 
 export interface StudentDiagnosticRow {

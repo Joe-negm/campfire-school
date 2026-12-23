@@ -41,10 +41,12 @@ import {
   FANTASY_FORMATION_SLOTS,
   FANTASY_SQUAD_READY_BONUS_COINS,
   FANTASY_SQUAD_READY_BONUS_PTS,
+  applyFantasyPenaltyForStudent,
   buildFantasyManagerView,
   computePendingEarnings,
   computeSchoolFantasyMarket,
   ensureFantasyManagersArray,
+  ensurePointDeductionsArray,
   getOrCreateFantasyManager,
   pushFantasyTx,
 } from './server/fantasyChampion.ts';
@@ -2908,15 +2910,66 @@ async function startServer(): Promise<void> {
       saveDb();
     }
 
+    const accessibleClassIds = getTeacherClassIds(actor);
+    const availableClasses =
+      actor.role === 'owner' || actor.role === 'admin' || actor.role === 'teacher'
+        ? db.classes
+            .filter(
+              (c) =>
+                isSameSchool(targetSchoolId, c.school_id ?? null) &&
+                (actor.role !== 'teacher' || accessibleClassIds.has(c.id)),
+            )
+            .map((c) => ({
+              id: c.id,
+              name: c.name,
+              student_count: db.users.filter(
+                (u) =>
+                  u.role === 'student' &&
+                  u.class_id === c.id &&
+                  isSameSchool(targetSchoolId, u.school_id ?? null),
+              ).length,
+            }))
+        : [];
+
+    const studentById = new Map(db.users.filter((u) => u.role === 'student').map((u) => [u.id, u]));
+    const recentDeductions = ensurePointDeductionsArray(db)
+      .filter((d) => {
+        if (!isSameSchool(targetSchoolId, d.school_id ?? null)) return false;
+        if (actor.role === 'owner' || actor.role === 'admin') return true;
+        if (actor.role === 'teacher') {
+          const st = studentById.get(d.student_id);
+          return st ? canAccessStudent(actor, st) : d.deducted_by === actor.id;
+        }
+        if (actor.role === 'student') return d.student_id === actor.id;
+        if (actor.role === 'parent') return Boolean(actor.child_ids?.includes(d.student_id));
+        return false;
+      })
+      .slice(0, 20);
+
+    const deductibleStudentIds =
+      actor.role === 'owner' || actor.role === 'admin' || actor.role === 'teacher'
+        ? db.users
+            .filter(
+              (u) =>
+                u.role === 'student' &&
+                isSameSchool(targetSchoolId, u.school_id ?? null) &&
+                canAccessStudent(actor, u),
+            )
+            .map((u) => u.id)
+        : [];
+
     return {
       school_id: targetSchoolId,
       available_schools: availableSchools,
+      available_classes: availableClasses,
+      deductible_student_ids: deductibleStudentIds,
       can_manage: canManage && actor.role === 'student',
       is_staff_viewer: actor.role !== 'student',
       formation: FANTASY_FORMATION_SLOTS,
       my_team: myManagerView,
       market,
       leaderboard,
+      recent_deductions: recentDeductions,
     };
   }
 
@@ -3298,6 +3351,212 @@ async function startServer(): Promise<void> {
       awarded_coins: coins,
       target_mode: targetMode,
       awarded_team_names: list.map((m) => m.team_name),
+    });
+  });
+
+  // --- POINT DEDUCTIONS (affects platform score, ranking, and ALL Fantasy Champion teams containing the student) ---
+  app.get('/api/points/deductions', requireAuth, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    const filterStudentId = String(req.query?.student_id || '').trim();
+    const filterClassId = String(req.query?.class_id || '').trim();
+    const rawLimit = Number(req.query?.limit ?? 50);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.round(rawLimit))) : 50;
+
+    const studentMap = new Map(db.users.filter((u) => u.role === 'student').map((u) => [u.id, u]));
+    const rows = ensurePointDeductionsArray(db).filter((d) => {
+      if (filterStudentId && d.student_id !== filterStudentId) return false;
+      if (filterClassId && d.class_id !== filterClassId) return false;
+      if (actor.role === 'owner') {
+        const activeSchoolId = getActiveOwnerSchoolId();
+        return !activeSchoolId || isSameSchool(activeSchoolId, d.school_id ?? null);
+      }
+      if (actor.role === 'admin') {
+        return isSameSchool(actor.school_id, d.school_id ?? null);
+      }
+      if (actor.role === 'teacher') {
+        const st = studentMap.get(d.student_id);
+        return st ? canAccessStudent(actor, st) : isSameSchool(actor.school_id, d.school_id ?? null) && d.deducted_by === actor.id;
+      }
+      if (actor.role === 'student') {
+        return d.student_id === actor.id;
+      }
+      if (actor.role === 'parent') {
+        return Boolean(actor.child_ids?.includes(d.student_id));
+      }
+      return false;
+    });
+
+    res.json({ deductions: rows.slice(0, limit) });
+  });
+
+  app.post('/api/points/deduct', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const actor = req.authUser!;
+    if (actor.role === 'teacher' && !isTeacherActive(actor)) {
+      res.status(403).json({ error: 'Your subscription or trial has expired. Redeem a gift code or renew to continue.' });
+      return;
+    }
+
+    const rawScope = String(req.body?.scope || '').trim().toLowerCase();
+    const scope: 'student' | 'class' = rawScope === 'class' ? 'class' : rawScope === 'student' ? 'student' : 'student';
+    if (rawScope !== 'student' && rawScope !== 'class') {
+      res.status(400).json({ error: 'Select whether to deduct from a student or a class.' });
+      return;
+    }
+
+    const rawPoints = Number(req.body?.points);
+    if (!Number.isFinite(rawPoints) || rawPoints <= 0) {
+      res.status(400).json({ error: 'Enter a positive number of points to deduct.' });
+      return;
+    }
+    const points = Math.max(1, Math.min(1000, Math.round(rawPoints)));
+    const reason = String(req.body?.reason || '').trim().slice(0, 200) || null;
+
+    let targetStudents: StoredUser[] = [];
+    let targetClass: StoredDatabase['classes'][number] | null = null;
+
+    if (scope === 'student') {
+      const studentId = String(req.body?.student_id || '').trim();
+      const student = db.users.find((u) => u.id === studentId && u.role === 'student');
+      if (!student) {
+        res.status(404).json({ error: 'Student not found.' });
+        return;
+      }
+      if (!canAccessStudent(actor, student)) {
+        res.status(403).json({ error: 'You do not have permission to deduct points from this student.' });
+        return;
+      }
+      targetStudents = [student];
+      if (student.class_id) {
+        targetClass = db.classes.find((c) => c.id === student.class_id) || null;
+      }
+    } else {
+      const classId = String(req.body?.class_id || '').trim();
+      const cls = db.classes.find((c) => c.id === classId);
+      if (!cls) {
+        res.status(404).json({ error: 'Class not found.' });
+        return;
+      }
+      const allowedClasses = getTeacherClassIds(actor);
+      if (!allowedClasses.has(cls.id)) {
+        res.status(403).json({ error: 'You do not have permission to deduct points from this class.' });
+        return;
+      }
+      targetClass = cls;
+      targetStudents = db.users.filter(
+        (u) =>
+          u.role === 'student' &&
+          u.class_id === cls.id &&
+          isSameSchool(cls.school_id ?? null, u.school_id ?? null) &&
+          (actor.role !== 'teacher' || canAccessStudent(actor, u)),
+      );
+      if (targetStudents.length === 0) {
+        res.status(400).json({ error: 'This class has no students to deduct points from.' });
+        return;
+      }
+    }
+
+    const deductionsArr = ensurePointDeductionsArray(db);
+    const nowIso = new Date().toISOString();
+    const createdRecords: NonNullable<StoredDatabase['point_deductions']> = [];
+    const affectedTeamIdsSet = new Set<string>();
+    const affectedTeamNamesSet = new Set<string>();
+    const impactedSchoolIds = new Set<string | null>();
+
+    // Snapshot pre-deduction Fantasy market points per school so pending baselines stay accurate
+    const preMarketBySchool = new Map<string, Map<string, number>>();
+    for (const student of targetStudents) {
+      const sKey = student.school_id ?? '__none__';
+      if (!preMarketBySchool.has(sKey)) {
+        const m = computeSchoolFantasyMarket(db, student.school_id ?? null);
+        preMarketBySchool.set(sKey, new Map(m.map((p) => [p.student_id, p.fantasy_pts])));
+      }
+    }
+
+    for (const student of targetStudents) {
+      const sKey = student.school_id ?? '__none__';
+      const previousMarketPts = preMarketBySchool.get(sKey)?.get(student.id) || 0;
+      const previousScore = Math.max(0, Math.round(student.score || 0));
+      const newScore = Math.max(0, previousScore - points);
+      student.score = newScore;
+
+      const record: NonNullable<StoredDatabase['point_deductions']>[number] = {
+        id: `pded-${crypto.randomUUID()}`,
+        school_id: student.school_id ?? null,
+        scope,
+        class_id: targetClass?.id ?? student.class_id ?? null,
+        class_name: targetClass?.name ?? null,
+        student_id: student.id,
+        student_name: student.full_name,
+        points_deducted: points,
+        previous_score: previousScore,
+        new_score: newScore,
+        fantasy_pts_deducted: points,
+        affected_teams_count: 0,
+        affected_team_names: [],
+        reason,
+        deducted_by: actor.id,
+        deducted_by_name: actor.full_name,
+        deducted_by_role: actor.role,
+        created_at: nowIso,
+      };
+      deductionsArr.unshift(record);
+
+      // Recompute market for this student's school now that the deduction record is present
+      const postMarket = computeSchoolFantasyMarket(db, student.school_id ?? null);
+      const newMarketPts = postMarket.find((p) => p.student_id === student.id)?.fantasy_pts ?? 0;
+
+      // Apply deduction across the student's own Fantasy team AND every team that drafted this student
+      const penaltyRes = applyFantasyPenaltyForStudent(db, {
+        student,
+        pointsDeducted: points,
+        previousMarketPts,
+        newMarketPts,
+        reason,
+        deductedByName: actor.full_name,
+      });
+
+      record.affected_teams_count = penaltyRes.affectedCount;
+      record.affected_team_names = penaltyRes.affectedTeamNames;
+      for (const team of penaltyRes.affectedTeams) {
+        affectedTeamIdsSet.add(team.id);
+        affectedTeamNamesSet.add(team.team_name);
+      }
+      impactedSchoolIds.add(student.school_id ?? null);
+      createdRecords.push(record);
+    }
+
+    // Keep history bounded to latest 1000 records
+    if (deductionsArr.length > 1000) {
+      db.point_deductions = deductionsArr.slice(0, 1000);
+    }
+
+    saveDb();
+
+    for (const sId of impactedSchoolIds) {
+      broadcastEvent('fantasy:updated', { school_id: sId });
+    }
+    broadcastEvent('leaderboard:updated', {
+      student_ids: targetStudents.map((s) => s.id),
+    });
+
+    res.json({
+      ok: true,
+      scope,
+      class_id: targetClass?.id ?? null,
+      class_name: targetClass?.name ?? null,
+      points_deducted: points,
+      reason,
+      deducted_students_count: targetStudents.length,
+      total_affected_teams: affectedTeamIdsSet.size,
+      affected_team_names: Array.from(affectedTeamNamesSet),
+      deductions: createdRecords,
+      updated_students: targetStudents.map((s) => ({
+        id: s.id,
+        full_name: s.full_name,
+        score: s.score,
+      })),
     });
   });
 

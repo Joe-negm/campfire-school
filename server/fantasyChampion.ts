@@ -92,12 +92,14 @@ export interface FantasyPlayerMarketItem {
     arcade_wins: number;
     challenge_wins: number;
     eval_avg_pct: number | null;
+    penalty_pts?: number;
   };
 }
 
 export type FantasyManagerDbRecord = NonNullable<StoredDatabase['fantasy_managers']>[number];
 export type FantasySlotDbRecord = FantasyManagerDbRecord['slots'][number];
 export type FantasyTxDbRecord = FantasyManagerDbRecord['transactions'][number];
+export type PointDeductionDbRecord = NonNullable<StoredDatabase['point_deductions']>[number];
 
 function sameSchool(a?: string | null, b?: string | null): boolean {
   if (!a && !b) return true;
@@ -204,6 +206,14 @@ export function computeSchoolFantasyMarket(
     challengeWinsByStudent.set(ch.winner_id, cur);
   }
 
+  const penaltyByStudent = new Map<string, number>();
+  for (const pd of db.point_deductions || []) {
+    const amt = Number(pd.fantasy_pts_deducted ?? pd.points_deducted ?? 0);
+    if (amt > 0) {
+      penaltyByStudent.set(pd.student_id, (penaltyByStudent.get(pd.student_id) || 0) + amt);
+    }
+  }
+
   interface RawStat {
     student: StoredUser;
     fantasy_pts: number;
@@ -287,12 +297,13 @@ export function computeSchoolFantasyMarket(
     const chWins = challengeWinsByStudent.get(student.id) || { total: 0, recent: 0 };
 
     const platformScore = Math.max(0, Math.round(student.score || 0));
+    const penaltyPts = Math.max(0, Math.round(penaltyByStudent.get(student.id) || 0));
     const practicePts = correctAtts.length * 2;
     const quizPts = (quizAvgPct !== null ? Math.round(quizAvgPct * 0.4) : 0) + highQuizzesCount * 8;
     const gamePts = arcade.total * 6 + chWins.total * 8;
     const xpPts = Math.round(platformScore * 0.15);
 
-    const fantasy_pts = Math.max(0, practicePts + quizPts + attendancePts + hwPts + evalPts + gamePts + xpPts);
+    const fantasy_pts = Math.max(0, practicePts + quizPts + attendancePts + hwPts + evalPts + gamePts + xpPts - penaltyPts);
     const form_pts = Math.max(
       0,
       recentCorrectAtts.length * 2 +
@@ -331,6 +342,7 @@ export function computeSchoolFantasyMarket(
         arcade_wins: arcade.total,
         challenge_wins: chWins.total,
         eval_avg_pct: evalAvgPct,
+        penalty_pts: penaltyPts,
       },
     };
   });
@@ -403,6 +415,109 @@ export function ensureFantasyManagersArray(db: StoredDatabase): FantasyManagerDb
     db.fantasy_managers = [];
   }
   return db.fantasy_managers;
+}
+
+export function ensurePointDeductionsArray(db: StoredDatabase): PointDeductionDbRecord[] {
+  if (!Array.isArray(db.point_deductions)) {
+    db.point_deductions = [];
+  }
+  return db.point_deductions;
+}
+
+/**
+ * Applies a teacher/admin/owner point deduction to a student's own Fantasy Champion
+ * team AND every Fantasy Champion team across the platform that has drafted that student.
+ * Captain (C) multiplier (2x) applies to penalties consistently with scoring.
+ */
+export function applyFantasyPenaltyForStudent(
+  db: StoredDatabase,
+  params: {
+    student: StoredUser;
+    pointsDeducted: number;
+    previousMarketPts: number;
+    newMarketPts: number;
+    reason?: string | null;
+    deductedByName: string;
+  },
+): {
+  affectedTeams: Array<{
+    id: string;
+    team_name: string;
+    pts_deducted: number;
+    is_own_team: boolean;
+    is_captain: boolean;
+  }>;
+  affectedCount: number;
+  affectedTeamNames: string[];
+} {
+  const { student, pointsDeducted, previousMarketPts, newMarketPts, reason, deductedByName } = params;
+  const managers = ensureFantasyManagersArray(db);
+  const marketDrop = Math.max(0, previousMarketPts - newMarketPts);
+  const cleanReason = (reason || '').trim();
+  const reasonPrefix = cleanReason ? cleanReason : `Point deduction by ${deductedByName}`;
+  const nowIso = new Date().toISOString();
+
+  const affectedTeams: Array<{
+    id: string;
+    team_name: string;
+    pts_deducted: number;
+    is_own_team: boolean;
+    is_captain: boolean;
+  }> = [];
+
+  for (const manager of managers) {
+    const slot = (manager.slots || []).find((s) => s.student_id === student.id);
+    const isOwnTeam = manager.manager_id === student.id;
+    if (!slot && !isOwnTeam) continue;
+
+    const isCaptain = Boolean(slot && manager.captain_id === student.id);
+    const effectivePenalty = isCaptain ? pointsDeducted * 2 : pointsDeducted;
+    const prevTotal = Math.max(0, Math.round(manager.total_fantasy_pts || 0));
+    const nextTotal = Math.max(0, prevTotal - effectivePenalty);
+    const actualDeducted = prevTotal - nextTotal;
+
+    manager.total_fantasy_pts = nextTotal;
+    manager.updated_at = nowIso;
+
+    // Shift baselines by the market drop so pending unclaimed points are not double-deducted
+    if (slot) {
+      const nextBaseline = Math.max(0, Math.min(newMarketPts, (slot.signed_pts_baseline || 0) - marketDrop));
+      slot.signed_pts_baseline = nextBaseline;
+    }
+    if (isOwnTeam) {
+      const nextOwn = Math.max(0, Math.min(newMarketPts, (manager.own_claimed_pts || 0) - marketDrop));
+      manager.own_claimed_pts = nextOwn;
+    }
+
+    const detailLabel = slot
+      ? isCaptain
+        ? `2× Captain penalty on ${student.full_name}`
+        : `Penalty on ${student.full_name}`
+      : 'Personal point deduction';
+
+    pushFantasyTx(manager, {
+      type: 'penalty',
+      student_id: student.id,
+      student_name: student.full_name,
+      coins_delta: 0,
+      pts_delta: -actualDeducted,
+      note: `${reasonPrefix} — ${detailLabel} (-${actualDeducted} pts${actualDeducted < effectivePenalty ? ` of ${effectivePenalty}, clamped at 0` : ''})`,
+    });
+
+    affectedTeams.push({
+      id: manager.id,
+      team_name: manager.team_name,
+      pts_deducted: actualDeducted,
+      is_own_team: isOwnTeam,
+      is_captain: isCaptain,
+    });
+  }
+
+  return {
+    affectedTeams,
+    affectedCount: affectedTeams.length,
+    affectedTeamNames: affectedTeams.map((t) => t.team_name),
+  };
 }
 
 export function getOrCreateFantasyManager(
