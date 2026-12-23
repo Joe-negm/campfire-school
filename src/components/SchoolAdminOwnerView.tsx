@@ -240,6 +240,47 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const [subjectStudentIds, setSubjectStudentIds] = useState<string[]>([]);
   const [savingStudentSubjects, setSavingStudentSubjects] = useState(false);
 
+  // Assign Teacher to Classes & Specific Students Modal state (Admins, HoDs, HoSs)
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [assignLoading, setAssignLoading] = useState(false);
+  const [assignSaving, setAssignSaving] = useState(false);
+  const [assignTargetTeacherId, setAssignTargetTeacherId] = useState('');
+  const [assignDirectoryTeachers, setAssignDirectoryTeachers] = useState<
+    Array<{
+      id: string;
+      full_name: string;
+      role: UserRole;
+      staff_title?: string;
+      subject_ids?: string[];
+    }>
+  >([]);
+  const [assignDirectoryClasses, setAssignDirectoryClasses] = useState<
+    Array<{
+      id: string;
+      name: string;
+      stage?: string;
+      year_group?: string | null;
+      teacher_id?: string;
+      teacher_ids?: string[];
+    }>
+  >([]);
+  const [assignDirectoryStudents, setAssignDirectoryStudents] = useState<
+    Array<{
+      id: string;
+      full_name: string;
+      username?: string;
+      class_id?: string | null;
+      year_group?: string | null;
+      teacher_id?: string | null;
+      assigned_teacher_ids?: string[];
+    }>
+  >([]);
+  const [assignSelectedClassIds, setAssignSelectedClassIds] = useState<string[]>([]);
+  const [assignSelectedStudentIds, setAssignSelectedStudentIds] = useState<string[]>([]);
+  const [assignClassSearch, setAssignClassSearch] = useState('');
+  const [assignStudentSearch, setAssignStudentSearch] = useState('');
+  const [assignStudentClassFilter, setAssignStudentClassFilter] = useState<string>('all');
+
   // Register user form (Student / Parent / Teacher / Admin)
   const [newRole, setNewRole] = useState<UserRole>('teacher');
   const [newStaffTitle, setNewStaffTitle] = useState('Subject Teacher');
@@ -555,6 +596,108 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
   const headedDepts = getHeadedDepartments(currentUser, departments);
   const headedSubjects = getHeadedSubjects(currentUser, subjects);
   const supervisedStaffIds = getSupervisedStaffIds(currentUser, users, departments, subjects);
+  const canAssignTeachers = isOwnerOrAdmin || isHoD || isHoS;
+  const assignableTeachers = isOwnerOrAdmin
+    ? teachers
+    : teachers.filter((t) => t.id === currentUser.id || supervisedStaffIds.has(t.id));
+  const assignableTeacherIdSet = new Set(assignableTeachers.map((t) => t.id));
+
+  const syncAssignSelectionsForTeacher = (
+    tid: string,
+    dirClasses: typeof assignDirectoryClasses,
+    dirStudents: typeof assignDirectoryStudents,
+  ) => {
+    setAssignSelectedClassIds(
+      dirClasses
+        .filter((c) => c.teacher_id === tid || (Array.isArray(c.teacher_ids) && c.teacher_ids.includes(tid)))
+        .map((c) => c.id),
+    );
+    setAssignSelectedStudentIds(
+      dirStudents
+        .filter(
+          (st) =>
+            st.teacher_id === tid ||
+            (Array.isArray(st.assigned_teacher_ids) && st.assigned_teacher_ids.includes(tid)),
+        )
+        .map((st) => st.id),
+    );
+  };
+
+  const openAssignTeacherModal = async (initialTeacherId?: string, presetClassId?: string) => {
+    setAssignModalOpen(true);
+    setAssignLoading(true);
+    setAssignClassSearch('');
+    setAssignStudentSearch('');
+    setAssignStudentClassFilter(presetClassId || 'all');
+    try {
+      const data = await apiRequest<{
+        teachers: typeof assignDirectoryTeachers;
+        classes: typeof assignDirectoryClasses;
+        students: typeof assignDirectoryStudents;
+      }>('/api/staff/assignment-targets');
+      const dirTeachers = data.teachers || [];
+      const dirClasses = data.classes || [];
+      const dirStudents = data.students || [];
+      setAssignDirectoryTeachers(dirTeachers);
+      setAssignDirectoryClasses(dirClasses);
+      setAssignDirectoryStudents(dirStudents);
+      const picked =
+        (initialTeacherId && dirTeachers.some((t) => t.id === initialTeacherId) ? initialTeacherId : '') ||
+        dirTeachers.find((t) => t.id !== currentUser.id)?.id ||
+        dirTeachers[0]?.id ||
+        '';
+      setAssignTargetTeacherId(picked);
+      if (picked) {
+        syncAssignSelectionsForTeacher(picked, dirClasses, dirStudents);
+      } else {
+        setAssignSelectedClassIds([]);
+        setAssignSelectedStudentIds([]);
+      }
+    } catch (err: any) {
+      setAssignModalOpen(false);
+      onNotify(
+        err?.message || (lang === 'ar' ? 'تعذر تحميل قائمة الفصول والطلاب.' : 'Could not load classes and students.'),
+        'error',
+      );
+    } finally {
+      setAssignLoading(false);
+    }
+  };
+
+  const handleSaveTeacherAssignments = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignTargetTeacherId) return;
+    setAssignSaving(true);
+    try {
+      const res = await apiRequest<{ updated_classes: number; updated_students: number }>(
+        '/api/staff/assign-teacher',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            teacher_id: assignTargetTeacherId,
+            class_ids: assignSelectedClassIds,
+            student_ids: assignSelectedStudentIds,
+            mode: 'sync',
+          }),
+        },
+      );
+      const teacherName =
+        assignDirectoryTeachers.find((t) => t.id === assignTargetTeacherId)?.full_name ||
+        (lang === 'ar' ? 'المعلم' : 'teacher');
+      setAssignModalOpen(false);
+      onNotify(
+        lang === 'ar'
+          ? `تم حفظ تعيينات ${teacherName} (${res.updated_classes} فصل، ${res.updated_students} طالب).`
+          : `Saved assignments for ${teacherName} (${res.updated_classes} class update(s), ${res.updated_students} student update(s)).`,
+        'success',
+      );
+      await onRefresh();
+    } catch (err: any) {
+      onNotify(err?.message || (lang === 'ar' ? 'تعذر حفظ التعيينات.' : 'Could not save assignments.'), 'error');
+    } finally {
+      setAssignSaving(false);
+    }
+  };
 
   const editableSubjects =
     currentUser.role === 'teacher'
@@ -5062,6 +5205,19 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                               {lang === 'ar' ? 'عرض الحساب' : 'View Account'}
                             </button>
                           )}
+                          {!readOnly &&
+                            canAssignTeachers &&
+                            (u.role === 'teacher' || (isOwnerOrAdmin && u.role === 'admin')) &&
+                            (isOwnerOrAdmin || u.id === currentUser.id || supervisedStaffIds.has(u.id)) && (
+                              <button
+                                type="button"
+                                onClick={() => openAssignTeacherModal(u.id)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                              >
+                                <UserCheck className="h-3.5 w-3.5" />
+                                {lang === 'ar' ? 'تعيين فصول / طلاب' : 'Assign Classes / Students'}
+                              </button>
+                            )}
                           {u.id !== currentUser.id && (
                             <button
                               type="button"
@@ -9186,6 +9342,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                             {lang === 'ar' ? 'إدارة' : 'Manage'}
                           </button>
                         )}
+                        {!isOwnerOrAdmin && canAssignTeachers && !readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => openAssignTeacherModal(undefined, c.id)}
+                            className="inline-flex items-center gap-1 rounded border border-blue-300 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                          >
+                            <UserCheck className="h-3 w-3" />
+                            {lang === 'ar' ? 'تعيين معلمين' : 'Assign Teachers'}
+                          </button>
+                        )}
                         {!readOnly && (
                           <button
                             type="button"
@@ -9659,14 +9825,14 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                     </option>
                   ))}
                 </select>
-                {isOwnerOrAdmin && (
+                {canAssignTeachers && (
                   <select
                     value={newStudentTeacherId}
                     onChange={(e) => setNewStudentTeacherId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value="">{lang === 'ar' ? 'تعيين معلم (اختياري)' : 'Assign Teacher (defaults to creator)'}</option>
-                    {teachers.map((t) => (
+                    {assignableTeachers.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.full_name}
                       </option>
@@ -9843,6 +10009,16 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                   >
                     <MinusCircle className="h-3.5 w-3.5" />
                     {lang === 'ar' ? 'خصم نقاط' : 'Deduct Points'}
+                  </button>
+                )}
+                {!readOnly && canAssignTeachers && (
+                  <button
+                    type="button"
+                    onClick={() => openAssignTeacherModal()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer whitespace-nowrap"
+                  >
+                    <UserCheck className="h-3.5 w-3.5" />
+                    {lang === 'ar' ? 'تعيين معلمين' : 'Assign Teachers'}
                   </button>
                 )}
                 {rankedStudents.length > 0 && (
@@ -10096,34 +10272,65 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                         )}
                       </td>
                       <td className="px-3 py-2.5">
-                        {isOwnerOrAdmin && !readOnly ? (
-                          <select
-                            value={s.teacher_id || ''}
-                            onChange={async (e) => {
-                              await apiRequest(`/api/users/${s.id}/class`, {
-                                method: 'PATCH',
-                                body: JSON.stringify({ teacher_id: e.target.value || null }),
-                              });
-                              onNotify(
-                                lang === 'ar' ? 'تم تحديث تعيين معلم الطالب.' : 'Updated student teacher assignment.',
-                                'success',
-                              );
-                              await onRefresh();
-                            }}
-                            className="rounded border border-slate-200 px-2 py-1 text-xs"
-                          >
-                            <option value="">{lang === 'ar' ? 'غير معيّن' : 'Unassigned'}</option>
-                            {teachers.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.full_name}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="text-xs text-slate-600">
-                            {users.find((u) => u.id === s.teacher_id)?.full_name || (lang === 'ar' ? 'معيّن' : 'Assigned')}
-                          </span>
-                        )}
+                        {(() => {
+                          const canEditStudentTeacher =
+                            !readOnly &&
+                            (isOwnerOrAdmin ||
+                              (canAssignTeachers &&
+                                (!s.teacher_id || assignableTeacherIdSet.has(s.teacher_id))));
+                          const extraTeacherIds = (s.assigned_teacher_ids || []).filter(
+                            (tid) => tid && tid !== s.teacher_id,
+                          );
+                          return (
+                            <div className="space-y-1">
+                              {canEditStudentTeacher ? (
+                                <select
+                                  value={s.teacher_id || ''}
+                                  onChange={async (e) => {
+                                    await apiRequest(`/api/users/${s.id}/class`, {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({ teacher_id: e.target.value || null }),
+                                    });
+                                    onNotify(
+                                      lang === 'ar' ? 'تم تحديث تعيين معلم الطالب.' : 'Updated student teacher assignment.',
+                                      'success',
+                                    );
+                                    await onRefresh();
+                                  }}
+                                  className="rounded border border-slate-200 px-2 py-1 text-xs"
+                                >
+                                  <option value="">{lang === 'ar' ? 'غير معيّن' : 'Unassigned'}</option>
+                                  {assignableTeachers.map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                      {t.full_name}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="text-xs text-slate-600">
+                                  {users.find((u) => u.id === s.teacher_id)?.full_name ||
+                                    (lang === 'ar' ? 'معيّن' : 'Assigned')}
+                                </span>
+                              )}
+                              {extraTeacherIds.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {extraTeacherIds.map((tid) => {
+                                    const tName = users.find((u) => u.id === tid)?.full_name;
+                                    if (!tName) return null;
+                                    return (
+                                      <span
+                                        key={tid}
+                                        className="rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[10px] font-medium text-blue-800"
+                                      >
+                                        +{tName}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="flex flex-wrap items-center gap-1.5 max-w-[200px]">
@@ -11254,6 +11461,329 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
                 {savingManageClass
                   ? lang === 'ar' ? 'جارٍ الحفظ…' : 'Saving…'
                   : lang === 'ar' ? 'حفظ تعيينات الفصل' : 'Save Class Assignments'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Assign Teacher to Classes & Specific Students Modal (Admins, HoDs, HoSs) */}
+      {assignModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onClick={() => !assignSaving && setAssignModalOpen(false)}
+        >
+          <form
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            onSubmit={handleSaveTeacherAssignments}
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
+                  <UserCheck className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 truncate">
+                    {lang === 'ar'
+                      ? 'تعيين المعلمين للفصول أو الطلاب'
+                      : 'Assign Teacher to Classes & Students'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {isOwnerOrAdmin
+                      ? lang === 'ar'
+                        ? 'اختر أي معلم وعيّنه لفصول محددة أو لطلاب محددين دون حذف المعلمين الآخرين.'
+                        : 'Select any teacher and assign them to specific classes or students without removing other teachers.'
+                      : lang === 'ar'
+                        ? 'عيّن نفسك أو المعلمين الذين تشرف عليهم لفصول أو طلاب محددين.'
+                        : 'Assign yourself or any teacher you supervise to specific classes or individual students.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={assignSaving}
+                onClick={() => setAssignModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {assignLoading ? (
+              <div className="flex-1 p-10 text-center text-sm text-slate-500">
+                {lang === 'ar' ? 'جارٍ تحميل الفصول والطلاب…' : 'Loading classes and students…'}
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                {/* Step 1: Select Teacher */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-800">
+                    {lang === 'ar' ? '١. اختر المعلم' : '1. Select Teacher'}
+                  </label>
+                  <select
+                    required
+                    value={assignTargetTeacherId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setAssignTargetTeacherId(nextId);
+                      syncAssignSelectionsForTeacher(nextId, assignDirectoryClasses, assignDirectoryStudents);
+                    }}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900"
+                  >
+                    <option value="">{lang === 'ar' ? 'اختر معلماً…' : 'Select a teacher…'}</option>
+                    {assignDirectoryTeachers.map((t) => {
+                      const subNames = subjects
+                        .filter((sub) => (t.subject_ids || []).includes(sub.id))
+                        .map((sub) => sub.name)
+                        .join(', ');
+                      return (
+                        <option key={t.id} value={t.id}>
+                          {t.full_name}
+                          {subNames ? ` — ${subNames}` : t.staff_title ? ` — ${t.staff_title}` : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {/* Step 2: Assign to Classes */}
+                {(() => {
+                  const qCls = assignClassSearch.trim().toLowerCase();
+                  const filteredClasses = assignDirectoryClasses.filter((c) => {
+                    if (!qCls) return true;
+                    return (
+                      c.name.toLowerCase().includes(qCls) ||
+                      (c.year_group || c.stage || '').toLowerCase().includes(qCls)
+                    );
+                  });
+                  return (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-800">
+                          {lang === 'ar'
+                            ? `٢. الفصول المعيّنة (${assignSelectedClassIds.length})`
+                            : `2. Assign to Classes (${assignSelectedClassIds.length})`}
+                        </span>
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setAssignSelectedClassIds(assignDirectoryClasses.map((c) => c.id))}
+                            className="font-semibold text-blue-700 hover:underline cursor-pointer"
+                          >
+                            {lang === 'ar' ? 'تحديد الكل' : 'Select All'}
+                          </button>
+                          {assignSelectedClassIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setAssignSelectedClassIds([])}
+                              className="font-semibold text-slate-500 hover:underline cursor-pointer"
+                            >
+                              {lang === 'ar' ? 'مسح' : 'Clear'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        value={assignClassSearch}
+                        onChange={(e) => setAssignClassSearch(e.target.value)}
+                        placeholder={lang === 'ar' ? 'بحث في الفصول…' : 'Search classes…'}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                      />
+                      {filteredClasses.length === 0 ? (
+                        <p className="text-xs text-slate-500">
+                          {lang === 'ar' ? 'لا توجد فصول مطابقة.' : 'No matching classes found.'}
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 max-h-44 overflow-y-auto pe-1">
+                          {filteredClasses.map((c) => {
+                            const checked = assignSelectedClassIds.includes(c.id);
+                            const stCount = assignDirectoryStudents.filter((s) => s.class_id === c.id).length;
+                            const otherCount = (c.teacher_ids || []).filter((id) => id !== assignTargetTeacherId).length;
+                            return (
+                              <label
+                                key={c.id}
+                                className={`flex items-start gap-2 rounded-lg border p-2 text-xs cursor-pointer transition ${
+                                  checked
+                                    ? 'border-blue-500 bg-blue-50 text-blue-950'
+                                    : 'border-slate-200 bg-white text-slate-700'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="mt-0.5"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setAssignSelectedClassIds((prev) =>
+                                      checked ? prev.filter((id) => id !== c.id) : [...prev, c.id],
+                                    )
+                                  }
+                                />
+                                <div className="min-w-0">
+                                  <span className="block font-semibold truncate">{c.name}</span>
+                                  <span className="block text-[10px] text-slate-500 truncate">
+                                    {(c.year_group || c.stage || (lang === 'ar' ? 'بدون صف' : 'No Year'))}
+                                    {` · ${stCount} ${lang === 'ar' ? 'طالب' : 'students'}`}
+                                    {otherCount > 0
+                                      ? ` · ${otherCount} ${lang === 'ar' ? 'معلم آخر' : 'other teacher(s)'}`
+                                      : ''}
+                                  </span>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Step 3: Assign to Specific Students */}
+                {(() => {
+                  const qStu = assignStudentSearch.trim().toLowerCase();
+                  const filteredStudents = assignDirectoryStudents.filter((st) => {
+                    if (assignStudentClassFilter === 'assigned' && !assignSelectedStudentIds.includes(st.id)) {
+                      return false;
+                    }
+                    if (
+                      assignStudentClassFilter !== 'all' &&
+                      assignStudentClassFilter !== 'assigned' &&
+                      st.class_id !== assignStudentClassFilter
+                    ) {
+                      return false;
+                    }
+                    if (!qStu) return true;
+                    return (
+                      st.full_name.toLowerCase().includes(qStu) ||
+                      (st.username || '').toLowerCase().includes(qStu) ||
+                      (st.year_group || '').toLowerCase().includes(qStu)
+                    );
+                  });
+                  return (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-800">
+                          {lang === 'ar'
+                            ? `٣. طلاب محددون (${assignSelectedStudentIds.length})`
+                            : `3. Assign to Specific Students (${assignSelectedStudentIds.length})`}
+                        </span>
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAssignSelectedStudentIds((prev) =>
+                                Array.from(new Set([...prev, ...filteredStudents.map((s) => s.id)])),
+                              )
+                            }
+                            className="font-semibold text-teal-700 hover:underline cursor-pointer"
+                          >
+                            {lang === 'ar' ? 'تحديد الظاهر' : 'Select Visible'}
+                          </button>
+                          {assignSelectedStudentIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setAssignSelectedStudentIds([])}
+                              className="font-semibold text-slate-500 hover:underline cursor-pointer"
+                            >
+                              {lang === 'ar' ? 'مسح' : 'Clear'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          value={assignStudentSearch}
+                          onChange={(e) => setAssignStudentSearch(e.target.value)}
+                          placeholder={lang === 'ar' ? 'بحث بالاسم أو المستخدم…' : 'Search student name or username…'}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                        />
+                        <select
+                          value={assignStudentClassFilter}
+                          onChange={(e) => setAssignStudentClassFilter(e.target.value)}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                        >
+                          <option value="all">{lang === 'ar' ? 'كل الطلاب' : 'All Students'}</option>
+                          <option value="assigned">
+                            {lang === 'ar' ? 'المعيّنون لهذا المعلم فقط' : 'Assigned to This Teacher Only'}
+                          </option>
+                          {assignDirectoryClasses.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {filteredStudents.length === 0 ? (
+                        <p className="text-xs text-slate-500">
+                          {lang === 'ar' ? 'لا يوجد طلاب مطابقون.' : 'No matching students found.'}
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 max-h-52 overflow-y-auto pe-1">
+                          {filteredStudents.map((st) => {
+                            const checked = assignSelectedStudentIds.includes(st.id);
+                            const clsName = assignDirectoryClasses.find((c) => c.id === st.class_id)?.name;
+                            return (
+                              <label
+                                key={st.id}
+                                className={`flex items-start gap-2 rounded-lg border p-2 text-xs cursor-pointer transition ${
+                                  checked
+                                    ? 'border-teal-500 bg-teal-50 text-teal-950'
+                                    : 'border-slate-200 bg-white text-slate-700'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="mt-0.5"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setAssignSelectedStudentIds((prev) =>
+                                      checked ? prev.filter((id) => id !== st.id) : [...prev, st.id],
+                                    )
+                                  }
+                                />
+                                <div className="min-w-0">
+                                  <span className="block font-semibold truncate">{st.full_name}</span>
+                                  <span className="block text-[10px] text-slate-500 truncate">
+                                    {clsName || (lang === 'ar' ? 'بدون فصل' : 'No Class')}
+                                    {st.year_group ? ` · ${st.year_group}` : ''}
+                                  </span>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-5 py-3.5 bg-slate-50/70">
+              <button
+                type="button"
+                disabled={assignSaving}
+                onClick={() => setAssignModalOpen(false)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={assignSaving || assignLoading || !assignTargetTeacherId}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" />
+                {assignSaving
+                  ? lang === 'ar'
+                    ? 'جارٍ الحفظ…'
+                    : 'Saving…'
+                  : lang === 'ar'
+                    ? 'حفظ تعيينات المعلم'
+                    : 'Save Teacher Assignments'}
               </button>
             </div>
           </form>

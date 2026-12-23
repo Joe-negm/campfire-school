@@ -30,6 +30,7 @@ export interface StoredUser {
   school_id?: string | null;
   school_name?: string;
   teacher_id?: string | null;
+  assigned_teacher_ids?: string[];
   class_id?: string | null;
   year_group?: string | null;
   gender?: 'male' | 'female' | null;
@@ -66,6 +67,7 @@ export interface PublicUser {
   school_id?: string | null;
   school_name?: string;
   teacher_id?: string | null;
+  assigned_teacher_ids?: string[];
   class_id?: string | null;
   year_group?: string | null;
   gender?: 'male' | 'female' | null;

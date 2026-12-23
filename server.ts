@@ -745,6 +745,12 @@ function getAccessibleTeacherIds(actor: StoredUser): Set<string> {
   return ids;
 }
 
+function canAssignTeachers(actor: StoredUser): boolean {
+  if (actor.role === 'owner' || actor.role === 'admin') return true;
+  if (actor.role !== 'teacher') return false;
+  return getHeadedDepartments(actor).length > 0 || getHeadedSubjects(actor).length > 0;
+}
+
 function getTeacherClassIds(actor: StoredUser): Set<string> {
   const db = getDb();
   const ids = new Set<string>();
@@ -780,8 +786,9 @@ function getTeacherClassIds(actor: StoredUser): Set<string> {
         st.role === 'student' &&
         isSameSchool(actor.school_id, st.school_id) &&
         st.class_id === c.id &&
-        st.teacher_id &&
-        accessibleTeachers.has(st.teacher_id),
+        ((st.teacher_id && accessibleTeachers.has(st.teacher_id)) ||
+          (Array.isArray(st.assigned_teacher_ids) &&
+            st.assigned_teacher_ids.some((tid) => accessibleTeachers.has(tid)))),
     );
     if (ownsClass || teachesScheduleInClass || hasAssignedStudentInClass) {
       ids.add(c.id);
@@ -800,6 +807,12 @@ function canAccessStudent(actor: StoredUser, student: StoredUser): boolean {
     if (!isSameSchool(actor.school_id, student.school_id)) return false;
     const accessibleTeachers = getAccessibleTeacherIds(actor);
     if (student.teacher_id && accessibleTeachers.has(student.teacher_id)) return true;
+    if (
+      Array.isArray(student.assigned_teacher_ids) &&
+      student.assigned_teacher_ids.some((tid) => accessibleTeachers.has(tid))
+    ) {
+      return true;
+    }
     const teacherClassIds = getTeacherClassIds(actor);
     if (student.class_id && teacherClassIds.has(student.class_id)) return true;
     return false;
@@ -820,6 +833,9 @@ function getStudentTeacherIds(student: StoredUser): Set<string> {
     }
   };
   addIfSameSchool(student.teacher_id);
+  for (const tid of student.assigned_teacher_ids || []) {
+    addIfSameSchool(tid);
+  }
   if (student.class_id) {
     const cls = db.classes.find((c) => c.id === student.class_id);
     if (cls?.teacher_id) addIfSameSchool(cls.teacher_id);
@@ -5611,13 +5627,18 @@ async function startServer(): Promise<void> {
     res.json({ schoolClass: cls });
   });
 
-  app.patch('/api/classes/:id', requireAuth, requireRole('owner', 'admin'), (req: AuthedRequest, res: Response) => {
+  app.patch('/api/classes/:id', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
     if (req.isAddOnlyStaffView) {
       res.status(403).json({ error: 'Read-only inspection mode cannot modify class assignments.' });
       return;
     }
     const db = getDb();
     const actor = req.authUser!;
+    const isFullAdmin = actor.role === 'owner' || actor.role === 'admin';
+    if (!isFullAdmin && !canAssignTeachers(actor)) {
+      res.status(403).json({ error: 'Only admins, heads of departments, and heads of subject can assign teachers to classes.' });
+      return;
+    }
     const cls = db.classes.find((c) => c.id === req.params.id);
     if (!cls) {
       res.status(404).json({ error: 'Class not found.' });
@@ -5628,26 +5649,29 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    if (req.body?.name !== undefined) {
-      const nextName = String(req.body.name || '').trim();
-      if (!nextName) {
-        res.status(400).json({ error: 'Class name cannot be empty.' });
-        return;
+    if (isFullAdmin) {
+      if (req.body?.name !== undefined) {
+        const nextName = String(req.body.name || '').trim();
+        if (!nextName) {
+          res.status(400).json({ error: 'Class name cannot be empty.' });
+          return;
+        }
+        cls.name = nextName;
       }
-      cls.name = nextName;
-    }
-    if (req.body?.stage !== undefined) {
-      const nextStage = String(req.body.stage || '').trim();
-      cls.stage = nextStage || undefined;
-    }
-    if (req.body?.year_group !== undefined) {
-      const nextYg = req.body.year_group ? String(req.body.year_group).trim() : null;
-      cls.year_group = nextYg;
+      if (req.body?.stage !== undefined) {
+        const nextStage = String(req.body.stage || '').trim();
+        cls.stage = nextStage || undefined;
+      }
+      if (req.body?.year_group !== undefined) {
+        const nextYg = req.body.year_group ? String(req.body.year_group).trim() : null;
+        cls.year_group = nextYg;
+      }
     }
 
     if (Array.isArray(req.body?.teacher_ids)) {
+      const accessibleSet = isFullAdmin ? null : getAccessibleTeacherIds(actor);
       const seen = new Set<string>();
-      const validTeachers = req.body.teacher_ids
+      const validRequested = req.body.teacher_ids
         .map((id: unknown) => String(id))
         .filter((id: string) => {
           if (!id || seen.has(id)) return false;
@@ -5655,20 +5679,43 @@ async function startServer(): Promise<void> {
           if (!u) return false;
           if (cls.school_id && !isSameSchool(cls.school_id, u.school_id)) return false;
           if (actor.role !== 'owner' && !isSameSchool(actor.school_id, u.school_id)) return false;
+          if (accessibleSet && !accessibleSet.has(id)) return false;
           seen.add(id);
           return true;
         });
-      cls.teacher_ids = validTeachers;
-      if (validTeachers.length > 0) {
-        cls.teacher_id = validTeachers[0];
+
+      if (accessibleSet) {
+        const currentIds = Array.isArray(cls.teacher_ids)
+          ? cls.teacher_ids
+          : cls.teacher_id
+            ? [cls.teacher_id]
+            : [];
+        const preservedOutsideScope = currentIds.filter((id) => id && !accessibleSet.has(id));
+        cls.teacher_ids = Array.from(new Set([...preservedOutsideScope, ...validRequested]));
+        if (cls.teacher_id && accessibleSet.has(cls.teacher_id) && !cls.teacher_ids.includes(cls.teacher_id)) {
+          cls.teacher_id = cls.teacher_ids[0] || actor.id;
+        } else if (!cls.teacher_id && cls.teacher_ids.length > 0) {
+          cls.teacher_id = cls.teacher_ids[0];
+        }
       } else {
-        const currentOwnerIsTeacher = db.users.some(
-          (u) => u.id === cls.teacher_id && u.role === 'teacher',
-        );
-        if (currentOwnerIsTeacher) {
-          cls.teacher_id = actor.id;
+        cls.teacher_ids = validRequested;
+        if (validRequested.length > 0) {
+          cls.teacher_id = validRequested[0];
+        } else {
+          const currentOwnerIsTeacher = db.users.some(
+            (u) => u.id === cls.teacher_id && u.role === 'teacher',
+          );
+          if (currentOwnerIsTeacher) {
+            cls.teacher_id = actor.id;
+          }
         }
       }
+    }
+
+    if (!isFullAdmin) {
+      saveDb();
+      res.json({ schoolClass: cls });
+      return;
     }
 
     if (Array.isArray(req.body?.subject_ids)) {
@@ -6873,9 +6920,32 @@ async function startServer(): Promise<void> {
       target.gender = req.body.gender ? normalizeStudentGender(req.body.gender) : null;
     }
     if (req.body?.teacher_id !== undefined) {
+      if (req.isAddOnlyStaffView) {
+        res.status(403).json({ error: 'Read-only inspection mode cannot modify teacher assignments.' });
+        return;
+      }
       const nextTeacherId = req.body.teacher_id ? String(req.body.teacher_id) : null;
       if (actor.role === 'teacher') {
-        target.teacher_id = nextTeacherId === actor.id ? actor.id : target.teacher_id;
+        if (canAssignTeachers(actor)) {
+          const accessibleSet = getAccessibleTeacherIds(actor);
+          if (nextTeacherId) {
+            const tUser = db.users.find(
+              (u) => u.id === nextTeacherId && (u.role === 'teacher' || u.role === 'admin'),
+            );
+            if (!tUser || !isSameSchool(target.school_id, tUser.school_id) || !accessibleSet.has(nextTeacherId)) {
+              res.status(403).json({ error: 'You can only assign teachers you supervise in your school.' });
+              return;
+            }
+            target.teacher_id = nextTeacherId;
+            target.assigned_teacher_ids = Array.from(
+              new Set([...(target.assigned_teacher_ids || []), nextTeacherId]),
+            );
+          } else if (!target.teacher_id || accessibleSet.has(target.teacher_id)) {
+            target.teacher_id = null;
+          }
+        } else {
+          target.teacher_id = nextTeacherId === actor.id ? actor.id : target.teacher_id;
+        }
       } else if (nextTeacherId) {
         const tUser = db.users.find((u) => u.id === nextTeacherId);
         if (tUser && (actor.role === 'owner' || isSameSchool(target.school_id, tUser.school_id))) {
@@ -6885,8 +6955,235 @@ async function startServer(): Promise<void> {
         target.teacher_id = null;
       }
     }
+    if (Array.isArray(req.body?.assigned_teacher_ids)) {
+      if (req.isAddOnlyStaffView) {
+        res.status(403).json({ error: 'Read-only inspection mode cannot modify teacher assignments.' });
+        return;
+      }
+      const isFullAdmin = actor.role === 'owner' || actor.role === 'admin';
+      const accessibleSet = isFullAdmin ? null : canAssignTeachers(actor) ? getAccessibleTeacherIds(actor) : null;
+      if (isFullAdmin || accessibleSet) {
+        const validRequested = Array.from(
+          new Set<string>(
+            req.body.assigned_teacher_ids
+              .map((id: unknown) => String(id || '').trim())
+              .filter((id: string) => {
+                if (!id) return false;
+                const tUser = db.users.find((u) => u.id === id && (u.role === 'teacher' || u.role === 'admin'));
+                if (!tUser) return false;
+                if (actor.role !== 'owner' && !isSameSchool(target.school_id, tUser.school_id)) return false;
+                if (accessibleSet && !accessibleSet.has(id)) return false;
+                return true;
+              }),
+          ),
+        );
+        if (accessibleSet) {
+          const preserved = (target.assigned_teacher_ids || []).filter((id) => !accessibleSet.has(id));
+          target.assigned_teacher_ids = Array.from(new Set([...preserved, ...validRequested]));
+        } else {
+          target.assigned_teacher_ids = validRequested;
+        }
+      }
+    }
     saveDb();
     res.json({ user: toEnrichedPublicUser(target) });
+  });
+
+  app.get('/api/staff/assignment-targets', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    const actor = req.authUser!;
+    if (!canAssignTeachers(actor)) {
+      res.status(403).json({
+        error: 'Only admins, heads of departments, and heads of subject can manage teacher assignments.',
+      });
+      return;
+    }
+    const db = getDb();
+    const isFullAdmin = actor.role === 'owner' || actor.role === 'admin';
+    const scopeSchoolId = actor.role === 'owner' ? getActiveOwnerSchoolId() : actor.school_id ?? null;
+    if (actor.role !== 'owner' && !scopeSchoolId) {
+      res.status(403).json({ error: 'Your account must belong to a school to manage teacher assignments.' });
+      return;
+    }
+    const accessibleSet = isFullAdmin ? null : getAccessibleTeacherIds(actor);
+    const inScopeSchool = (recordSchoolId?: string | null) =>
+      actor.role === 'owner'
+        ? !scopeSchoolId || isSameSchool(scopeSchoolId, recordSchoolId)
+        : isSameSchool(scopeSchoolId, recordSchoolId);
+
+    const teachersList = db.users
+      .filter((u) => {
+        if (u.role !== 'teacher' && !(isFullAdmin && u.role === 'admin')) return false;
+        if (!inScopeSchool(u.school_id)) return false;
+        if (accessibleSet && !accessibleSet.has(u.id)) return false;
+        return true;
+      })
+      .map((u) => ({
+        id: u.id,
+        full_name: u.full_name,
+        email: u.email,
+        role: u.role,
+        staff_title: u.staff_title,
+        department_id: u.department_id ?? null,
+        subject_ids: u.subject_ids || [],
+        school_id: u.school_id ?? null,
+      }));
+
+    const classesList = db.classes
+      .filter((c) => inScopeSchool(c.school_id))
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        stage: c.stage,
+        year_group: c.year_group ?? null,
+        teacher_id: c.teacher_id,
+        teacher_ids: Array.isArray(c.teacher_ids) && c.teacher_ids.length > 0
+          ? c.teacher_ids
+          : c.teacher_id && c.teacher_id !== 'system'
+            ? [c.teacher_id]
+            : [],
+        subject_ids: c.subject_ids || [],
+        school_id: c.school_id ?? null,
+      }));
+
+    const studentsList = db.users
+      .filter((u) => u.role === 'student' && inScopeSchool(u.school_id))
+      .map((u) => ({
+        id: u.id,
+        full_name: u.full_name,
+        username: u.username,
+        class_id: u.class_id ?? null,
+        year_group: u.year_group ?? null,
+        teacher_id: u.teacher_id ?? null,
+        assigned_teacher_ids: Array.isArray(u.assigned_teacher_ids) ? u.assigned_teacher_ids : [],
+        school_id: u.school_id ?? null,
+      }));
+
+    res.json({
+      teachers: teachersList,
+      classes: classesList,
+      students: studentsList,
+    });
+  });
+
+  app.post('/api/staff/assign-teacher', requireAuth, requireRole('owner', 'admin', 'teacher'), (req: AuthedRequest, res: Response) => {
+    if (req.isAddOnlyStaffView) {
+      res.status(403).json({ error: 'Read-only inspection mode cannot modify teacher assignments.' });
+      return;
+    }
+    const actor = req.authUser!;
+    if (!canAssignTeachers(actor)) {
+      res.status(403).json({
+        error: 'Only admins, heads of departments, and heads of subject can assign teachers.',
+      });
+      return;
+    }
+    const db = getDb();
+    const isFullAdmin = actor.role === 'owner' || actor.role === 'admin';
+    const scopeSchoolId = actor.role === 'owner' ? getActiveOwnerSchoolId() : actor.school_id ?? null;
+    if (actor.role !== 'owner' && !scopeSchoolId) {
+      res.status(403).json({ error: 'Your account must belong to a school to assign teachers.' });
+      return;
+    }
+    const inScopeSchool = (recordSchoolId?: string | null) =>
+      actor.role === 'owner'
+        ? !scopeSchoolId || isSameSchool(scopeSchoolId, recordSchoolId)
+        : isSameSchool(scopeSchoolId, recordSchoolId);
+    const accessibleSet = isFullAdmin ? null : getAccessibleTeacherIds(actor);
+
+    const teacherId = String(req.body?.teacher_id || '').trim();
+    if (!teacherId) {
+      res.status(400).json({ error: 'Please select a teacher to assign.' });
+      return;
+    }
+    const teacher = db.users.find(
+      (u) => u.id === teacherId && (u.role === 'teacher' || (isFullAdmin && u.role === 'admin')),
+    );
+    if (!teacher) {
+      res.status(404).json({ error: 'Selected teacher was not found.' });
+      return;
+    }
+    if (!inScopeSchool(teacher.school_id)) {
+      res.status(403).json({ error: 'You can only assign teachers within your school.' });
+      return;
+    }
+    if (accessibleSet && !accessibleSet.has(teacher.id)) {
+      res.status(403).json({ error: 'You can only assign yourself or teachers you supervise.' });
+      return;
+    }
+
+    const mode: 'sync' | 'add' = req.body?.mode === 'add' ? 'add' : 'sync';
+    let updatedClasses = 0;
+    let updatedStudents = 0;
+
+    if (Array.isArray(req.body?.class_ids)) {
+      const targetClassIds = new Set<string>(
+        req.body.class_ids.map((id: unknown) => String(id || '').trim()).filter(Boolean),
+      );
+      for (const cls of db.classes) {
+        if (!inScopeSchool(cls.school_id)) continue;
+        if (teacher.school_id && !isSameSchool(teacher.school_id, cls.school_id)) continue;
+        const currentIds = Array.isArray(cls.teacher_ids)
+          ? [...cls.teacher_ids]
+          : cls.teacher_id && cls.teacher_id !== 'system'
+            ? [cls.teacher_id]
+            : [];
+        const hasTeacher = currentIds.includes(teacher.id) || cls.teacher_id === teacher.id;
+        if (targetClassIds.has(cls.id)) {
+          if (!hasTeacher || !currentIds.includes(teacher.id)) {
+            cls.teacher_ids = Array.from(new Set([...currentIds, teacher.id]));
+            if (!cls.teacher_id || cls.teacher_id === 'system') {
+              cls.teacher_id = teacher.id;
+            }
+            updatedClasses += 1;
+          }
+        } else if (mode === 'sync' && hasTeacher) {
+          const nextIds = currentIds.filter((id) => id !== teacher.id);
+          cls.teacher_ids = nextIds;
+          if (cls.teacher_id === teacher.id) {
+            cls.teacher_id = nextIds[0] || actor.id;
+          }
+          updatedClasses += 1;
+        }
+      }
+    }
+
+    if (Array.isArray(req.body?.student_ids)) {
+      const targetStudentIds = new Set<string>(
+        req.body.student_ids.map((id: unknown) => String(id || '').trim()).filter(Boolean),
+      );
+      for (const st of db.users) {
+        if (st.role !== 'student') continue;
+        if (!inScopeSchool(st.school_id)) continue;
+        if (teacher.school_id && !isSameSchool(teacher.school_id, st.school_id)) continue;
+        const currentAssigned = Array.isArray(st.assigned_teacher_ids) ? [...st.assigned_teacher_ids] : [];
+        const isAssigned = currentAssigned.includes(teacher.id) || st.teacher_id === teacher.id;
+        if (targetStudentIds.has(st.id)) {
+          if (!currentAssigned.includes(teacher.id) || !st.teacher_id) {
+            st.assigned_teacher_ids = Array.from(new Set([...currentAssigned, teacher.id]));
+            if (!st.teacher_id) {
+              st.teacher_id = teacher.id;
+            }
+            updatedStudents += 1;
+          }
+        } else if (mode === 'sync' && isAssigned) {
+          const nextAssigned = currentAssigned.filter((id) => id !== teacher.id);
+          st.assigned_teacher_ids = nextAssigned;
+          if (st.teacher_id === teacher.id) {
+            st.teacher_id = nextAssigned[0] || null;
+          }
+          updatedStudents += 1;
+        }
+      }
+    }
+
+    saveDb();
+    broadcastEvent('users:updated', { teacher_id: teacher.id });
+    res.json({
+      ok: true,
+      teacher_id: teacher.id,
+      updated_classes: updatedClasses,
+      updated_students: updatedStudents,
+    });
   });
 
   app.patch('/api/users/:id/student-subjects', requireAuth, requireRole('owner', 'admin'), (req: AuthedRequest, res: Response) => {
