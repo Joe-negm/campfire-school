@@ -276,6 +276,7 @@ async function generateJsonWithNvidia(
 
         if (!res.ok) {
           const errText = await res.text().catch(() => res.statusText);
+          console.warn(`[AI][NVIDIA] ${model} HTTP ${res.status}`);
           const err = new Error(`NVIDIA ${model} HTTP ${res.status}: ${errText}`) as Error & { status?: number };
           err.status = res.status;
           if (res.status === 429) {
@@ -334,25 +335,27 @@ async function generateJsonMultiProvider(opts: {
     throw new Error('AI API key is not configured in Settings > Secrets.');
   }
 
-  // Keep total wall-clock execution safely below reverse-proxy 30s limits
-  const totalBudgetMs = opts.timeoutMs ? Math.max(12000, Math.min(26000, opts.timeoutMs)) : 24000;
+  // Keep total wall-clock execution safely below reverse-proxy timeouts
+  const totalBudgetMs = opts.timeoutMs ? Math.max(10000, Math.min(22000, opts.timeoutMs)) : 20000;
   const overallDeadline = Date.now() + totalBudgetMs;
   const hasBackup = nvidiaKeys.length > 0;
-  const geminiDeadline = hasBackup ? Date.now() + Math.round(totalBudgetMs * 0.58) : overallDeadline;
+  const geminiDeadline = hasBackup ? Date.now() + Math.round(totalBudgetMs * 0.55) : overallDeadline;
 
   const jsonSchema = toJsonSchema(opts.geminiConfig?.responseSchema);
   let lastErr: unknown = null;
 
-  // 1. Primary tier: Gemini API key(s) via Interactions API
+  // 1. Primary tier: Gemini API key(s) via Interactions API (ultra-fast flash-lite first, zero hidden SDK retries)
   if (geminiKeys.length > 0) {
     const modelOrder = opts.preferFastFlashFirst
       ? [
-          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 8000, delayMs: 0 },
-          { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 9500, delayMs: 150 },
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 6000, delayMs: 0 },
+          { model: 'gemini-3.1-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 6000, delayMs: 100 },
+          { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 6500, delayMs: 100 },
         ]
       : [
-          { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 10000, delayMs: 0 },
-          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 8500, delayMs: 150 },
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 6500, delayMs: 0 },
+          { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 7000, delayMs: 100 },
+          { model: 'gemini-3.1-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 6000, delayMs: 100 },
         ];
 
     for (let keyIdx = 0; keyIdx < geminiKeys.length; keyIdx++) {
@@ -373,8 +376,8 @@ async function generateJsonMultiProvider(opts: {
         }
         try {
           const perAttemptTimeout = Math.max(2500, Math.min(attempt.timeoutMs, remainingForGemini));
-          const interaction = await Promise.race([
-            ai.interactions.create({
+          const interaction = await ai.interactions.create(
+            {
               model: attempt.model,
               input: opts.prompt,
               system_instruction: opts.systemInstruction,
@@ -387,11 +390,13 @@ async function generateJsonMultiProvider(opts: {
                 thinking_level: attempt.thinkingLevel,
               },
               store: false,
-            }),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error('AI request timed out')), perAttemptTimeout),
-            ),
-          ]);
+            },
+            {
+              timeout: perAttemptTimeout,
+              maxRetries: 0,
+              signal: AbortSignal.timeout(perAttemptTimeout),
+            },
+          );
           const text = String(interaction.output_text ?? '').trim();
           if (!text) {
             throw new Error(`Gemini ${attempt.model} returned an empty response.`);
@@ -401,6 +406,9 @@ async function generateJsonMultiProvider(opts: {
         } catch (err) {
           lastErr = err;
           const status = Number((err as any)?.status || (err as any)?.code || 0);
+          console.warn(
+            `[AI][Gemini] ${attempt.model} failed (key#${keyIdx}, status=${status || 'err'}): ${String((err as Error)?.message || err).slice(0, 140)}`,
+          );
           if (status === 401 || status === 403) {
             markCooldown(geminiKeyTag, 300_000);
             break;
@@ -414,7 +422,7 @@ async function generateJsonMultiProvider(opts: {
             continue;
           }
           if (isTransientHighDemandError(err) || String((err as Error)?.message || '').includes('JSON')) {
-            markCooldown(modelTag, 20_000);
+            markCooldown(modelTag, 30_000);
             continue;
           }
           break;
@@ -436,6 +444,7 @@ async function generateJsonMultiProvider(opts: {
       );
     } catch (nvidiaErr) {
       lastErr = nvidiaErr;
+      console.warn(`[AI][NVIDIA] backup exhausted: ${String((nvidiaErr as Error)?.message || nvidiaErr).slice(0, 140)}`);
     }
   }
 
@@ -769,6 +778,8 @@ export async function generateReportComment(req: ReportCommentRequest): Promise<
     prompt,
     systemInstruction,
     language: lang,
+    preferFastFlashFirst: true,
+    timeoutMs: 18000,
     geminiConfig: {
       systemInstruction,
       responseMimeType: 'application/json',
@@ -1015,8 +1026,9 @@ export async function extractScheduleSlotsWithAi(
   if (req.pdfBase64) {
     const geminiKeys = getGeminiKeys();
     const modelOrder = [
-      { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 22000 },
-      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 18000 },
+      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 14000 },
+      { model: 'gemini-3.1-flash-lite', thinkingLevel: 'minimal' as const, timeoutMs: 12000 },
+      { model: 'gemini-helium', thinkingLevel: 'low' as const, timeoutMs: 14000 },
     ];
     const pdfJsonSchema = toJsonSchema(geminiSchema);
     for (let keyIdx = 0; keyIdx < geminiKeys.length; keyIdx++) {
@@ -1027,8 +1039,8 @@ export async function extractScheduleSlotsWithAi(
         const modelTag = `${geminiTag}:${attempt.model}`;
         if (isCoolingDown(modelTag)) continue;
         try {
-          const interaction = await Promise.race([
-            ai.interactions.create({
+          const interaction = await ai.interactions.create(
+            {
               model: attempt.model,
               system_instruction: systemInstruction,
               input: [
@@ -1051,11 +1063,13 @@ export async function extractScheduleSlotsWithAi(
                 thinking_level: attempt.thinkingLevel,
               },
               store: false,
-            }),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error('AI PDF schedule extraction timed out')), attempt.timeoutMs),
-            ),
-          ]);
+            },
+            {
+              timeout: attempt.timeoutMs,
+              maxRetries: 0,
+              signal: AbortSignal.timeout(attempt.timeoutMs),
+            },
+          );
           const parsed = safeParseAiJson<{ slots?: AiExtractedScheduleSlot[] }>(interaction.output_text ?? '{}');
           if (Array.isArray(parsed.slots)) {
             return parsed.slots;

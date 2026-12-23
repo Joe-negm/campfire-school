@@ -11611,7 +11611,8 @@ async function startServer(): Promise<void> {
       });
       res.json(result);
     } catch (err: any) {
-      res.status(502).json({ error: err?.message || 'AI hint service error.' });
+      console.warn('[AI route] /api/ai/hint failed:', String(err?.message || err).slice(0, 160));
+      res.status(500).json({ error: err?.message || 'AI hint service error.' });
     }
   });
 
@@ -11661,7 +11662,8 @@ async function startServer(): Promise<void> {
       });
       res.json(result);
     } catch (err: any) {
-      res.status(502).json({ error: err?.message || 'AI grading service error.' });
+      console.warn('[AI route] /api/ai/grade failed:', String(err?.message || err).slice(0, 160));
+      res.status(500).json({ error: err?.message || 'AI grading service error.' });
     }
   });
 
@@ -11722,7 +11724,8 @@ async function startServer(): Promise<void> {
       });
       res.json(comment);
     } catch (err: any) {
-      res.status(502).json({ error: err?.message || 'AI report comment service error.' });
+      console.warn('[AI route] /api/ai/report-comment failed:', String(err?.message || err).slice(0, 160));
+      res.status(500).json({ error: err?.message || 'AI report comment service error.' });
     }
   });
 
