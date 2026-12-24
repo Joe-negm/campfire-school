@@ -9,6 +9,8 @@ export interface UserProfile {
   email?: string;
   username?: string;
   credentials_pending?: boolean;
+  has_password?: boolean;
+  password_updated_at?: string | null;
   school_id?: string | null;
   school_name?: string;
   teacher_id?: string | null;
@@ -116,7 +118,13 @@ export interface RestrictedAccountSummary {
 
 export interface OwnerAuditAlert {
   id: string;
-  event_type: 'school_added' | 'school_requested' | 'teacher_added' | 'user_removed' | 'user_reestablished';
+  event_type:
+    | 'school_added'
+    | 'school_requested'
+    | 'teacher_added'
+    | 'user_removed'
+    | 'user_reestablished'
+    | 'credentials_updated';
   actor_id: string;
   actor_name: string;
   actor_role: string;

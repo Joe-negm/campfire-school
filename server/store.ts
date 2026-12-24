@@ -54,6 +54,7 @@ export interface StoredUser {
   created_by_name?: string | null;
   created_by_role?: string | null;
   session_version?: number;
+  password_updated_at?: string | null;
   created_at: string;
 }
 
@@ -64,6 +65,8 @@ export interface PublicUser {
   email?: string;
   username?: string;
   credentials_pending?: boolean;
+  has_password?: boolean;
+  password_updated_at?: string | null;
   school_id?: string | null;
   school_name?: string;
   teacher_id?: string | null;
@@ -152,7 +155,13 @@ export interface PushSubscriptionRecord {
 
 export interface OwnerAuditAlertRecord {
   id: string;
-  event_type: 'school_added' | 'school_requested' | 'teacher_added' | 'user_removed' | 'user_reestablished';
+  event_type:
+    | 'school_added'
+    | 'school_requested'
+    | 'teacher_added'
+    | 'user_removed'
+    | 'user_reestablished'
+    | 'credentials_updated';
   actor_id: string;
   actor_name: string;
   actor_role: string;
@@ -1028,6 +1037,7 @@ export function toPublicUser(user: StoredUser): PublicUser {
   const { password_salt: _s, password_hash: _h, session_version: _sv, ...pub } = user;
   return {
     ...pub,
+    has_password: Boolean(user.password_hash),
     credentials_pending:
       user.role === 'student' ? Boolean(!user.username || !user.password_hash) : false,
   };

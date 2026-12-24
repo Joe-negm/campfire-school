@@ -62,6 +62,7 @@ import { generateStudentCardsPdf, type StudentLoginCardItem } from '../lib/stude
 import { CollapsibleSection } from './CollapsibleSection';
 import { FractionMathButtons, MathFormattedText } from './FractionMathButtons';
 import { SchoolPortalModal } from './SchoolPortalModal';
+import { OwnerCredentialsManager } from './OwnerCredentialsManager';
 import { UserAvatar } from './UserAvatar';
 import { MatchPairsEditor } from './MatchQuestionPlayer';
 import {
@@ -3361,6 +3362,15 @@ export const SchoolAdminOwnerView: React.FC<SchoolAdminOwnerViewProps> = ({
               ))}
             </div>
           </CollapsibleSection>
+        )}
+
+        {/* Owner Platform-Wide User Login Credentials Manager */}
+        {isOwner && !readOnly && (
+          <OwnerCredentialsManager
+            schools={schools}
+            onRefresh={onRefresh}
+            onNotify={onNotify}
+          />
         )}
 
         {/* Owner Activity & Addition Audit Feed */}

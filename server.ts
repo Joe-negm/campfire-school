@@ -7717,6 +7717,215 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, restricted_id: restrictionRecord.id });
   });
 
+  app.get('/api/owner/users/credentials', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    if (req.isReadOnlyView || req.isAddOnlyStaffView) {
+      res.status(403).json({ error: 'Not permitted in read-only inspection mode.' });
+      return;
+    }
+    const db = getDb();
+    const actor = req.authUser!;
+    const roleOrder: Record<UserRole, number> = {
+      owner: 0,
+      admin: 1,
+      teacher: 2,
+      parent: 3,
+      student: 4,
+    };
+    const classNameById = new Map<string, string>();
+    for (const c of db.classes) {
+      classNameById.set(c.id, c.name);
+    }
+    const schoolNameById = new Map<string, string>();
+    for (const s of db.schools) {
+      schoolNameById.set(s.id, s.name);
+    }
+
+    const accounts = db.users
+      .map((u) => {
+        const pub = toPublicUser(u);
+        return {
+          id: pub.id,
+          role: pub.role,
+          full_name: pub.full_name,
+          email: pub.email || null,
+          username: pub.username || null,
+          school_id: pub.school_id ?? null,
+          school_name: (pub.school_id ? schoolNameById.get(pub.school_id) : null) || pub.school_name || null,
+          class_name: pub.class_id ? classNameById.get(pub.class_id) || null : null,
+          year_group: resolveUserYearGroup(u),
+          staff_title: pub.staff_title || null,
+          has_password: Boolean(u.password_hash),
+          credentials_pending: Boolean(pub.credentials_pending),
+          password_updated_at: u.password_updated_at ?? null,
+          created_at: pub.created_at,
+          last_seen_at: pub.last_seen_at ?? null,
+          is_self: u.id === actor.id,
+        };
+      })
+      .sort(
+        (a, b) =>
+          (roleOrder[a.role] ?? 9) - (roleOrder[b.role] ?? 9) ||
+          (a.school_name || '').localeCompare(b.school_name || '') ||
+          a.full_name.localeCompare(b.full_name),
+      );
+
+    res.json({
+      accounts,
+      owner_password_env_locked: Boolean(process.env.OWNER_PASSWORD && process.env.OWNER_PASSWORD.trim().length > 0),
+    });
+  });
+
+  app.patch('/api/owner/users/:id/credentials', requireAuth, requireRole('owner'), (req: AuthedRequest, res: Response) => {
+    if (req.isReadOnlyView || req.isAddOnlyStaffView) {
+      res.status(403).json({ error: 'Not permitted in read-only inspection mode.' });
+      return;
+    }
+    const db = getDb();
+    const actor = req.authUser!;
+    const target = db.users.find((u) => u.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+
+    const emailProvided = req.body?.email !== undefined;
+    const usernameProvided = req.body?.username !== undefined;
+    const rawEmail = emailProvided ? String(req.body.email ?? '').trim().toLowerCase() : (target.email || '').toLowerCase();
+    const rawUsername = usernameProvided
+      ? String(req.body.username ?? '').trim()
+      : target.username || '';
+    const cleanUsername = rawUsername ? sanitizeLoginHandle(rawUsername) : '';
+    const generatePassword = Boolean(req.body?.generate_password);
+    const rawPassword =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+    const revokeSessions = req.body?.revoke_sessions !== false;
+
+    if (target.role !== 'student' && (!rawEmail || !rawEmail.includes('@') || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail))) {
+      res.status(400).json({ error: 'Enter a valid email address for this account.' });
+      return;
+    }
+    if (target.role === 'student' && rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+      res.status(400).json({ error: 'Enter a valid email address or leave email blank.' });
+      return;
+    }
+    if (target.role === 'student' && (!cleanUsername || cleanUsername.length < 3)) {
+      res.status(400).json({ error: 'Student username must be at least 3 characters (letters, numbers, ., _, -, @).' });
+      return;
+    }
+    if (target.role !== 'student' && rawUsername && cleanUsername.length < 3) {
+      res.status(400).json({ error: 'Username must be at least 3 characters or leave blank.' });
+      return;
+    }
+    if (!rawEmail && !cleanUsername) {
+      res.status(400).json({ error: 'Account must have at least an email or username.' });
+      return;
+    }
+
+    // Cross-platform uniqueness check across both email and username
+    if (
+      rawEmail &&
+      db.users.some(
+        (u) =>
+          u.id !== target.id &&
+          ((u.email && u.email.toLowerCase() === rawEmail) || (u.username && u.username.toLowerCase() === rawEmail)),
+      )
+    ) {
+      res.status(409).json({ error: `Email "${rawEmail}" is already in use by another account.` });
+      return;
+    }
+    if (
+      cleanUsername &&
+      db.users.some(
+        (u) =>
+          u.id !== target.id &&
+          ((u.username && u.username.toLowerCase() === cleanUsername) ||
+            (u.email && u.email.toLowerCase() === cleanUsername)),
+      )
+    ) {
+      res.status(409).json({ error: `Username "${cleanUsername}" is already in use by another account.` });
+      return;
+    }
+
+    let generatedPassword: string | undefined;
+    let passwordToApply = '';
+    if (generatePassword) {
+      generatedPassword = generateSecureTempPassword(10);
+      passwordToApply = generatedPassword;
+    } else if (rawPassword.length > 0) {
+      if (rawPassword.length < 6) {
+        res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        return;
+      }
+      passwordToApply = rawPassword;
+    }
+
+    const prevEmail = (target.email || '').toLowerCase();
+    const prevUsername = (target.username || '').toLowerCase();
+    const emailChanged = rawEmail !== prevEmail;
+    const usernameChanged = cleanUsername !== prevUsername;
+    const passwordChanged = passwordToApply.length > 0;
+
+    if (!emailChanged && !usernameChanged && !passwordChanged) {
+      res.status(400).json({ error: 'No credential changes were provided.' });
+      return;
+    }
+
+    if (emailProvided) {
+      target.email = rawEmail || undefined;
+    }
+    if (usernameProvided) {
+      target.username = cleanUsername || undefined;
+    }
+    const nowIso = new Date().toISOString();
+    if (passwordChanged) {
+      const { salt, hash } = hashPassword(passwordToApply);
+      target.password_salt = salt;
+      target.password_hash = hash;
+      target.password_updated_at = nowIso;
+    }
+
+    const isSelf = target.id === actor.id;
+    let revokedSessions = false;
+    let newToken: string | undefined;
+    if (isSelf) {
+      target.session_version = (target.session_version ?? 1) + 1;
+      revokeAllUserSessions(target.id);
+      newToken = createPersistentSession(target, String(req.headers['user-agent'] || ''));
+      setSessionCookie(res, newToken);
+    } else if (revokeSessions) {
+      target.session_version = (target.session_version ?? 1) + 1;
+      revokeAllUserSessions(target.id);
+      revokedSessions = true;
+    }
+
+    const changedParts: string[] = [];
+    if (emailChanged) changedParts.push('email');
+    if (usernameChanged) changedParts.push('username');
+    if (passwordChanged) changedParts.push('password');
+
+    recordOwnerAuditAlert(db, {
+      event_type: 'credentials_updated',
+      actor_id: actor.id,
+      actor_name: actor.full_name,
+      actor_role: actor.role,
+      summary: `Owner ${actor.full_name} updated ${changedParts.join(', ')} for ${target.full_name} (${target.role})`,
+      school_id: target.school_id ?? null,
+      school_name: target.school_name || null,
+      target_id: target.id,
+      target_name: target.full_name,
+    });
+
+    saveDb();
+    broadcastEvent('users:updated', { user_id: target.id });
+
+    res.json({
+      user: toEnrichedPublicUser(target),
+      generated_password: generatedPassword,
+      new_token: newToken,
+      revoked_sessions: revokedSessions,
+    });
+  });
+
   app.get('/api/owner/restricted-users', requireAuth, requireRole('owner'), (_req: AuthedRequest, res: Response) => {
     const db = getDb();
     const list = (db.restricted_accounts || []).map(({ blocked_identifiers_hmac: _h, ...rest }) => rest);
